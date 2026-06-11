@@ -1,0 +1,1 @@
+"""OCR Tool module package."""

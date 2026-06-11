@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from src.image_bridge import extract_text_from_image_tool_result, run_image_tool
+from src.link_bridge import extract_text_from_link_tool_result, run_link_tool
+from src.link_embedded_image_bridge import analyze_link_embedded_images
+from src.output_handler import save_pipeline_json
+from src.pipeline_input_validator import validate_pipeline_input
+from src.result_formatter import (
+    build_pipeline_failed_payload,
+    build_pipeline_success_payload,
+)
+from src.semantic_bridge import (
+    SOURCE_TOOL_BY_INPUT_TYPE,
+    SOURCE_TYPE_BY_INPUT_TYPE,
+    run_semantic_extraction,
+)
+from src.semantic_result_merger import merge_link_text_and_image_semantics
+from src.speech_bridge import extract_text_from_speech_tool_result, run_speech_tool
+from src.text_bridge import extract_text_from_text_tool_result, run_text_tool
+
+TOOL_NAME_BY_INPUT_TYPE = {
+    "text": "text_tool",
+    "image": "image_tool",
+    "speech": "speech_tool",
+    "link": "link_tool",
+}
+
+BRIDGE_BY_INPUT_TYPE = {
+    "text": (run_text_tool, extract_text_from_text_tool_result, "text"),
+    "image": (run_image_tool, extract_text_from_image_tool_result, "image_path"),
+    "speech": (run_speech_tool, extract_text_from_speech_tool_result, "audio_path"),
+    "link": (run_link_tool, extract_text_from_link_tool_result, "url"),
+}
+
+
+def _stage_for_error(input_type: str, default_stage: str) -> str:
+    return TOOL_NAME_BY_INPUT_TYPE.get(input_type, default_stage)
+
+
+def run_research_pipeline(
+    input_type: str,
+    text: str | None = None,
+    image_path: str | None = None,
+    audio_path: str | None = None,
+    url: str | None = None,
+    include_link_images: bool = False,
+    save_outputs: bool = True,
+    output_stem: str | None = None,
+    progress_callback=None,
+) -> dict:
+    original_input = {}
+
+    try:
+        normalized_input = validate_pipeline_input(
+            input_type=input_type,
+            text=text,
+            image_path=image_path,
+            audio_path=audio_path,
+            url=url,
+        )
+        original_input = {
+            key: value for key, value in normalized_input.items() if key != "input_type"
+        }
+
+        run_tool, extract_text, value_key = BRIDGE_BY_INPUT_TYPE[input_type]
+        if progress_callback:
+            progress_callback("tool_started", TOOL_NAME_BY_INPUT_TYPE[input_type])
+        tool_result = run_tool(normalized_input[value_key])
+        analysis_text = extract_text(tool_result)
+        if progress_callback:
+            progress_callback("tool_completed", TOOL_NAME_BY_INPUT_TYPE[input_type])
+
+        if progress_callback:
+            progress_callback("semantic_started", "semantic_extraction")
+        semantic_result = run_semantic_extraction(
+            text=analysis_text,
+            source_tool=SOURCE_TOOL_BY_INPUT_TYPE[input_type],
+            source_type=SOURCE_TYPE_BY_INPUT_TYPE[input_type],
+        )
+        if progress_callback:
+            progress_callback("semantic_completed", "semantic_extraction")
+
+        link_embedded_image_stage = None
+        combined_semantic_result = None
+
+        if input_type == "link":
+            if include_link_images:
+                embedded_images = tool_result.get("embedded_images")
+                if not isinstance(embedded_images, list):
+                    embedded_images = []
+
+                if progress_callback:
+                    progress_callback("link_images_enabled", "Embedded image analysis enabled")
+                    progress_callback(
+                        "candidate_images_found",
+                        f"Candidate images found: {len(embedded_images)}",
+                    )
+
+                embedded_payload = analyze_link_embedded_images(
+                    embedded_images=embedded_images,
+                    save_outputs=save_outputs,
+                    progress_callback=progress_callback,
+                )
+                candidate_images_considered = len(embedded_payload["selected_images"])
+                attempted_count = embedded_payload.get("candidate_images_attempted", 0)
+                successful_count = embedded_payload.get(
+                    "successful_image_semantic_results", 0
+                )
+                if progress_callback:
+                    progress_callback(
+                        "candidate_images_considered",
+                        f"Candidate images considered: {candidate_images_considered}",
+                    )
+                    progress_callback(
+                        "merge_started",
+                        "Merging link text and embedded image semantic results...",
+                    )
+
+                combined_semantic_result = merge_link_text_and_image_semantics(
+                    link_text_semantic_result=semantic_result,
+                    embedded_image_semantic_results=embedded_payload["image_analysis_results"],
+                )
+
+                if progress_callback:
+                    progress_callback("merge_completed", "Merge complete.")
+
+                link_embedded_image_stage = {
+                    "enabled": True,
+                    "candidate_images_found": len(embedded_images),
+                    "candidate_images_considered": candidate_images_considered,
+                    "candidate_images_attempted": attempted_count,
+                    "successful_image_semantic_results": successful_count,
+                    "image_analysis_results": embedded_payload["image_analysis_results"],
+                    "skipped_or_low_value_images": embedded_payload.get(
+                        "skipped_or_low_value_images", []
+                    ),
+                    "failed_images": embedded_payload["failed_images"],
+                }
+            else:
+                link_embedded_image_stage = {"enabled": False}
+                combined_semantic_result = None
+
+        payload = build_pipeline_success_payload(
+            input_type=input_type,
+            original_input=original_input,
+            tool_name=TOOL_NAME_BY_INPUT_TYPE[input_type],
+            tool_result=tool_result,
+            analysis_text=analysis_text,
+            semantic_result=semantic_result,
+            include_link_images=include_link_images,
+            link_embedded_image_stage=link_embedded_image_stage,
+            combined_semantic_result=combined_semantic_result,
+            pipeline_json_file=None,
+        )
+
+        if save_outputs:
+            resolved_output_stem = output_stem or (
+                f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{input_type}"
+            )
+            output_file = save_pipeline_json(
+                output_stem=resolved_output_stem,
+                payload=payload,
+            )
+            payload["outputs"]["pipeline_json_file"] = output_file
+            save_pipeline_json(output_stem=resolved_output_stem, payload=payload)
+            if progress_callback:
+                progress_callback("output_saved", output_file)
+
+        return payload
+
+    except ValueError as exc:
+        return build_pipeline_failed_payload(
+            input_type=input_type,
+            original_input=original_input,
+            stage="input_validation",
+            error_type="validation_error",
+            message=str(exc),
+        )
+    except RuntimeError as exc:
+        return build_pipeline_failed_payload(
+            input_type=input_type,
+            original_input=original_input,
+            stage=_stage_for_error(input_type, "pipeline"),
+            error_type="tool_execution_error",
+            message=str(exc),
+        )
+    except Exception as exc:
+        return build_pipeline_failed_payload(
+            input_type=input_type,
+            original_input=original_input,
+            stage=_stage_for_error(input_type, "pipeline"),
+            error_type="tool_execution_error",
+            message=str(exc),
+        )

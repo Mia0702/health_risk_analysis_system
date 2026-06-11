@@ -1,0 +1,7 @@
+# No additional third-party dependencies required for pipeline v1.
+# This project depends on sibling projects:
+# text_tool, image_tool, speech_tool, link_tool, semantic_extraction.
+#
+# Optional for local tests:
+pytest
+python-dotenv
