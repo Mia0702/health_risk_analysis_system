@@ -31,6 +31,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--audio-path")
     parser.add_argument("--url")
     parser.add_argument("--include-link-images", action="store_true")
+    parser.add_argument("--include-knowledge-retrieval", action="store_true")
     parser.add_argument("--output-stem")
     parser.add_argument("--no-save", action="store_true")
     return parser.parse_args()
@@ -39,9 +40,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     if not os.getenv("OPENAI_API_KEY"):
-        print(
-            "警告：未找到 OPENAI_API_KEY，涉及 OpenAI API 的工具可能無法執行。"
-        )
+        print("Warning: OPENAI_API_KEY is not set. OpenAI-backed stages may fail.")
 
     normalized = validate_pipeline_input(
         input_type=args.input_type,
@@ -51,8 +50,9 @@ def main() -> None:
         url=args.url,
     )
 
+    include_link_images = args.include_link_images and args.input_type == "link"
     if args.include_link_images and args.input_type != "link":
-        print("--include-link-images 僅對 link 輸入有效，已忽略。")
+        print("--include-link-images only applies to link input; ignoring it for this run.")
 
     print(f"Input type: {args.input_type}")
 
@@ -60,7 +60,9 @@ def main() -> None:
         messages = {
             "tool_started": f"Calling Tool: {detail}",
             "tool_completed": "Tool stage complete",
-            "semantic_started": "Running Semantic Extraction for link text" if args.input_type == "link" else "Running Semantic Extraction",
+            "semantic_started": "Running Semantic Extraction for link text"
+            if args.input_type == "link"
+            else "Running Semantic Extraction",
             "semantic_completed": "Semantic Extraction complete",
             "link_images_enabled": "Embedded image analysis enabled",
             "candidate_images_found": detail,
@@ -74,6 +76,11 @@ def main() -> None:
             "embedded_image_summary": detail,
             "merge_started": detail,
             "merge_completed": detail,
+            "knowledge_started": detail,
+            "knowledge_normalizing": detail,
+            "knowledge_running": detail,
+            "knowledge_completed": detail,
+            "knowledge_failed": detail,
             "output_saved": f"Pipeline JSON: {detail}",
         }
         print(messages.get(event, detail))
@@ -84,13 +91,14 @@ def main() -> None:
         image_path=normalized.get("image_path"),
         audio_path=normalized.get("audio_path"),
         url=normalized.get("url"),
-        include_link_images=args.include_link_images,
+        include_link_images=include_link_images,
+        include_knowledge_retrieval=args.include_knowledge_retrieval,
         save_outputs=not args.no_save,
         output_stem=args.output_stem,
         progress_callback=print_progress,
     )
 
-    if result.get("status") != "success":
+    if result.get("status") == "failed":
         error = result.get("error", {})
         print(f"Pipeline failed at {error.get('stage')}: {error.get('message')}")
 

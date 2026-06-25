@@ -87,3 +87,20 @@ LINE_CHANNEL_SECRET=your_line_channel_secret_here
 - 本 demo 尚未接資料庫與知識圖譜。
 - 目前為初步風險分析。
 - 結果不能取代醫師或專業判斷。
+## Knowledge Retrieval
+
+LINE demo enables Knowledge Retrieval by default:
+
+```python
+ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT = True
+```
+
+`researcher_agent.py` passes `include_knowledge_retrieval=True` for text, link, image, and speech flows when the config is enabled.
+
+`report_agent.py` reads `pipeline_result["knowledge_retrieval_stage"]` and adds:
+
+- `interaction_warnings`
+- `knowledge_status`
+- `knowledge_disclaimer`
+
+Interaction severity can raise the final report risk level using this order: `high > medium > low > unknown`. Flex cards show at most 3 interaction warnings. `not_found` and `failed` statuses are shown as caution messages and must not be presented as safety confirmation.

@@ -8,6 +8,7 @@ IMAGE_TOOL_DIR = WORKSPACE_DIR / "image_tool"
 SPEECH_TOOL_DIR = WORKSPACE_DIR / "speech_tool"
 LINK_TOOL_DIR = WORKSPACE_DIR / "link_tool"
 SEMANTIC_EXTRACTION_DIR = WORKSPACE_DIR / "semantic_extraction"
+KNOWLEDGE_RETRIEVAL_DIR = WORKSPACE_DIR / "knowledge_retrieval"
 
 DEFAULT_OUTPUT_DIR = BASE_DIR / "outputs"
 
@@ -25,10 +26,10 @@ MAX_LINK_IMAGE_ATTEMPTS = 8
 MAX_SUCCESSFUL_LINK_IMAGE_ANALYSES = 3
 MIN_LINK_IMAGE_CANDIDATE_SCORE = 0.5
 LOW_VALUE_IMAGE_TEXT_PATTERNS = [
-    "圖片中未見可辨識文字",
-    "圖片中沒有可清楚辨識的文字",
-    "無法辨識圖片中的文字",
-    "未偵測到可辨識文字",
+    "image does not contain readable text",
+    "no useful OCR text",
+    "decorative image",
+    "low information image",
 ]
 LINK_IMAGE_DOWNLOAD_TIMEOUT = 20
 LINK_IMAGE_DOWNLOAD_DIR = DEFAULT_OUTPUT_DIR / "downloaded_link_images"

@@ -9,6 +9,7 @@ from typing import Any
 
 from config.settings import (
     IMAGE_TOOL_DIR,
+    KNOWLEDGE_RETRIEVAL_DIR,
     LINK_TOOL_DIR,
     SEMANTIC_EXTRACTION_DIR,
     SPEECH_TOOL_DIR,
@@ -21,6 +22,7 @@ PROJECT_DIRS = {
     "speech_tool": SPEECH_TOOL_DIR,
     "link_tool": LINK_TOOL_DIR,
     "semantic_extraction": SEMANTIC_EXTRACTION_DIR,
+    "knowledge_retrieval": KNOWLEDGE_RETRIEVAL_DIR,
 }
 
 PROJECT_IMPORTS = {
@@ -31,6 +33,10 @@ PROJECT_IMPORTS = {
     "semantic_extraction": (
         "extraction.semantic_extraction_service",
         "extract_semantic_information",
+    ),
+    "knowledge_retrieval": (
+        "src.knowledge_retrieval_service",
+        "retrieve_health_interactions",
     ),
 }
 

@@ -16,6 +16,7 @@ from src.semantic_bridge import (
     SOURCE_TYPE_BY_INPUT_TYPE,
     run_semantic_extraction,
 )
+from src.knowledge_bridge import run_knowledge_retrieval
 from src.semantic_result_merger import merge_link_text_and_image_semantics
 from src.speech_bridge import extract_text_from_speech_tool_result, run_speech_tool
 from src.text_bridge import extract_text_from_text_tool_result, run_text_tool
@@ -46,6 +47,7 @@ def run_research_pipeline(
     audio_path: str | None = None,
     url: str | None = None,
     include_link_images: bool = False,
+    include_knowledge_retrieval: bool = False,
     save_outputs: bool = True,
     output_stem: str | None = None,
     progress_callback=None,
@@ -142,6 +144,70 @@ def run_research_pipeline(
                 link_embedded_image_stage = {"enabled": False}
                 combined_semantic_result = None
 
+        knowledge_retrieval_stage = {
+            "enabled": False,
+            "status": "disabled",
+            "result": None,
+            "error": None,
+        }
+        if include_knowledge_retrieval:
+            knowledge_input = combined_semantic_result if combined_semantic_result is not None else semantic_result
+            try:
+                if progress_callback:
+                    progress_callback("knowledge_started", "Knowledge Retrieval enabled.")
+                    progress_callback("knowledge_normalizing", "Normalizing semantic result...")
+                    progress_callback("knowledge_running", "Running Knowledge Retrieval...")
+
+                knowledge_retrieval_result = run_knowledge_retrieval(
+                    semantic_input=knowledge_input,
+                    save_outputs=save_outputs,
+                )
+
+                knowledge_retrieval_stage = {
+                    "enabled": True,
+                    "status": knowledge_retrieval_result.get("knowledge_status", "unavailable"),
+                    "result": knowledge_retrieval_result,
+                    "error": None,
+                }
+
+                if knowledge_retrieval_stage["status"] == "partial":
+                    if progress_callback:
+                        progress_callback(
+                            "knowledge_completed",
+                            f"Knowledge Retrieval complete. Interactions found: {len(knowledge_retrieval_result.get('interaction_results', []))}",
+                        )
+                elif knowledge_retrieval_stage["status"] == "not_found":
+                    if progress_callback:
+                        progress_callback(
+                            "knowledge_completed",
+                            "Knowledge Retrieval complete. No interaction found. This does not mean the input is safe.",
+                        )
+                else:
+                    if progress_callback:
+                        progress_callback("knowledge_completed", "Knowledge Retrieval complete.")
+            except Exception as exc:
+                knowledge_retrieval_stage = {
+                    "enabled": True,
+                    "status": "failed",
+                    "result": None,
+                    "error": {
+                        "type": "knowledge_retrieval_error",
+                        "message": str(exc),
+                    },
+                }
+                if progress_callback:
+                    progress_callback(
+                        "knowledge_failed",
+                        f"Knowledge Retrieval failed: {str(exc)}. Continuing pipeline without knowledge result.",
+                    )
+        else:
+            knowledge_retrieval_stage = {
+                "enabled": False,
+                "status": "disabled",
+                "result": None,
+                "error": None,
+            }
+
         payload = build_pipeline_success_payload(
             input_type=input_type,
             original_input=original_input,
@@ -150,8 +216,10 @@ def run_research_pipeline(
             analysis_text=analysis_text,
             semantic_result=semantic_result,
             include_link_images=include_link_images,
+            include_knowledge_retrieval=include_knowledge_retrieval,
             link_embedded_image_stage=link_embedded_image_stage,
             combined_semantic_result=combined_semantic_result,
+            knowledge_retrieval_stage=knowledge_retrieval_stage,
             pipeline_json_file=None,
         )
 

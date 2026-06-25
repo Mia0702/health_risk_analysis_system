@@ -2,6 +2,7 @@ from pathlib import Path
 import importlib.util
 import sys
 
+from app_config import ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT
 from input_router import detect_text_input_type
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -55,12 +56,14 @@ def analyze_user_text_or_link(user_input: str) -> dict:
             input_type="link",
             url=user_input,
             include_link_images=True,
+            include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
             save_outputs=True,
         )
 
     return run_research_pipeline(
         input_type="text",
         text=user_input,
+        include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
         save_outputs=True,
     )
 
@@ -69,6 +72,7 @@ def analyze_user_image(image_path: str) -> dict:
     return run_research_pipeline(
         input_type="image",
         image_path=image_path,
+        include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
         save_outputs=True,
     )
 
@@ -77,5 +81,6 @@ def analyze_user_speech(audio_path: str) -> dict:
     return run_research_pipeline(
         input_type="speech",
         audio_path=audio_path,
+        include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
         save_outputs=True,
     )

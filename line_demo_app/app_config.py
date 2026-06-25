@@ -20,3 +20,4 @@ LINE_DEMO_INPUT_DIR.mkdir(parents=True, exist_ok=True)
 LINE_DEMO_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 ENABLE_LINK_IMAGES_BY_DEFAULT = True
+ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT = True

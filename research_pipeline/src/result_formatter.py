@@ -9,8 +9,10 @@ def build_pipeline_success_payload(
     analysis_text: str,
     semantic_result: dict,
     include_link_images: bool = False,
+    include_knowledge_retrieval: bool = False,
     link_embedded_image_stage: dict | None = None,
     combined_semantic_result: dict | None = None,
+    knowledge_retrieval_stage: dict | None = None,
     pipeline_json_file: str | None = None,
 ) -> dict:
     payload = {
@@ -19,6 +21,7 @@ def build_pipeline_success_payload(
             "name": "research_pipeline_v2",
             "input_type": input_type,
             "include_link_images": include_link_images,
+            "include_knowledge_retrieval": include_knowledge_retrieval,
         },
         "original_input": original_input,
         "tool_stage": {
@@ -34,13 +37,13 @@ def build_pipeline_success_payload(
         },
     }
 
-    if input_type == "link":
-        payload["link_embedded_image_stage"] = (
-            link_embedded_image_stage
-            if link_embedded_image_stage is not None
-            else {"enabled": False}
-        )
-        payload["combined_semantic_result"] = combined_semantic_result
+    payload["link_embedded_image_stage"] = (
+        link_embedded_image_stage if link_embedded_image_stage is not None else {"enabled": False}
+    )
+    payload["combined_semantic_result"] = combined_semantic_result
+    payload["knowledge_retrieval_stage"] = (
+        knowledge_retrieval_stage if knowledge_retrieval_stage is not None else {"enabled": False}
+    )
 
     return payload
 

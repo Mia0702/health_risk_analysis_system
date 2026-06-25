@@ -10,6 +10,7 @@ def analyze_multimodal_input_tool(
     audio_path: str | None = None,
     url: str | None = None,
     include_link_images: bool = False,
+    include_knowledge_retrieval: bool = False,
 ) -> dict:
     """Run the first-stage multimodal research pipeline.
 
@@ -25,6 +26,9 @@ def analyze_multimodal_input_tool(
     Later database, knowledge graph, credibility analysis, and reporting agents
     can read: result["semantic_extraction_stage"]["semantic_result"]["extracted_information"]
     and result["combined_semantic_result"].
+
+    When enabled, this tool will query health interaction knowledge based on Semantic Extraction results.
+    查不到不代表安全。第一版資料來自 Local CSV Adapter.
     """
     return run_research_pipeline(
         input_type=input_type,
@@ -33,4 +37,5 @@ def analyze_multimodal_input_tool(
         audio_path=audio_path,
         url=url,
         include_link_images=include_link_images,
+        include_knowledge_retrieval=include_knowledge_retrieval,
     )

@@ -39,7 +39,7 @@ health_risk_analysis_system/
 ??? requirements.txt
 ```
 
-- `text_tool/`嚗??蝙?刻?亥撓?亦?蝝?摮?- `image_tool/`嚗?????雿輻 OpenAI Vision ??EasyOCR ??????????- `speech_tool/`嚗??閮?雿輻 OpenAI speech-to-text 頧?????- `link_tool/`嚗??雯??URL嚗?迤?? embedded image ?皜??- `semantic_extraction/`嚗?蝔株撓?亙?函?銝虜隤??賢?璅∠???- `research_pipeline/`嚗ntegration Pipeline v1嚗葡?亙?蝔?tool ??semantic_extraction??- `docs/`嚗???獢?瑽??瘜冽?鈭???
+- `text_tool/`嚗??蝙?刻?亥撓?亦?蝝?摮?- `image_tool/`嚗?????雿輻 OpenAI Vision ??EasyOCR ??????????- `speech_tool/`嚗??閮?雿輻 OpenAI speech-to-text 頧?????- `link_tool/`嚗??雯??URL嚗?迤?? embedded image ?皜??- `semantic_extraction/`嚗?蝔株撓?亙?函?銝虜隤??賢?璅∠???- `research_pipeline/`嚗ntegration Pipeline v1嚗葡?亙?蝔?tool ??semantic_extraction??- `knowledge_retrieval/`新增模組，可離線查詢成分/食物/藥物衝突 - `docs/`嚗???獢?瑽??瘜冽?鈭???
 ## System Flow
 
 ```mermaid
@@ -152,3 +152,18 @@ python research_pipeline/main.py --type link --url "https://example.com/article"
 ## Notes for Teammates
 
 - ?寧??`requirements.txt` ?舀??pipeline ?函?蝯曹?靘陷皜??- ??撠????`requirements.txt` 隞????臭??桃?瑁?璅∠??蝙?具?- 隢?? `research_pipeline/` ?瑁??游?皜祈岫嚗閬??澆銝璅∠?嚗??脣閰脫芋蝯霈?芸楛??README??- 銝??漱 `.env`???祉憓ache ??outputs ?Ｙ??
+## Knowledge Retrieval v0.1
+
+`knowledge_retrieval/` provides an offline Local CSV Adapter for possible ingredient, food, supplement, and drug interaction lookup.
+
+- Research Pipeline keeps Knowledge Retrieval disabled by default. Enable it with `--include-knowledge-retrieval`.
+- LINE demo enables Knowledge Retrieval by default through `ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT`.
+- Pipeline JSON includes `knowledge_retrieval_stage` with `enabled`, `status`, `result`, and `error`.
+- `not_found` means no match was found in the local dataset. It must not be treated as proof of safety.
+- Results are reference-only and are not medical advice.
+
+Example:
+
+```powershell
+python research_pipeline/main.py --type text --text "product alpha with drug beta" --include-knowledge-retrieval
+```

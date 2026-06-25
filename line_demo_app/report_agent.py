@@ -3,33 +3,20 @@ from __future__ import annotations
 from typing import Any
 
 HIGH_KEYWORDS = [
-    "根治",
-    "治療",
-    "逆轉",
-    "不用洗腎",
-    "不洗腎",
-    "不透析",
-    "多活",
-    "延壽",
-    "活十年",
-    "多活十年",
-    "保證有效",
+    "cure",
+    "treat",
+    "reverse disease",
+    "guaranteed",
     "100%",
-    "永久改善",
-    "完全治癒",
+    "miracle",
 ]
 
 MEDIUM_KEYWORDS = [
-    "新研發",
-    "突破",
-    "奇蹟",
-    "神奇",
-    "獨門秘方",
-    "權威推薦",
-    "醫師推薦",
-    "諾貝爾",
-    "研究指出",
-    "科學證實",
+    "boost immunity",
+    "detox",
+    "clinically proven",
+    "doctor recommended",
+    "scientific breakthrough",
 ]
 
 HIGH_RISK_FLAGS = {
@@ -44,20 +31,17 @@ MEDIUM_RISK_FLAGS = {
 }
 
 RISK_FLAG_DESCRIPTIONS = {
-    "medical_treatment_claim": "疑似疾病治療或醫療效能宣稱",
-    "absolute_effect_claim": "使用絕對化或保證效果語句",
-    "vague_scientific_claim": "研究或科學證據描述不明確",
-    "unsupported_certainty": "效果宣稱缺乏明確支持來源",
-    "celebrity_or_expert_authority_claim": "使用專家或權威背書",
+    "medical_treatment_claim": "Claims to treat, cure, or prevent disease need medical evidence.",
+    "absolute_effect_claim": "Uses absolute effect language that may overstate certainty.",
+    "vague_scientific_claim": "Uses scientific-sounding wording without enough detail.",
+    "unsupported_certainty": "States a conclusion with more certainty than the evidence supports.",
+    "celebrity_or_expert_authority_claim": "Relies on authority or endorsement rather than evidence.",
 }
 
-LIFESPAN_KEYWORDS = {"多活", "延壽", "活十年", "多活十年"}
-TREATMENT_KEYWORDS = {"根治", "治療", "逆轉", "不用洗腎", "不洗腎", "不透析", "永久改善", "完全治癒"}
-ABSOLUTE_KEYWORDS = {"保證有效", "100%"}
-INNOVATION_KEYWORDS = {"新研發", "突破"}
-MIRACLE_KEYWORDS = {"奇蹟", "神奇", "獨門秘方"}
-AUTHORITY_KEYWORDS = {"權威推薦", "醫師推薦", "諾貝爾"}
-SCIENCE_KEYWORDS = {"研究指出", "科學證實"}
+DISCLAIMER = (
+    "Knowledge Retrieval is based on a limited local CSV dataset. It is not medical "
+    "advice and cannot prove that an input is safe."
+)
 
 
 def _normalize_flags(flags: Any) -> list[str]:
@@ -88,7 +72,7 @@ def _collect_claims(semantic_data: dict) -> list[dict]:
         claims = []
         for item in semantic_data.get("combined_claims", []):
             if isinstance(item, dict):
-                claim = item.get("claim")
+                claim = item.get("claim", item)
                 if isinstance(claim, dict):
                     claims.append(claim)
         return claims
@@ -107,17 +91,13 @@ def _text_contains_keyword(text: str, keywords: list[str]) -> list[str]:
     if not text:
         return []
     text_lower = text.lower()
-    found = []
-    for keyword in keywords:
-        if keyword.lower() in text_lower and keyword not in found:
-            found.append(keyword)
-    return found
+    return [keyword for keyword in keywords if keyword.lower() in text_lower]
 
 
 def _extract_original_text(pipeline_result: dict) -> str:
     original_input = pipeline_result.get("original_input", {})
     if isinstance(original_input, dict):
-        for key in ("text", "url"):  # text first, then url
+        for key in ("text", "url"):
             value = original_input.get(key)
             if isinstance(value, str) and value.strip():
                 return value.strip()
@@ -135,38 +115,72 @@ def _extract_input_type(pipeline_result: dict) -> str:
 
 def _build_risk_summary(risk_level: str) -> str:
     if risk_level == "high":
-        return "系統偵測到可能涉及疾病治療、延壽或絕對化效果的宣稱，風險較高。"
+        return "High risk signals were found. Review carefully before trusting or sharing this content."
     if risk_level == "medium":
-        return "系統偵測到健康功效、研究背書或權威推薦相關宣稱，仍需要進一步查證。"
+        return "Some risk signals were found. Treat the content as unverified until checked."
     if risk_level == "low":
-        return "系統有偵測到宣稱，但目前未出現明顯高風險訊號。"
-    return "目前輸入內容不足，無法判斷明確風險。"
-
-
-def _build_keyword_signals(high_keywords: list[str], medium_keywords: list[str]) -> list[str]:
-    keyword_set = set(high_keywords) | set(medium_keywords)
-    signals = []
-
-    if keyword_set & LIFESPAN_KEYWORDS:
-        signals.append("出現延壽或壽命增加宣稱，可能屬於誇大效果")
-    if keyword_set & TREATMENT_KEYWORDS:
-        signals.append("疑似疾病治療或醫療效能宣稱")
-    if keyword_set & ABSOLUTE_KEYWORDS:
-        signals.append("使用絕對化或保證效果語句")
-    if keyword_set & INNOVATION_KEYWORDS:
-        signals.append("使用新研發或突破式語句，需確認是否有可靠證據")
-    if keyword_set & MIRACLE_KEYWORDS:
-        signals.append("使用奇蹟、神奇或獨門秘方語句，需確認是否有可靠證據")
-    if keyword_set & AUTHORITY_KEYWORDS:
-        signals.append("使用專家或權威背書")
-    if keyword_set & SCIENCE_KEYWORDS:
-        signals.append("研究或科學證據描述不明確")
-
-    return signals
+        return "Only limited claim risk signals were found, but this does not confirm safety."
+    return "The input did not provide enough structured evidence for a confident risk level."
 
 
 def _has_short_text_claim(text: str) -> bool:
     return bool(text and len(text.strip()) <= 120 and not text.lower().startswith(("http://", "https://")))
+
+
+def _extract_knowledge_stage(pipeline_result: dict) -> dict:
+    return pipeline_result.get("knowledge_retrieval_stage", {}) or {}
+
+
+def _severity_rank(value: str) -> int:
+    return {"high": 3, "medium": 2, "low": 1, "unknown": 0}.get(value, 0)
+
+
+def _max_risk_level(base: str, knowledge: str) -> str:
+    ranks = {"unknown": 0, "low": 1, "medium": 2, "high": 3}
+    return max((base, knowledge), key=lambda value: ranks.get(value, 0))
+
+
+def _build_interaction_warnings(knowledge_stage: dict) -> list[dict]:
+    result = knowledge_stage.get("result") or {}
+    raw = result.get("interaction_results") if isinstance(result, dict) else []
+    warnings = []
+
+    if not isinstance(raw, list):
+        return []
+
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        severity = str(item.get("severity") or "unknown").lower()
+        warnings.append(
+            {
+                "subject": item.get("subject", ""),
+                "object": item.get("object", ""),
+                "severity": severity if severity in {"high", "medium", "low"} else "unknown",
+                "description": item.get("reason_mechanism") or item.get("description") or "",
+                "symptoms": item.get("symptoms") or "",
+                "recommendation": item.get("recommendation") or "Consult a qualified clinician or pharmacist.",
+            }
+        )
+
+    warnings.sort(
+        key=lambda item: (
+            -_severity_rank(item["severity"]),
+            item.get("subject", ""),
+            item.get("object", ""),
+        )
+    )
+    return warnings[:3]
+
+
+def _build_knowledge_status_description(knowledge_status: str) -> str:
+    if knowledge_status == "not_found":
+        return "No matching interaction was found in the local dataset. This does not mean the input is safe."
+    if knowledge_status in {"failed", "unavailable"}:
+        return "Knowledge Retrieval could not complete. The report continues with semantic analysis only."
+    if knowledge_status == "disabled":
+        return "Knowledge Retrieval was disabled for this run."
+    return DISCLAIMER
 
 
 def generate_demo_report(pipeline_result: dict) -> dict:
@@ -179,6 +193,11 @@ def generate_demo_report(pipeline_result: dict) -> dict:
             .get("semantic_result", {})
             .get("extracted_information", {})
         )
+
+    knowledge_stage = _extract_knowledge_stage(pipeline_result)
+    interaction_warnings = _build_interaction_warnings(knowledge_stage)
+    knowledge_status = knowledge_stage.get("status", "disabled")
+    knowledge_disclaimer = _build_knowledge_status_description(knowledge_status)
 
     claims = _collect_claims(semantic_source)
     original_text = _extract_original_text(pipeline_result)
@@ -207,7 +226,7 @@ def generate_demo_report(pipeline_result: dict) -> dict:
 
     matched_high_keywords = _dedupe(matched_high_keywords)
     matched_medium_keywords = [
-        kw for kw in _dedupe(matched_medium_keywords) if kw not in matched_high_keywords
+        keyword for keyword in _dedupe(matched_medium_keywords) if keyword not in matched_high_keywords
     ]
     all_flags = _dedupe(all_flags)
     claim_categories = _dedupe(claim_categories)
@@ -230,43 +249,56 @@ def generate_demo_report(pipeline_result: dict) -> dict:
     elif claims:
         risk_level = "low"
 
-    # risk signals from flags and keyword matches
+    knowledge_max_level = "unknown"
+    if any(item["severity"] == "high" for item in interaction_warnings):
+        knowledge_max_level = "high"
+    elif any(item["severity"] == "medium" for item in interaction_warnings):
+        knowledge_max_level = "medium"
+    elif any(item["severity"] == "low" for item in interaction_warnings):
+        knowledge_max_level = "low"
+
+    final_risk_level = _max_risk_level(risk_level, knowledge_max_level)
+
     if "disease_treatment" in claim_categories:
-        risk_signals.append("疑似疾病治療或醫療效能宣稱")
+        risk_signals.append("Disease treatment or prevention claim detected.")
     if any(category in claim_categories for category in ["health_benefit", "disease_prevention"]):
-        risk_signals.append("涉及健康功效或疾病預防宣稱，仍需要進一步查證")
+        risk_signals.append("Health benefit claim should be checked against reliable evidence.")
 
     for flag in all_flags:
         description = RISK_FLAG_DESCRIPTIONS.get(flag)
         if description:
             risk_signals.append(description)
 
-    risk_signals.extend(_build_keyword_signals(matched_high_keywords, matched_medium_keywords))
-
-    if matched_high_keywords or matched_medium_keywords or claims:
-        risk_signals.append("效果宣稱需進一步查證")
+    if matched_high_keywords:
+        risk_signals.append(f"High-risk wording detected: {', '.join(matched_high_keywords[:3])}.")
+    if matched_medium_keywords:
+        risk_signals.append(f"Medium-risk wording detected: {', '.join(matched_medium_keywords[:3])}.")
+    if interaction_warnings:
+        risk_signals.append("Knowledge Retrieval found possible interaction warnings.")
+    elif knowledge_status == "not_found":
+        risk_signals.append("No interaction match was found, which is not proof of safety.")
+    elif knowledge_status in {"failed", "unavailable"}:
+        risk_signals.append("Knowledge Retrieval was unavailable, so interaction risk may be incomplete.")
 
     risk_signals = _dedupe(risk_signals)
-
     if not risk_signals:
-        if risk_level == "low":
-            risk_signals = ["目前未偵測到明顯高風險宣稱"]
-        else:
-            risk_signals = ["未偵測到足夠可分析宣稱"]
+        risk_signals = ["No major claim risk signal was detected in the extracted content."]
 
-    # preserve original input if claims are missing
     main_claims = _dedupe(claim_texts)[:3]
     if not main_claims and _has_short_text_claim(original_text):
         main_claims = [original_text]
     if not main_claims:
-        main_claims = ["目前尚未偵測到可分析的主要宣稱。"]
+        main_claims = ["No explicit health claim was extracted."]
 
     return {
-        "title": "風險分析摘要",
+        "title": "Health Risk Analysis Report",
         "input_type": _extract_input_type(pipeline_result),
-        "risk_level": risk_level,
-        "summary": _build_risk_summary(risk_level),
-        "main_claims": main_claims,
+        "risk_level": final_risk_level,
+        "summary": _build_risk_summary(final_risk_level),
+        "main_claims": main_claims[:3],
         "risk_signals": risk_signals[:6],
-        "suggestion": "建議不要僅依此內容判斷，若涉及疾病治療應諮詢專業醫師。",
+        "interaction_warnings": interaction_warnings,
+        "knowledge_status": knowledge_status,
+        "knowledge_disclaimer": knowledge_disclaimer,
+        "suggestion": "Do not use this result as medical advice. Confirm important decisions with qualified professionals.",
     }

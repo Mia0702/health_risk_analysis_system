@@ -134,3 +134,30 @@ outputs/downloaded_link_images/
 ```
 
 When no output stem is supplied, the pipeline uses a timestamp-based stem.
+## Knowledge Retrieval v0.1
+
+Knowledge Retrieval can be enabled after Semantic Extraction to look up possible health interactions from the local CSV dataset.
+
+CLI:
+
+```powershell
+python main.py --type text --text "product alpha with drug beta" --include-knowledge-retrieval
+```
+
+Python:
+
+```python
+result = run_research_pipeline(
+    input_type="text",
+    text="product alpha with drug beta",
+    include_knowledge_retrieval=True,
+)
+```
+
+The output contains:
+
+```python
+result["knowledge_retrieval_stage"]
+```
+
+Stage status values include `disabled`, `partial`, `not_found`, `failed`, and `unavailable`. `not_found` only means the Local CSV Adapter found no matching interaction; it does not mean the input is safe.
