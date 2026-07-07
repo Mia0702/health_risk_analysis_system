@@ -1,0 +1,11 @@
+beautifulsoup4
+easyocr
+lxml
+openai
+pillow
+pydantic
+pytest
+python-dotenv
+requests
+trafilatura
+pandas

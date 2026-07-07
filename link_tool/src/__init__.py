@@ -1,0 +1,1 @@
+"""Link Tool source package."""
