@@ -10,6 +10,7 @@ def build_pipeline_success_payload(
     semantic_result: dict,
     include_link_images: bool = False,
     include_knowledge_retrieval: bool = False,
+    knowledge_adapter: str = "local_csv",
     link_embedded_image_stage: dict | None = None,
     combined_semantic_result: dict | None = None,
     knowledge_retrieval_stage: dict | None = None,
@@ -22,6 +23,7 @@ def build_pipeline_success_payload(
             "input_type": input_type,
             "include_link_images": include_link_images,
             "include_knowledge_retrieval": include_knowledge_retrieval,
+            "knowledge_adapter": knowledge_adapter,
         },
         "original_input": original_input,
         "tool_stage": {

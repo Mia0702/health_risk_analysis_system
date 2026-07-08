@@ -2,7 +2,7 @@ from pathlib import Path
 import importlib.util
 import sys
 
-from app_config import ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT
+from app_config import ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT, KNOWLEDGE_ADAPTER
 from input_router import detect_text_input_type
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -29,8 +29,13 @@ def _load_research_pipeline_service():
             if target not in sys.path:
                 sys.path.insert(0, target)
 
-        for module_name in ["config", "config.settings"]:
-            if module_name in sys.modules:
+        for module_name in list(sys.modules):
+            if (
+                module_name == "src"
+                or module_name.startswith("src.")
+                or module_name == "config"
+                or module_name.startswith("config.")
+            ):
                 del sys.modules[module_name]
 
         service_path = RESEARCH_PIPELINE_SRC_DIR / "research_pipeline_service.py"
@@ -57,6 +62,7 @@ def analyze_user_text_or_link(user_input: str) -> dict:
             url=user_input,
             include_link_images=True,
             include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
+            knowledge_adapter=KNOWLEDGE_ADAPTER,
             save_outputs=True,
         )
 
@@ -64,6 +70,7 @@ def analyze_user_text_or_link(user_input: str) -> dict:
         input_type="text",
         text=user_input,
         include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
+        knowledge_adapter=KNOWLEDGE_ADAPTER,
         save_outputs=True,
     )
 
@@ -73,6 +80,7 @@ def analyze_user_image(image_path: str) -> dict:
         input_type="image",
         image_path=image_path,
         include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
+        knowledge_adapter=KNOWLEDGE_ADAPTER,
         save_outputs=True,
     )
 
@@ -82,5 +90,6 @@ def analyze_user_speech(audio_path: str) -> dict:
         input_type="speech",
         audio_path=audio_path,
         include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
+        knowledge_adapter=KNOWLEDGE_ADAPTER,
         save_outputs=True,
     )

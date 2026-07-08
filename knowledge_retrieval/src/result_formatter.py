@@ -7,6 +7,8 @@ def build_knowledge_result(
     query: dict,
     interaction_results: list[dict],
     warnings: list[str] | None = None,
+    adapter_name: str = "local_csv",
+    fallback: dict | None = None,
 ) -> dict:
     warnings = warnings or []
     total_found = len(interaction_results)
@@ -31,12 +33,18 @@ def build_knowledge_result(
             "目前知識庫未找到明確交互作用，不代表沒有風險。",
         )
 
-    return {
+    source_dataset = "health_triples_with_reasons.csv"
+    if adapter_name == "neo4j":
+        source_dataset = "neo4j_health_interaction_graph"
+    elif adapter_name == "local_csv_fallback":
+        source_dataset = "health_triples_with_reasons.csv"
+
+    result = {
         "status": "success",
         "knowledge_status": knowledge_status,
         "source": {
-            "adapter": "local_csv",
-            "dataset": "health_triples_with_reasons.csv",
+            "adapter": adapter_name,
+            "dataset": source_dataset,
         },
         "query": query,
         "interaction_results": interaction_results,
@@ -49,3 +57,8 @@ def build_knowledge_result(
         },
         "warnings": warnings,
     }
+
+    if fallback is not None:
+        result["fallback"] = fallback
+
+    return result

@@ -32,6 +32,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--url")
     parser.add_argument("--include-link-images", action="store_true")
     parser.add_argument("--include-knowledge-retrieval", action="store_true")
+    parser.add_argument(
+        "--knowledge-adapter",
+        choices=["local_csv", "neo4j"],
+        default="local_csv",
+    )
     parser.add_argument("--output-stem")
     parser.add_argument("--no-save", action="store_true")
     return parser.parse_args()
@@ -93,6 +98,7 @@ def main() -> None:
         url=normalized.get("url"),
         include_link_images=include_link_images,
         include_knowledge_retrieval=args.include_knowledge_retrieval,
+        knowledge_adapter=args.knowledge_adapter,
         save_outputs=not args.no_save,
         output_stem=args.output_stem,
         progress_callback=print_progress,

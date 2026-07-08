@@ -64,3 +64,28 @@ def test_knowledge_interaction_raises_risk_level():
     assert report["risk_level"] == "high"
     assert report["knowledge_status"] == "partial"
     assert len(report["interaction_warnings"]) == 1
+
+
+def test_generate_demo_report_reads_knowledge_fallback_source():
+    pipeline_result = {
+        "semantic_extraction_stage": {
+            "semantic_result": {"extracted_information": {"claims": []}}
+        },
+        "knowledge_retrieval_stage": {
+            "enabled": True,
+            "status": "partial",
+            "result": {
+                "fallback": {
+                    "used": True,
+                    "from": "neo4j",
+                    "to": "local_csv",
+                    "reason": "simulated outage",
+                },
+                "interaction_results": [],
+            },
+        },
+    }
+
+    report = generate_demo_report(pipeline_result)
+
+    assert report["knowledge_source"] == "local_csv_fallback"

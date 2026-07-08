@@ -1,4 +1,16 @@
 import pytest
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+for module_name in list(sys.modules):
+    if (
+        module_name == "src"
+        or module_name.startswith("src.")
+        or module_name == "config"
+        or module_name.startswith("config.")
+    ):
+        sys.modules.pop(module_name, None)
 
 import src.research_pipeline_service as service
 from src.knowledge_bridge import normalize_semantic_input_for_knowledge
@@ -64,7 +76,8 @@ def test_knowledge_retrieval_is_called_for_text_image_and_speech(
             }
         }
 
-    def fake_knowledge(semantic_input, save_outputs=True):
+    def fake_knowledge(semantic_input, adapter_name="local_csv", save_outputs=True):
+        assert adapter_name == "local_csv"
         assert semantic_input["extracted_information"]["entities"]["products"] == ["product_alpha"]
         assert semantic_input["extracted_information"]["entities"]["drugs"] == ["drug_beta"]
         return {
@@ -142,7 +155,7 @@ def test_knowledge_retrieval_failure_does_not_abort_pipeline(monkeypatch):
         lambda text, source_tool, source_type: {"extracted_information": {"claims": []}},
     )
 
-    def fail_knowledge(semantic_input, save_outputs=True):
+    def fail_knowledge(semantic_input, adapter_name="local_csv", save_outputs=True):
         raise RuntimeError("lookup failed")
 
     monkeypatch.setattr(service, "run_knowledge_retrieval", fail_knowledge)
@@ -158,3 +171,74 @@ def test_knowledge_retrieval_failure_does_not_abort_pipeline(monkeypatch):
     assert result["knowledge_retrieval_stage"]["enabled"] is True
     assert result["knowledge_retrieval_stage"]["status"] == "failed"
     assert result["knowledge_retrieval_stage"]["error"]["type"] == "knowledge_retrieval_error"
+
+
+def test_knowledge_adapter_defaults_to_local_csv(monkeypatch):
+    captured = {}
+
+    monkeypatch.setitem(
+        service.BRIDGE_BY_INPUT_TYPE,
+        "text",
+        (
+            lambda text: {"content": {"text": text}},
+            lambda result: result["content"]["text"],
+            "text",
+        ),
+    )
+    monkeypatch.setattr(
+        service,
+        "run_semantic_extraction",
+        lambda text, source_tool, source_type: {"extracted_information": {"claims": []}},
+    )
+
+    def fake_knowledge(semantic_input, adapter_name="local_csv", save_outputs=True):
+        captured["adapter_name"] = adapter_name
+        return {"knowledge_status": "not_found", "interaction_results": []}
+
+    monkeypatch.setattr(service, "run_knowledge_retrieval", fake_knowledge)
+
+    result = service.run_research_pipeline(
+        input_type="text",
+        text="plain test input",
+        include_knowledge_retrieval=True,
+        save_outputs=False,
+    )
+
+    assert result["status"] == "success"
+    assert captured["adapter_name"] == "local_csv"
+
+
+def test_knowledge_adapter_neo4j_is_passed_to_bridge(monkeypatch):
+    captured = {}
+
+    monkeypatch.setitem(
+        service.BRIDGE_BY_INPUT_TYPE,
+        "text",
+        (
+            lambda text: {"content": {"text": text}},
+            lambda result: result["content"]["text"],
+            "text",
+        ),
+    )
+    monkeypatch.setattr(
+        service,
+        "run_semantic_extraction",
+        lambda text, source_tool, source_type: {"extracted_information": {"claims": []}},
+    )
+
+    def fake_knowledge(semantic_input, adapter_name="local_csv", save_outputs=True):
+        captured["adapter_name"] = adapter_name
+        return {"knowledge_status": "not_found", "interaction_results": []}
+
+    monkeypatch.setattr(service, "run_knowledge_retrieval", fake_knowledge)
+
+    result = service.run_research_pipeline(
+        input_type="text",
+        text="plain test input",
+        include_knowledge_retrieval=True,
+        knowledge_adapter="neo4j",
+        save_outputs=False,
+    )
+
+    assert result["status"] == "success"
+    assert captured["adapter_name"] == "neo4j"

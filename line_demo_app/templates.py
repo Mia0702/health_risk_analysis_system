@@ -106,6 +106,15 @@ def _build_knowledge_message(status: str) -> dict | None:
     }
 
 
+def _knowledge_source_label(source: str) -> str | None:
+    labels = {
+        "local_csv": "知識來源：本地 CSV",
+        "neo4j": "知識來源：Neo4j 知識圖譜",
+        "local_csv_fallback": "知識來源：Neo4j 連線失敗，已改用本地 CSV",
+    }
+    return labels.get(source)
+
+
 def build_risk_report_flex(report: dict) -> dict:
     risk_level = report.get("risk_level", "unknown")
     style = _risk_style(risk_level)
@@ -129,6 +138,7 @@ def build_risk_report_flex(report: dict) -> dict:
     )
     interaction_warnings = report.get("interaction_warnings", []) or []
     knowledge_status = report.get("knowledge_status", "disabled")
+    knowledge_source_label = _knowledge_source_label(report.get("knowledge_source", "disabled"))
     interaction_message = _build_knowledge_message(knowledge_status)
     input_label = _input_type_label(report.get("input_type", "unknown"))
 
@@ -162,6 +172,20 @@ def build_risk_report_flex(report: dict) -> dict:
         {"type": "separator", "color": "#E0E0E0"},
         _section("Risk Signals", risk_signals, style["color"]),
     ]
+
+    if knowledge_source_label:
+        body_contents.extend(
+            [
+                {"type": "separator", "color": "#E0E0E0"},
+                {
+                    "type": "text",
+                    "text": knowledge_source_label,
+                    "wrap": True,
+                    "size": "sm",
+                    "color": "#5F6368",
+                },
+            ]
+        )
 
     if interaction_warnings:
         body_contents.extend(

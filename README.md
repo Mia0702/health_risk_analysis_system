@@ -167,3 +167,34 @@ Example:
 ```powershell
 python research_pipeline/main.py --type text --text "product alpha with drug beta" --include-knowledge-retrieval
 ```
+
+## Knowledge Retrieval Adapters
+
+Knowledge Retrieval now supports two adapters:
+
+- `local_csv`: stable default, backed by `health_triples_with_reasons.csv`.
+- `neo4j`: optional next-stage knowledge graph lookup.
+
+Local CSV remains the fallback source. If Neo4j is missing, has no password, cannot connect, or fails during query, the system can continue with Local CSV and records fallback metadata in `knowledge_retrieval_stage.result.fallback`.
+
+Neo4j setup uses root `.env` values:
+
+```text
+NEO4J_URI=bolt://localhost:7687
+NEO4J_USERNAME=neo4j
+NEO4J_PASSWORD=your_neo4j_password_here
+NEO4J_DATABASE=neo4j
+```
+
+Import CSV data into Neo4j:
+
+```powershell
+cd knowledge_retrieval
+python main.py --import-to-neo4j
+```
+
+Use Neo4j in Research Pipeline:
+
+```powershell
+python research_pipeline/main.py --type text --text "我每天吃魚油，也有服用抗凝血劑。" --include-knowledge-retrieval --knowledge-adapter neo4j
+```

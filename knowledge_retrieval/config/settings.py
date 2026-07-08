@@ -1,7 +1,13 @@
 from pathlib import Path
+import os
+
+from dotenv import load_dotenv
 
 MODULE_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = MODULE_ROOT.parent
+
+load_dotenv(PROJECT_ROOT / ".env")
+load_dotenv(MODULE_ROOT / ".env", override=False)
 
 DATA_DIR = MODULE_ROOT / "data"
 OUTPUT_DIR = MODULE_ROOT / "outputs"
@@ -18,3 +24,12 @@ SUPPORTED_PREDICATES = [
 ]
 
 KNOWLEDGE_SOURCE_NAME = "local_health_interaction_csv"
+
+NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+NEO4J_USERNAME = os.getenv("NEO4J_USERNAME", "neo4j")
+NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD")
+NEO4J_DATABASE = os.getenv("NEO4J_DATABASE", "neo4j")
+
+DEFAULT_KNOWLEDGE_ADAPTER = os.getenv("DEFAULT_KNOWLEDGE_ADAPTER", "local_csv")
+
+ENABLE_NEO4J_FALLBACK_TO_LOCAL_CSV = True

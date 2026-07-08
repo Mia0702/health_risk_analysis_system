@@ -137,11 +137,15 @@ def _dedupe(values: list[str]) -> list[str]:
     return unique
 
 
-def run_knowledge_retrieval(semantic_input: dict, save_outputs: bool = True) -> dict:
+def run_knowledge_retrieval(
+    semantic_input: dict,
+    adapter_name: str = "local_csv",
+    save_outputs: bool = True,
+) -> dict:
     retrieve_health_interactions = load_tool_function("knowledge_retrieval")
     normalized_input = normalize_semantic_input_for_knowledge(semantic_input)
     return retrieve_health_interactions(
         extracted_information=normalized_input,
-        adapter_name="local_csv",
+        adapter_name=adapter_name,
         save_outputs=save_outputs,
     )

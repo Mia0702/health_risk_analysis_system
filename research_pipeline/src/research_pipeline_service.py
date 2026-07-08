@@ -48,6 +48,7 @@ def run_research_pipeline(
     url: str | None = None,
     include_link_images: bool = False,
     include_knowledge_retrieval: bool = False,
+    knowledge_adapter: str = "local_csv",
     save_outputs: bool = True,
     output_stem: str | None = None,
     progress_callback=None,
@@ -160,6 +161,7 @@ def run_research_pipeline(
 
                 knowledge_retrieval_result = run_knowledge_retrieval(
                     semantic_input=knowledge_input,
+                    adapter_name=knowledge_adapter,
                     save_outputs=save_outputs,
                 )
 
@@ -217,6 +219,7 @@ def run_research_pipeline(
             semantic_result=semantic_result,
             include_link_images=include_link_images,
             include_knowledge_retrieval=include_knowledge_retrieval,
+            knowledge_adapter=knowledge_adapter,
             link_embedded_image_stage=link_embedded_image_stage,
             combined_semantic_result=combined_semantic_result,
             knowledge_retrieval_stage=knowledge_retrieval_stage,

@@ -183,6 +183,26 @@ def _build_knowledge_status_description(knowledge_status: str) -> str:
     return DISCLAIMER
 
 
+def _extract_knowledge_source(knowledge_stage: dict) -> str:
+    result = knowledge_stage.get("result") if isinstance(knowledge_stage, dict) else {}
+    if not isinstance(result, dict):
+        result = {}
+
+    fallback = result.get("fallback") or knowledge_stage.get("fallback") or {}
+    if isinstance(fallback, dict) and fallback.get("used"):
+        return "local_csv_fallback"
+
+    source = result.get("source") or {}
+    adapter = source.get("adapter") if isinstance(source, dict) else None
+    if adapter == "neo4j":
+        return "neo4j"
+    if adapter in {"local_csv", "local_csv_fallback"}:
+        return adapter
+    if knowledge_stage.get("enabled"):
+        return "local_csv"
+    return "disabled"
+
+
 def generate_demo_report(pipeline_result: dict) -> dict:
     combined_semantic = pipeline_result.get("combined_semantic_result")
     if combined_semantic:
@@ -198,6 +218,7 @@ def generate_demo_report(pipeline_result: dict) -> dict:
     interaction_warnings = _build_interaction_warnings(knowledge_stage)
     knowledge_status = knowledge_stage.get("status", "disabled")
     knowledge_disclaimer = _build_knowledge_status_description(knowledge_status)
+    knowledge_source = _extract_knowledge_source(knowledge_stage)
 
     claims = _collect_claims(semantic_source)
     original_text = _extract_original_text(pipeline_result)
@@ -299,6 +320,7 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         "risk_signals": risk_signals[:6],
         "interaction_warnings": interaction_warnings,
         "knowledge_status": knowledge_status,
+        "knowledge_source": knowledge_source,
         "knowledge_disclaimer": knowledge_disclaimer,
         "suggestion": "Do not use this result as medical advice. Confirm important decisions with qualified professionals.",
     }
