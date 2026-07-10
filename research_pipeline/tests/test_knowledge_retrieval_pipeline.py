@@ -31,6 +31,11 @@ def test_include_knowledge_retrieval_false_preserves_old_flow(monkeypatch):
         "run_semantic_extraction",
         lambda text, source_tool, source_type: {"extracted_information": {"claims": []}},
     )
+    monkeypatch.setattr(
+        service,
+        "run_claim_detection",
+        lambda text: {"claim_keyword_status": "not_found", "matches": []},
+    )
 
     result = service.run_research_pipeline(
         input_type="text",
@@ -44,6 +49,7 @@ def test_include_knowledge_retrieval_false_preserves_old_flow(monkeypatch):
     assert result["knowledge_retrieval_stage"]["enabled"] is False
     assert result["knowledge_retrieval_stage"]["status"] == "disabled"
     assert result["knowledge_retrieval_stage"]["result"] is None
+    assert result["claim_detection_stage"]["enabled"] is True
 
 
 @pytest.mark.parametrize(
@@ -94,6 +100,11 @@ def test_knowledge_retrieval_is_called_for_text_image_and_speech(
     )
     monkeypatch.setattr(service, "run_semantic_extraction", fake_semantic)
     monkeypatch.setattr(service, "run_knowledge_retrieval", fake_knowledge)
+    monkeypatch.setattr(
+        service,
+        "run_claim_detection",
+        lambda text: {"claim_keyword_status": "not_found", "matches": []},
+    )
 
     result = service.run_research_pipeline(
         input_type=input_type,
@@ -154,6 +165,11 @@ def test_knowledge_retrieval_failure_does_not_abort_pipeline(monkeypatch):
         "run_semantic_extraction",
         lambda text, source_tool, source_type: {"extracted_information": {"claims": []}},
     )
+    monkeypatch.setattr(
+        service,
+        "run_claim_detection",
+        lambda text: {"claim_keyword_status": "not_found", "matches": []},
+    )
 
     def fail_knowledge(semantic_input, adapter_name="local_csv", save_outputs=True):
         raise RuntimeError("lookup failed")
@@ -173,6 +189,42 @@ def test_knowledge_retrieval_failure_does_not_abort_pipeline(monkeypatch):
     assert result["knowledge_retrieval_stage"]["error"]["type"] == "knowledge_retrieval_error"
 
 
+def test_pipeline_adds_claim_detection_stage(monkeypatch):
+    monkeypatch.setitem(
+        service.BRIDGE_BY_INPUT_TYPE,
+        "text",
+        (
+            lambda text: {"content": {"text": text}},
+            lambda result: result["content"]["text"],
+            "text",
+        ),
+    )
+    monkeypatch.setattr(
+        service,
+        "run_semantic_extraction",
+        lambda text, source_tool, source_type: {"extracted_information": {"claims": []}},
+    )
+    monkeypatch.setattr(
+        service,
+        "run_claim_detection",
+        lambda text: {
+            "claim_keyword_status": "found",
+            "matches": [{"keyword": "根治", "risk_level": "high", "risk_weight": 40}],
+        },
+    )
+
+    result = service.run_research_pipeline(
+        input_type="text",
+        text="這款產品可以根治糖尿病",
+        include_claim_detection=True,
+        save_outputs=False,
+    )
+
+    assert result["status"] == "success"
+    assert result["claim_detection_stage"]["enabled"] is True
+    assert result["claim_detection_stage"]["status"] == "found"
+    assert result["claim_detection_stage"]["result"]["matches"]
+
 def test_knowledge_adapter_defaults_to_local_csv(monkeypatch):
     captured = {}
 
@@ -189,6 +241,11 @@ def test_knowledge_adapter_defaults_to_local_csv(monkeypatch):
         service,
         "run_semantic_extraction",
         lambda text, source_tool, source_type: {"extracted_information": {"claims": []}},
+    )
+    monkeypatch.setattr(
+        service,
+        "run_claim_detection",
+        lambda text: {"claim_keyword_status": "not_found", "matches": []},
     )
 
     def fake_knowledge(semantic_input, adapter_name="local_csv", save_outputs=True):
@@ -224,6 +281,11 @@ def test_knowledge_adapter_neo4j_is_passed_to_bridge(monkeypatch):
         service,
         "run_semantic_extraction",
         lambda text, source_tool, source_type: {"extracted_information": {"claims": []}},
+    )
+    monkeypatch.setattr(
+        service,
+        "run_claim_detection",
+        lambda text: {"claim_keyword_status": "not_found", "matches": []},
     )
 
     def fake_knowledge(semantic_input, adapter_name="local_csv", save_outputs=True):

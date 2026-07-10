@@ -1,0 +1,1 @@
+"""Image tool configuration package."""

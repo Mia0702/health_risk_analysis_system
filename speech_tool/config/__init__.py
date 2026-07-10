@@ -1,0 +1,1 @@
+"""Speech tool configuration package."""

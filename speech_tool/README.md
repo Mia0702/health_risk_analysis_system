@@ -1,58 +1,32 @@
 # Speech Tool
 
-## 模組定位
+Speech Tool transcribes audio files and returns cleaned transcript text for downstream semantic extraction.
 
-Speech Tool 負責將語音或音訊檔轉為文字逐字稿。它的輸出是標準化 transcript txt / json，後續可交給 `semantic_extraction` 模組使用。
+This system is for academic demonstration and preliminary risk screening only. It does not provide medical advice. A missing match does not mean the product or claim is safe. A found product record does not mean the product is suitable for every user.
 
-## 它不做什麼
+## Responsibilities
 
-- 不做 semantic extraction
-- 不做資料庫查詢
-- 不做知識圖譜
-- 不做風險分析
-- 不做即時語音串流
-- 不做說話者分離
-- 不做語音翻譯
-- 不摘要 transcript
+- Validate local audio files.
+- Transcribe audio through the configured speech-to-text engine.
+- Clean transcript text.
+- Return transcript JSON payloads.
+- Save optional transcript outputs.
 
-## 流程
+## Environment
+
+OpenAI-backed transcription requires:
 
 ```text
-Audio File
-↓
-Speech Tool
-↓
-Transcript txt / json
-↓
-後續可交給 semantic_extraction
+OPENAI_API_KEY=your_openai_api_key_here
 ```
 
-## 安裝方式
+## CLI
 
-```bash
-pip install -r requirements.txt
-```
-
-## API Key
-
-可使用 `.env` 或環境變數設定 OpenAI API Key：
-
-```bash
-OPENAI_API_KEY=your_api_key_here
-```
-
-## CLI 用法
-
-```bash
+```powershell
 python main.py --audio "inputs/sample.m4a"
 ```
 
-成功後會輸出：
-
-- `outputs/<stem>_transcript.txt`
-- `outputs/<stem>_transcript.json`
-
-## Python Service 用法
+## Python Usage
 
 ```python
 from src.speech_analysis_service import analyze_speech
@@ -61,52 +35,18 @@ result = analyze_speech("inputs/sample.m4a")
 print(result["transcript"]["text"])
 ```
 
-## Agent Tool 用法
+## Agent Tool
 
 ```python
 from tools.speech_analysis_tool import analyze_speech_tool
 
 result = analyze_speech_tool("inputs/sample.m4a")
-print(result["transcript"]["text"])
 ```
 
-## 設定
+## Supported Audio Formats
 
-預設 transcription model：
+Supported formats depend on the configured engine. Common formats include `mp3`, `mp4`, `mpeg`, `mpga`, `m4a`, `wav`, `webm`, `ogg`, and `flac`.
 
-```python
-OPENAI_TRANSCRIPTION_MODEL = "gpt-4o-transcribe"
-```
+## Outputs
 
-若未來想降低成本，可在 `config/settings.py` 改為：
-
-```python
-OPENAI_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
-```
-
-目前 validator 支援：
-
-- `.mp3`
-- `.mp4`
-- `.mpeg`
-- `.mpga`
-- `.m4a`
-- `.wav`
-- `.webm`
-- `.ogg`
-- `.flac`
-
-OpenAI 官方 Speech to Text 文件目前列出的常見上傳格式為 `mp3`, `mp4`, `mpeg`, `mpga`, `m4a`, `wav`, `webm`，檔案大小限制為 25 MB。本工具額外允許 `.ogg` 與 `.flac`，若 API 端拒絕，會回傳 failed payload。
-
-## 錯誤處理策略
-
-- 明確輸入錯誤，例如路徑不存在、不支援副檔名、超過大小限制：直接 raise `FileNotFoundError` 或 `ValueError`
-- API 執行失敗或轉錄結果不可用：回傳 `status: "failed"` payload
-
-## 測試
-
-本地單元測試預設不會呼叫 OpenAI API，主要測 validator、formatter、cleaner 與 output payload 格式。
-
-```bash
-pytest
-```
+Generated transcript files are written under `outputs/` and should not be committed.

@@ -12,6 +12,7 @@ from linebot.v3.messaging import (
     Configuration,
     MessagingApi,
     MessagingApiBlob,
+    PushMessageRequest,
     ReplyMessageRequest,
     TextMessage,
     FlexMessage,
@@ -49,6 +50,33 @@ def reply_flex(reply_token: str, alt_text: str, flex_content: dict) -> None:
         line_api.reply_message(
             ReplyMessageRequest(
                 reply_token=reply_token,
+                messages=[
+                    FlexMessage(
+                        altText=alt_text,
+                        contents=FlexContainer.from_dict(flex_content),
+                    )
+                ],
+            )
+        )
+
+
+def push_text(user_id: str, text: str) -> None:
+    with ApiClient(configuration) as api_client:
+        line_api = MessagingApi(api_client)
+        line_api.push_message(
+            PushMessageRequest(
+                to=user_id,
+                messages=[TextMessage(text=text)],
+            )
+        )
+
+
+def push_flex(user_id: str, alt_text: str, flex_content: dict) -> None:
+    with ApiClient(configuration) as api_client:
+        line_api = MessagingApi(api_client)
+        line_api.push_message(
+            PushMessageRequest(
+                to=user_id,
                 messages=[
                     FlexMessage(
                         altText=alt_text,

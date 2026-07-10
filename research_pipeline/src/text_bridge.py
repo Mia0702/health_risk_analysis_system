@@ -5,7 +5,7 @@ from src.tool_importer import load_tool_function
 
 def run_text_tool(text: str) -> dict:
     analyze_text = load_tool_function("text_tool")
-    return analyze_text(text=text, save_outputs=True)
+    return analyze_text(text=text, save_outputs=False)
 
 
 def extract_text_from_text_tool_result(result: dict) -> str:

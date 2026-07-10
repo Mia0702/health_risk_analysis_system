@@ -5,7 +5,7 @@ from src.tool_importer import load_tool_function
 
 def run_link_tool(url: str) -> dict:
     analyze_link = load_tool_function("link_tool")
-    return analyze_link(url=url, save_outputs=True)
+    return analyze_link(url=url, save_outputs=False)
 
 
 def extract_text_from_link_tool_result(result: dict) -> str:

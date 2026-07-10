@@ -27,5 +27,5 @@ def run_semantic_extraction(
         text=text,
         source_tool=source_tool,
         source_type=source_type,
-        save_output=True,
+        save_output=False,
     )

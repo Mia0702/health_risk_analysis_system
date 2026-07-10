@@ -1,16 +1,33 @@
 # Project Structure
 
+This document summarizes the repository layout for `health_risk_analysis_system`.
+
+This document may need further review by the project team.
+
+## Top-Level Layout
+
 ```text
 health_risk_analysis_system/
-|
-├── image_tool/             # Image input, OpenAI Vision, EasyOCR fallback
+├── text_tool/              # Direct text validation and cleaning
+├── image_tool/             # Image analysis and OCR/Vision workflows
+├── speech_tool/            # Audio transcription and text cleanup
 ├── link_tool/              # URL fetching, article extraction, embedded image candidates
-├── speech_tool/            # Audio input and OpenAI speech-to-text
-├── text_tool/              # Direct text input and text cleaning
-├── semantic_extraction/    # Shared semantic extraction for all tools
-└── research_pipeline/      # Integration Pipeline v1
+├── semantic_extraction/    # Structured semantic extraction
+├── knowledge_retrieval/    # CSV and optional Neo4j knowledge lookup
+├── research_pipeline/      # Integration pipeline
+├── line_demo_app/          # LINE webhook demo and Flex Card report
+├── docs/                   # Project documentation
+├── scripts/                # Utility scripts
+├── requirements.txt
+└── README.md
 ```
 
-Each module keeps its own `README.md` and `requirements.txt` so it can still be used independently. The root `requirements.txt` is for teammates who want to install once and run the integrated pipeline.
+## Data and Outputs
 
-Generated files live under each module's `outputs/` directory and should not be committed, except for `.gitkeep` files when present.
+- Source CSV files live under module-specific `data/` directories.
+- Generated files live under `outputs/` directories and should not be committed.
+- Local secrets belong in `.env`, which must not be committed.
+
+## Safety Note
+
+This system is for academic demonstration and preliminary risk screening only. It does not provide medical advice. A missing match does not mean the product or claim is safe. A found product record does not mean the product is suitable for every user.

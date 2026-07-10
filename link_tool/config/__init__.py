@@ -1,0 +1,1 @@
+"""Link tool configuration package."""

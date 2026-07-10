@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib
+import os
 import sys
+from functools import wraps
 from types import ModuleType
 from typing import Any
 
@@ -23,6 +25,7 @@ PROJECT_DIRS = {
     "link_tool": LINK_TOOL_DIR,
     "semantic_extraction": SEMANTIC_EXTRACTION_DIR,
     "knowledge_retrieval": KNOWLEDGE_RETRIEVAL_DIR,
+    "claim_detection": KNOWLEDGE_RETRIEVAL_DIR,
 }
 
 PROJECT_IMPORTS = {
@@ -38,9 +41,13 @@ PROJECT_IMPORTS = {
         "src.knowledge_retrieval_service",
         "retrieve_health_interactions",
     ),
+    "claim_detection": (
+        "tools.claim_detection_tool",
+        "detect_claim_keywords_tool",
+    ),
 }
 
-CONFLICTING_TOP_LEVEL_PACKAGES = ("src", "config", "extraction")
+CONFLICTING_TOP_LEVEL_PACKAGES = ("src", "config", "extraction", "tools")
 
 
 def _project_import_paths(project_dir) -> list[str]:
@@ -103,8 +110,21 @@ def load_tool_function(project_name: str) -> Any:
     _, function_name = PROJECT_IMPORTS[project_name]
 
     try:
-        return getattr(module, function_name)
+        function = getattr(module, function_name)
     except AttributeError as exc:
         raise ImportError(
             f"Sibling project '{project_name}' does not expose '{function_name}'."
         ) from exc
+
+    project_dir = PROJECT_DIRS[project_name]
+
+    @wraps(function)
+    def call_in_project_dir(*args, **kwargs):
+        original_cwd = os.getcwd()
+        try:
+            os.chdir(project_dir)
+            return function(*args, **kwargs)
+        finally:
+            os.chdir(original_cwd)
+
+    return call_in_project_dir

@@ -1,106 +1,146 @@
-# line_demo_app
+# LINE Demo App
 
-LINE demo app，負責接收 LINE 文字、連結、圖片與語音輸入，呼叫 `research_pipeline`，並回傳風險摘要 Flex Card。
+`line_demo_app` is the LINE-facing demo layer for the Health Risk Analysis System. It receives LINE messages, routes input to the Research Pipeline, generates a risk report, and builds a LINE Flex Card.
 
-## LINE Demo v3
+This system is for academic demonstration and preliminary risk screening only. It does not provide medical advice. A missing match does not mean the product or claim is safe. A found product record does not mean the product is suitable for every user.
 
-支援：
+## Module Overview
 
-- 文字
-- 連結
-- 圖片
-- 語音
+The app contains:
 
-目前流程：
+- A FastAPI webhook entry point.
+- Input routing for text, image, audio, and links.
+- A researcher agent that calls `research_pipeline`.
+- A report agent that turns pipeline output into a report.
+- Flex Card templates for LINE replies.
 
-- 文字與連結會由 `researcher_agent.analyze_user_text_or_link()` 判斷後送進 text / link pipeline。
-- 圖片會先下載到 `line_demo_app/inputs/line_image_YYYYMMDD_HHMMSS.jpg`，再送進 image pipeline。
-- 語音會先下載到 `line_demo_app/inputs/line_audio_YYYYMMDD_HHMMSS.m4a`，再送進 speech pipeline。
-- pipeline result 會交給 `report_agent.generate_demo_report()` 與 `templates.build_risk_report_flex()` 產生 LINE Flex Card。
+## LINE Webhook Flow
 
-## 本地測試
+```text
+LINE message
+  -> FastAPI callback
+  -> immediate reply: "🤖 Multimodal Agent is analyzing, please wait..."
+  -> input_router
+  -> researcher_agent
+  -> research_pipeline
+  -> report_agent
+  -> templates
+  -> LINE push_message with final Flex Card
+```
 
-```bash
+The LINE webhook now replies immediately with a processing message:
+
+```text
+🤖 Multimodal Agent is analyzing, please wait...
+```
+
+In the actual Traditional Chinese bot response, the message is:
+
+```text
+🤖 多模態 Agent 正在分析，請稍候...
+```
+
+The final Flex Card report is sent using `push_message` after the background analysis is complete. This avoids using the same `reply_token` twice.
+
+## Supported Inputs
+
+- `text`: analyzed as direct text unless it is detected as a URL.
+- `image`: saved under `inputs/` and sent through the image pipeline.
+- `audio`: saved under `inputs/` and sent through the speech pipeline.
+- `link`: sent through the link pipeline, with embedded image analysis enabled by default where configured.
+
+All supported inputs first receive the processing message. Unsupported inputs receive a short text reply explaining that only text, links, images, and audio are supported.
+
+## Researcher Agent
+
+`researcher_agent.py` loads the Research Pipeline service and passes the correct arguments for each input type. Knowledge Retrieval and Claim Detection can be enabled by default through app configuration.
+
+## Report Agent
+
+`report_agent.py` reads pipeline results and builds a compact report including:
+
+- Risk level.
+- Main claims.
+- Risk signals.
+- Claim keyword warnings.
+- Interaction warnings.
+- Knowledge retrieval status and disclaimers.
+
+The report must not treat `not_found` as safe.
+
+## Flex Card Template
+
+`templates.py` converts the report into a LINE Flex Card. The card can show:
+
+- Overall risk level.
+- Main claims.
+- Risk signals.
+- Suspicious claim keywords.
+- Interaction warnings.
+- Safety suggestion.
+
+## Environment Variables
+
+Use placeholders only:
+
+```text
+OPENAI_API_KEY=your_openai_api_key_here
+LINE_CHANNEL_ACCESS_TOKEN=your_line_channel_access_token_here
+LINE_CHANNEL_SECRET=your_line_channel_secret_here
+ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT=true
+ENABLE_CLAIM_DETECTION_BY_DEFAULT=true
+KNOWLEDGE_ADAPTER=local_csv
+```
+
+Do not commit `.env` or real credentials.
+
+## Local Test
+
+```powershell
 cd line_demo_app
-python local_test.py --text "吃這款新研發的維生素 V666 可以多活十年。"
-python local_test.py --text "https://www.ckd-tsn.org.tw/news-view.php?ID=87"
+python local_test.py --text "這款產品可以根治糖尿病，保證有效。"
+python local_test.py --text "https://example.com/article"
 python local_test.py --image "../image_tool/inputs/test.jpg"
 python local_test.py --audio "../speech_tool/inputs/test_claim.m4a"
 ```
 
-`local_test.py` 會輸出：
+Local test outputs:
 
 - `outputs/latest_pipeline_result.json`
 - `outputs/latest_report.json`
 - `outputs/flex_preview.json`
-- `outputs/YYYYMMDD_HHMMSS_<input_type>_*` 歷史紀錄檔
+- timestamped history files
 
-## 啟動方式
+## Running FastAPI
 
-```bash
+```powershell
 cd line_demo_app
 uvicorn main:app --reload --port 8000
 ```
 
-健康檢查：
+Health check:
 
-```bash
+```powershell
 curl http://127.0.0.1:8000/
 ```
 
-## ngrok 測試
+## ngrok Setup
 
-```bash
+```powershell
 ngrok http 8000
 ```
 
-LINE Developers Webhook URL 設定：
+Set the LINE Developers webhook URL to:
 
 ```text
-https://你的-ngrok網址/callback
+https://your-ngrok-domain/callback
 ```
 
-## 測試流程
+## Safety Notes
 
-1. 傳文字，例如「吃這款新研發的維生素 V666 可以多活十年。」
-2. 傳網址，例如 `https://www.ckd-tsn.org.tw/news-view.php?ID=87`
-3. 傳產品圖片或含有健康宣稱文字的圖片
-4. 傳語音，內容可念出健康宣稱
-
-## 環境變數
-
-請建立 `line_demo_app/.env` 或專案根目錄 `.env`：
-
-```env
-OPENAI_API_KEY=your_openai_api_key_here
-LINE_CHANNEL_ACCESS_TOKEN=your_line_channel_access_token_here
-LINE_CHANNEL_SECRET=your_line_channel_secret_here
-```
-
-`app_config.py` 會載入：
-
-- `line_demo_app/.env`
-- 專案根目錄 `.env`
-
-## 注意事項
-
-- 本 demo 尚未接資料庫與知識圖譜。
-- 目前為初步風險分析。
-- 結果不能取代醫師或專業判斷。
-## Knowledge Retrieval
-
-LINE demo enables Knowledge Retrieval by default:
-
-```python
-ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT = True
-```
-
-`researcher_agent.py` passes `include_knowledge_retrieval=True` for text, link, image, and speech flows when the config is enabled.
-
-`report_agent.py` reads `pipeline_result["knowledge_retrieval_stage"]` and adds:
-
-- `interaction_warnings`
-- `knowledge_status`
-- `knowledge_disclaimer`
-
-Interaction severity can raise the final report risk level using this order: `high > medium > low > unknown`. Flex cards show at most 3 interaction warnings. `not_found` and `failed` statuses are shown as caution messages and must not be presented as safety confirmation.
+- The LINE reply is a screening aid, not medical advice.
+- The processing reply only confirms that analysis has started; it is not a result.
+- A high risk result should be reviewed by qualified professionals.
+- `not_found` does not mean safe.
+- Product records do not guarantee suitability for every user.
+- Generated outputs may contain user content and should be handled carefully.

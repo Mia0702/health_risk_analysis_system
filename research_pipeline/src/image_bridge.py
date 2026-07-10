@@ -7,7 +7,7 @@ from src.tool_importer import load_tool_function
 def run_image_tool(
     image_path: str,
     engine: str = DEFAULT_IMAGE_ENGINE,
-    save_outputs: bool = True,
+    save_outputs: bool = False,
 ) -> dict:
     analyze_image = load_tool_function("image_tool")
     return analyze_image(

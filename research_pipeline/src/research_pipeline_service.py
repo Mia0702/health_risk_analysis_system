@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from src.image_bridge import extract_text_from_image_tool_result, run_image_tool
+from src.claim_detection_bridge import run_claim_detection
 from src.link_bridge import extract_text_from_link_tool_result, run_link_tool
 from src.link_embedded_image_bridge import analyze_link_embedded_images
 from src.output_handler import save_pipeline_json
@@ -48,12 +49,21 @@ def run_research_pipeline(
     url: str | None = None,
     include_link_images: bool = False,
     include_knowledge_retrieval: bool = False,
+    include_claim_detection: bool = True,
     knowledge_adapter: str = "local_csv",
+
     save_outputs: bool = True,
     output_stem: str | None = None,
     progress_callback=None,
 ) -> dict:
     original_input = {}
+    analysis_text = ""
+    claim_detection_stage = {
+        "enabled": False,
+        "status": "disabled",
+        "result": None,
+        "error": None,
+    }
 
     try:
         normalized_input = validate_pipeline_input(
@@ -84,6 +94,45 @@ def run_research_pipeline(
         )
         if progress_callback:
             progress_callback("semantic_completed", "semantic_extraction")
+
+        claim_detection_stage = {
+            "enabled": False,
+            "status": "disabled",
+            "result": None,
+            "error": None,
+        }
+        if include_claim_detection:
+            try:
+                if progress_callback:
+                    progress_callback("claim_detection_started", "Claim Keyword Detection enabled.")
+                claim_detection_result = run_claim_detection(analysis_text)
+                claim_detection_stage = {
+                    "enabled": True,
+                    "status": claim_detection_result.get("claim_keyword_status", "not_found"),
+                    "result": claim_detection_result,
+                    "error": None,
+                }
+                if progress_callback:
+                    found = len(claim_detection_result.get("matches", []))
+                    progress_callback(
+                        "claim_detection_completed",
+                        f"Claim Keyword Detection complete. Matches found: {found}",
+                    )
+            except Exception as exc:
+                claim_detection_stage = {
+                    "enabled": True,
+                    "status": "failed",
+                    "result": None,
+                    "error": {
+                        "type": "claim_detection_error",
+                        "message": str(exc),
+                    },
+                }
+                if progress_callback:
+                    progress_callback(
+                        "claim_detection_failed",
+                        f"Claim Keyword Detection failed: {str(exc)}. Continuing pipeline.",
+                    )
 
         link_embedded_image_stage = None
         combined_semantic_result = None
@@ -219,10 +268,12 @@ def run_research_pipeline(
             semantic_result=semantic_result,
             include_link_images=include_link_images,
             include_knowledge_retrieval=include_knowledge_retrieval,
+            include_claim_detection=include_claim_detection,
             knowledge_adapter=knowledge_adapter,
             link_embedded_image_stage=link_embedded_image_stage,
             combined_semantic_result=combined_semantic_result,
             knowledge_retrieval_stage=knowledge_retrieval_stage,
+            claim_detection_stage=claim_detection_stage,
             pipeline_json_file=None,
         )
 
@@ -248,20 +299,65 @@ def run_research_pipeline(
             stage="input_validation",
             error_type="validation_error",
             message=str(exc),
+            claim_detection_stage=claim_detection_stage,
         )
     except RuntimeError as exc:
+        if include_claim_detection and claim_detection_stage.get("enabled") is False:
+            claim_detection_stage = _build_claim_detection_stage_for_failure(
+                analysis_text=analysis_text,
+                original_input=original_input,
+            )
         return build_pipeline_failed_payload(
             input_type=input_type,
             original_input=original_input,
             stage=_stage_for_error(input_type, "pipeline"),
             error_type="tool_execution_error",
             message=str(exc),
+            claim_detection_stage=claim_detection_stage,
         )
     except Exception as exc:
+        if include_claim_detection and claim_detection_stage.get("enabled") is False:
+            claim_detection_stage = _build_claim_detection_stage_for_failure(
+                analysis_text=analysis_text,
+                original_input=original_input,
+            )
         return build_pipeline_failed_payload(
             input_type=input_type,
             original_input=original_input,
             stage=_stage_for_error(input_type, "pipeline"),
             error_type="tool_execution_error",
             message=str(exc),
+            claim_detection_stage=claim_detection_stage,
         )
+
+
+def _build_claim_detection_stage_for_failure(
+    analysis_text: str,
+    original_input: dict,
+) -> dict:
+    fallback_text = analysis_text
+    if not fallback_text and isinstance(original_input, dict):
+        for key in ("text", "url", "image_path", "audio_path"):
+            value = original_input.get(key)
+            if isinstance(value, str) and value.strip():
+                fallback_text = value
+                break
+
+    try:
+        claim_detection_result = run_claim_detection(fallback_text)
+        return {
+            "enabled": True,
+            "status": claim_detection_result.get("claim_keyword_status", "not_found"),
+            "result": claim_detection_result,
+            "error": None,
+        }
+    except Exception as claim_exc:
+        return {
+            "enabled": True,
+            "status": "failed",
+            "result": None,
+            "error": {
+                "type": "claim_detection_error",
+                "message": str(claim_exc),
+            },
+        }

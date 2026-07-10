@@ -55,6 +55,7 @@ class Neo4jAdapter:
         subjects: list[str],
         objects: list[str] | None = None,
         predicates: list[str] | None = None,
+
         max_results: int = DEFAULT_MAX_RESULTS,
         debug: bool = False,
     ) -> list[dict]:

@@ -16,4 +16,5 @@ for module_name in list(sys.modules):
         if not module_file_text or not module_file_text.startswith(module_root_text):
             sys.modules.pop(module_name, None)
 
+
 from .src.knowledge_retrieval_service import retrieve_health_interactions

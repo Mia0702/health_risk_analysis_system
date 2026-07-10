@@ -1,30 +1,17 @@
 # Link Tool Test Notes
 
-Suggested first-version checks:
+This document lists suggested checks for Link Tool behavior. It may need further review by the project team.
 
-1. Invalid URL
-   - `python main.py --url "example.com/article"`
-   - Expected: CLI reports input error because the URL is missing `http://` or `https://`.
+## Suggested Checks
 
-2. General article page
-   - Use a public news or blog article.
-   - Expected: `status` is `success`, title is populated when available, and body text is readable.
+1. Invalid URL: a URL without `http://` or `https://` should fail validation.
+2. General article page: extraction should return readable title and body text when available.
+3. Product page: extraction should return product text without raw HTML tags.
+4. Unavailable page: known 404 pages should return a failed payload.
+5. Unsupported content: PDF or non-HTML content should fail clearly.
+6. URL normalization: tracking parameters should be removed while meaningful query parameters remain.
+7. Retry session: tests should confirm retry-enabled request sessions can be built.
 
-3. Product introduction page
-   - Use a public product page.
-   - Expected: product text is extracted without raw HTML tags.
+## Safety Note
 
-4. Unavailable page
-   - Use a known 404 URL.
-   - Expected: `status` is `failed` with a clear error message.
-
-5. Extraction failure
-   - Use a page that is not HTML or has almost no readable text.
-   - Expected: `status` is `failed`.
-
-6. URL normalization
-   - Use a URL with `utm_source`, `guccounter`, and a normal query such as `id=123`.
-   - Expected: tracking parameters are removed, normal query parameters are preserved.
-
-7. Retry session
-   - Run unit tests to confirm a retry-enabled `requests.Session` can be built.
+This system is for academic demonstration and preliminary risk screening only. It does not provide medical advice. A missing match does not mean the product or claim is safe. A found product record does not mean the product is suitable for every user.

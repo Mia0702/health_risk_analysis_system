@@ -13,6 +13,7 @@ PROJECT_ROOT = CURRENT_FILE.parent.parent
 BASE_DIR = MODULE_ROOT
 load_dotenv(PROJECT_ROOT / ".env")
 load_dotenv(MODULE_ROOT / ".env", override=False)
+os.chdir(MODULE_ROOT)
 
 from src.pipeline_input_validator import validate_pipeline_input
 from src.research_pipeline_service import run_research_pipeline
@@ -32,6 +33,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--url")
     parser.add_argument("--include-link-images", action="store_true")
     parser.add_argument("--include-knowledge-retrieval", action="store_true")
+    parser.add_argument(
+        "--include-claim-detection",
+        action="store_true",
+        help="Enable suspicious claim keyword detection after semantic extraction",
+    )
     parser.add_argument(
         "--knowledge-adapter",
         choices=["local_csv", "neo4j"],
@@ -86,6 +92,9 @@ def main() -> None:
             "knowledge_running": detail,
             "knowledge_completed": detail,
             "knowledge_failed": detail,
+            "claim_detection_started": detail,
+            "claim_detection_completed": detail,
+            "claim_detection_failed": detail,
             "output_saved": f"Pipeline JSON: {detail}",
         }
         print(messages.get(event, detail))
@@ -98,7 +107,10 @@ def main() -> None:
         url=normalized.get("url"),
         include_link_images=include_link_images,
         include_knowledge_retrieval=args.include_knowledge_retrieval,
+        include_claim_detection=args.include_claim_detection,
+
         knowledge_adapter=args.knowledge_adapter,
+
         save_outputs=not args.no_save,
         output_stem=args.output_stem,
         progress_callback=print_progress,

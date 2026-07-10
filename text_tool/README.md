@@ -1,72 +1,40 @@
 # Text Tool
 
-## 模組定位
+Text Tool validates and packages direct user text for downstream semantic extraction and pipeline use.
 
-Text Tool 負責將使用者直接輸入的純文字轉成標準化可傳遞資料。
+This system is for academic demonstration and preliminary risk screening only. It does not provide medical advice. A missing match does not mean the product or claim is safe. A found product record does not mean the product is suitable for every user.
 
-## 它不做什麼
+## Responsibilities
 
-- 不做 semantic extraction
-- 不判斷真假
-- 不做資料庫查詢
-- 不做知識圖譜
-- 不做風險分析
+- Accept direct text input.
+- Validate non-empty content.
+- Clean and normalize text lightly.
+- Return a JSON payload with `content.text`.
+- Optionally save text and JSON outputs.
 
-## 流程
+## CLI
 
-User Text
-↓
-Text Tool
-↓
-Cleaned Text txt / json
-↓
-後續可交給 semantic_extraction
-
-## CLI 用法
-
-```bash`
-python main.py --text "吃這款新研發的維生素 V666 可以多活十年。"
+```powershell
+python main.py --text "This product can cure diabetes."
 ```
 
-## Python Service 用法
+## Python Usage
 
 ```python
 from src.text_analysis_service import analyze_text
 
-result = analyze_text(
-    "研究指出，這款保健食品可以根治糖尿病。"
-)
-
+result = analyze_text("This product can cure diabetes.")
 print(result["content"]["text"])
 ```
 
-## Agent Tool 用法
+## Agent Tool
 
 ```python
 from tools.text_analysis_tool import analyze_text_tool
 
-result = analyze_text_tool(
-    "吃這款新研發的維生素 V666 可以多活十年。"
-)
-
-print(result["content"]["text"])
+result = analyze_text_tool("This product can cure diabetes.")
 ```
 
-## 後續與 semantic_extraction 串接
+## Outputs
 
-Text Tool 輸出的：
-
-```python
-result["content"]["text"]
-```
-
-可直接傳入 semantic_extraction 模組。
-
-## 輸出檔案
-
-預設輸出到 `outputs/`：
-
-- `outputs/<stem>_text_result.txt`
-- `outputs/<stem>_text_result.json`
-
-目前 `.gitignore` 會忽略 `outputs/*.txt` 與 `outputs/*.json`，避免測試輸出檔被提交。
+Generated files are written under `outputs/` when saving is enabled. Do not commit generated outputs.

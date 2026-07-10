@@ -10,10 +10,12 @@ def build_pipeline_success_payload(
     semantic_result: dict,
     include_link_images: bool = False,
     include_knowledge_retrieval: bool = False,
+    include_claim_detection: bool = False,
     knowledge_adapter: str = "local_csv",
     link_embedded_image_stage: dict | None = None,
     combined_semantic_result: dict | None = None,
     knowledge_retrieval_stage: dict | None = None,
+    claim_detection_stage: dict | None = None,
     pipeline_json_file: str | None = None,
 ) -> dict:
     payload = {
@@ -23,6 +25,7 @@ def build_pipeline_success_payload(
             "input_type": input_type,
             "include_link_images": include_link_images,
             "include_knowledge_retrieval": include_knowledge_retrieval,
+            "include_claim_detection": include_claim_detection,
             "knowledge_adapter": knowledge_adapter,
         },
         "original_input": original_input,
@@ -40,11 +43,20 @@ def build_pipeline_success_payload(
     }
 
     payload["link_embedded_image_stage"] = (
-        link_embedded_image_stage if link_embedded_image_stage is not None else {"enabled": False}
+        link_embedded_image_stage
+        if link_embedded_image_stage is not None
+        else {"enabled": False}
     )
     payload["combined_semantic_result"] = combined_semantic_result
     payload["knowledge_retrieval_stage"] = (
-        knowledge_retrieval_stage if knowledge_retrieval_stage is not None else {"enabled": False}
+        knowledge_retrieval_stage
+        if knowledge_retrieval_stage is not None
+        else {"enabled": False}
+    )
+    payload["claim_detection_stage"] = (
+        claim_detection_stage
+        if claim_detection_stage is not None
+        else {"enabled": False, "status": "disabled", "result": None, "error": None}
     )
 
     return payload
@@ -56,8 +68,9 @@ def build_pipeline_failed_payload(
     stage: str,
     error_type: str,
     message: str,
+    claim_detection_stage: dict | None = None,
 ) -> dict:
-    return {
+    payload = {
         "status": "failed",
         "pipeline": {
             "name": "research_pipeline_v2",
@@ -70,3 +83,6 @@ def build_pipeline_failed_payload(
             "message": message,
         },
     }
+    if claim_detection_stage is not None:
+        payload["claim_detection_stage"] = claim_detection_stage
+    return payload

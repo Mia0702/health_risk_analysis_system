@@ -20,5 +20,10 @@ LINE_DEMO_INPUT_DIR.mkdir(parents=True, exist_ok=True)
 LINE_DEMO_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 ENABLE_LINK_IMAGES_BY_DEFAULT = True
-ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT = True
+ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT = (
+    os.getenv("ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT", "true").lower() == "true"
+)
+ENABLE_CLAIM_DETECTION_BY_DEFAULT = (
+    os.getenv("ENABLE_CLAIM_DETECTION_BY_DEFAULT", "true").lower() == "true"
+)
 KNOWLEDGE_ADAPTER = os.getenv("KNOWLEDGE_ADAPTER", "local_csv")

@@ -31,17 +31,14 @@ MEDIUM_RISK_FLAGS = {
 }
 
 RISK_FLAG_DESCRIPTIONS = {
-    "medical_treatment_claim": "Claims to treat, cure, or prevent disease need medical evidence.",
-    "absolute_effect_claim": "Uses absolute effect language that may overstate certainty.",
-    "vague_scientific_claim": "Uses scientific-sounding wording without enough detail.",
-    "unsupported_certainty": "States a conclusion with more certainty than the evidence supports.",
-    "celebrity_or_expert_authority_claim": "Relies on authority or endorsement rather than evidence.",
+    "medical_treatment_claim": "涉及治療、治癒或預防疾病的宣稱，需要醫療與法規證據支持。",
+    "absolute_effect_claim": "使用絕對化效果用語，可能過度強化效果或保證程度。",
+    "vague_scientific_claim": "使用科學化用語但缺少具體佐證，建議進一步查證。",
+    "unsupported_certainty": "內容呈現過高確定性，應確認是否有可靠來源支持。",
+    "celebrity_or_expert_authority_claim": "內容可能依賴名人、專家或權威背書，而非具體證據。",
 }
 
-DISCLAIMER = (
-    "Knowledge Retrieval is based on a limited local CSV dataset. It is not medical "
-    "advice and cannot prove that an input is safe."
-)
+DISCLAIMER = "知識檢索資料有限，結果僅供初步風險篩檢，不構成醫療建議，也不能證明輸入內容安全。"
 
 
 def _normalize_flags(flags: Any) -> list[str]:
@@ -115,20 +112,28 @@ def _extract_input_type(pipeline_result: dict) -> str:
 
 def _build_risk_summary(risk_level: str) -> str:
     if risk_level == "high":
-        return "High risk signals were found. Review carefully before trusting or sharing this content."
+        return "偵測到可能涉及疾病治療、誇大效果或食藥交互作用的內容，風險較高。"
     if risk_level == "medium":
-        return "Some risk signals were found. Treat the content as unverified until checked."
+        return "偵測到部分可疑宣稱或需要進一步查證的內容。"
     if risk_level == "low":
-        return "Only limited claim risk signals were found, but this does not confirm safety."
-    return "The input did not provide enough structured evidence for a confident risk level."
+        return "目前未偵測到明顯高風險內容，但仍建議搭配可靠來源確認。"
+    return "目前資訊不足，無法完整判斷風險。"
 
 
 def _has_short_text_claim(text: str) -> bool:
-    return bool(text and len(text.strip()) <= 120 and not text.lower().startswith(("http://", "https://")))
+    return bool(
+        text
+        and len(text.strip()) <= 120
+        and not text.lower().startswith(("http://", "https://"))
+    )
 
 
 def _extract_knowledge_stage(pipeline_result: dict) -> dict:
     return pipeline_result.get("knowledge_retrieval_stage", {}) or {}
+
+
+def _extract_claim_detection_stage(pipeline_result: dict) -> dict:
+    return pipeline_result.get("claim_detection_stage", {}) or {}
 
 
 def _severity_rank(value: str) -> int:
@@ -138,6 +143,38 @@ def _severity_rank(value: str) -> int:
 def _max_risk_level(base: str, knowledge: str) -> str:
     ranks = {"unknown": 0, "low": 1, "medium": 2, "high": 3}
     return max((base, knowledge), key=lambda value: ranks.get(value, 0))
+
+
+def _build_claim_keyword_warnings(claim_detection_stage: dict) -> list[dict]:
+    result = claim_detection_stage.get("result") or {}
+    raw = result.get("matches") if isinstance(result, dict) else []
+    warnings = []
+
+    if not isinstance(raw, list):
+        return []
+
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        risk_level = str(item.get("risk_level") or "unknown").lower()
+        warnings.append(
+            {
+                "keyword": item.get("keyword", ""),
+                "risk_level": risk_level if risk_level in {"high", "medium", "low"} else "unknown",
+                "category": item.get("category", ""),
+                "reason": item.get("reason", ""),
+                "risk_weight": int(item.get("risk_weight") or 0),
+            }
+        )
+
+    warnings.sort(
+        key=lambda item: (
+            -_severity_rank(item["risk_level"]),
+            -item["risk_weight"],
+            item.get("keyword", ""),
+        )
+    )
+    return warnings
 
 
 def _build_interaction_warnings(knowledge_stage: dict) -> list[dict]:
@@ -159,7 +196,8 @@ def _build_interaction_warnings(knowledge_stage: dict) -> list[dict]:
                 "severity": severity if severity in {"high", "medium", "low"} else "unknown",
                 "description": item.get("reason_mechanism") or item.get("description") or "",
                 "symptoms": item.get("symptoms") or "",
-                "recommendation": item.get("recommendation") or "Consult a qualified clinician or pharmacist.",
+                "recommendation": item.get("recommendation")
+                or "若本身有疾病、正在服藥、孕期或準備手術，建議先諮詢醫師或藥師。",
             }
         )
 
@@ -175,11 +213,11 @@ def _build_interaction_warnings(knowledge_stage: dict) -> list[dict]:
 
 def _build_knowledge_status_description(knowledge_status: str) -> str:
     if knowledge_status == "not_found":
-        return "No matching interaction was found in the local dataset. This does not mean the input is safe."
+        return "目前知識庫未找到明確交互作用，但不代表一定安全。"
     if knowledge_status in {"failed", "unavailable"}:
-        return "Knowledge Retrieval could not complete. The report continues with semantic analysis only."
+        return "知識檢索暫時無法使用，本次結果僅依輸入內容進行初步分析。"
     if knowledge_status == "disabled":
-        return "Knowledge Retrieval was disabled for this run."
+        return "知識檢索未啟用。"
     return DISCLAIMER
 
 
@@ -215,7 +253,9 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         )
 
     knowledge_stage = _extract_knowledge_stage(pipeline_result)
+    claim_detection_stage = _extract_claim_detection_stage(pipeline_result)
     interaction_warnings = _build_interaction_warnings(knowledge_stage)
+    claim_keyword_warnings = _build_claim_keyword_warnings(claim_detection_stage)
     knowledge_status = knowledge_stage.get("status", "disabled")
     knowledge_disclaimer = _build_knowledge_status_description(knowledge_status)
     knowledge_source = _extract_knowledge_source(knowledge_stage)
@@ -280,10 +320,21 @@ def generate_demo_report(pipeline_result: dict) -> dict:
 
     final_risk_level = _max_risk_level(risk_level, knowledge_max_level)
 
+    claim_keyword_max_level = "unknown"
+    if any(item["risk_level"] == "high" for item in claim_keyword_warnings):
+        claim_keyword_max_level = "high"
+    elif any(item["risk_level"] == "medium" for item in claim_keyword_warnings):
+        claim_keyword_max_level = "medium"
+    elif any(item["risk_level"] == "low" for item in claim_keyword_warnings):
+        claim_keyword_max_level = "low"
+
+    if claim_keyword_max_level in {"high", "medium"}:
+        final_risk_level = _max_risk_level(final_risk_level, claim_keyword_max_level)
+
     if "disease_treatment" in claim_categories:
-        risk_signals.append("Disease treatment or prevention claim detected.")
+        risk_signals.append("偵測到可能涉及疾病治療或疾病預防的宣稱。")
     if any(category in claim_categories for category in ["health_benefit", "disease_prevention"]):
-        risk_signals.append("Health benefit claim should be checked against reliable evidence.")
+        risk_signals.append("保健功效宣稱應搭配可靠來源查證。")
 
     for flag in all_flags:
         description = RISK_FLAG_DESCRIPTIONS.get(flag)
@@ -291,36 +342,40 @@ def generate_demo_report(pipeline_result: dict) -> dict:
             risk_signals.append(description)
 
     if matched_high_keywords:
-        risk_signals.append(f"High-risk wording detected: {', '.join(matched_high_keywords[:3])}.")
+        risk_signals.append(f"偵測到高風險用語：{', '.join(matched_high_keywords[:3])}。")
     if matched_medium_keywords:
-        risk_signals.append(f"Medium-risk wording detected: {', '.join(matched_medium_keywords[:3])}.")
+        risk_signals.append(f"偵測到中度風險用語：{', '.join(matched_medium_keywords[:3])}。")
+    if claim_keyword_warnings:
+        keywords = "、".join(item["keyword"] for item in claim_keyword_warnings[:3])
+        risk_signals.append(f"偵測到可疑宣稱關鍵詞：{keywords}。")
     if interaction_warnings:
-        risk_signals.append("Knowledge Retrieval found possible interaction warnings.")
+        risk_signals.append("知識庫找到可能的食藥／保健品交互作用警示。")
     elif knowledge_status == "not_found":
-        risk_signals.append("No interaction match was found, which is not proof of safety.")
+        risk_signals.append("目前知識庫未找到明確交互作用，但不代表一定安全。")
     elif knowledge_status in {"failed", "unavailable"}:
-        risk_signals.append("Knowledge Retrieval was unavailable, so interaction risk may be incomplete.")
+        risk_signals.append("知識檢索暫時無法使用，交互作用風險可能不完整。")
 
     risk_signals = _dedupe(risk_signals)
     if not risk_signals:
-        risk_signals = ["No major claim risk signal was detected in the extracted content."]
+        risk_signals = ["目前未偵測到明顯高風險訊號，但不代表內容一定安全。"]
 
     main_claims = _dedupe(claim_texts)[:3]
     if not main_claims and _has_short_text_claim(original_text):
         main_claims = [original_text]
     if not main_claims:
-        main_claims = ["No explicit health claim was extracted."]
+        main_claims = ["未擷取到明確健康宣稱。"]
 
     return {
-        "title": "Health Risk Analysis Report",
+        "title": "保健食品風險分析",
         "input_type": _extract_input_type(pipeline_result),
         "risk_level": final_risk_level,
         "summary": _build_risk_summary(final_risk_level),
         "main_claims": main_claims[:3],
         "risk_signals": risk_signals[:6],
+        "claim_keyword_warnings": claim_keyword_warnings,
         "interaction_warnings": interaction_warnings,
         "knowledge_status": knowledge_status,
         "knowledge_source": knowledge_source,
         "knowledge_disclaimer": knowledge_disclaimer,
-        "suggestion": "Do not use this result as medical advice. Confirm important decisions with qualified professionals.",
+        "suggestion": "建議不要僅依此內容判斷；若涉及疾病、用藥或身體不適，請諮詢醫師或藥師。",
     }

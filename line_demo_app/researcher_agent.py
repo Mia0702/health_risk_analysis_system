@@ -1,9 +1,24 @@
 from pathlib import Path
 import importlib.util
+import os
 import sys
 
-from app_config import ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT, KNOWLEDGE_ADAPTER
-from input_router import detect_text_input_type
+from dotenv import load_dotenv
+
+try:
+    from .app_config import (
+        ENABLE_CLAIM_DETECTION_BY_DEFAULT,
+        ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
+        KNOWLEDGE_ADAPTER,
+    )
+    from .input_router import detect_text_input_type
+except ImportError:
+    from app_config import (
+        ENABLE_CLAIM_DETECTION_BY_DEFAULT,
+        ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
+        KNOWLEDGE_ADAPTER,
+    )
+    from input_router import detect_text_input_type
 
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BASE_DIR.parent
@@ -13,8 +28,9 @@ RESEARCH_PIPELINE_SRC_DIR = RESEARCH_PIPELINE_DIR / "src"
 
 def _load_research_pipeline_service():
     original_sys_path = sys.path.copy()
+    original_cwd = Path.cwd()
     try:
-        # 防止 line_demo_app/app_config.py 與 research_pipeline/config 產生衝突
+        os.chdir(RESEARCH_PIPELINE_DIR)
         sys.path = [
             p
             for p in sys.path
@@ -48,48 +64,64 @@ def _load_research_pipeline_service():
         loader.exec_module(module)
         return module.run_research_pipeline
     finally:
+        os.chdir(original_cwd)
         sys.path = original_sys_path
 
 
 run_research_pipeline = _load_research_pipeline_service()
 
 
+def _run_pipeline(**kwargs) -> dict:
+    original_cwd = Path.cwd()
+    try:
+        load_dotenv(PROJECT_ROOT / ".env", override=False)
+        load_dotenv(RESEARCH_PIPELINE_DIR / ".env", override=True)
+        os.chdir(RESEARCH_PIPELINE_DIR)
+        return run_research_pipeline(**kwargs)
+    finally:
+        os.chdir(original_cwd)
+
+
 def analyze_user_text_or_link(user_input: str) -> dict:
     input_type = detect_text_input_type(user_input)
     if input_type == "link":
-        return run_research_pipeline(
+        return _run_pipeline(
             input_type="link",
             url=user_input,
             include_link_images=True,
             include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
+            include_claim_detection=ENABLE_CLAIM_DETECTION_BY_DEFAULT,
             knowledge_adapter=KNOWLEDGE_ADAPTER,
             save_outputs=True,
         )
 
-    return run_research_pipeline(
+    return _run_pipeline(
         input_type="text",
         text=user_input,
         include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
+        include_claim_detection=ENABLE_CLAIM_DETECTION_BY_DEFAULT,
         knowledge_adapter=KNOWLEDGE_ADAPTER,
         save_outputs=True,
     )
 
 
 def analyze_user_image(image_path: str) -> dict:
-    return run_research_pipeline(
+    return _run_pipeline(
         input_type="image",
         image_path=image_path,
         include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
+        include_claim_detection=ENABLE_CLAIM_DETECTION_BY_DEFAULT,
         knowledge_adapter=KNOWLEDGE_ADAPTER,
         save_outputs=True,
     )
 
 
 def analyze_user_speech(audio_path: str) -> dict:
-    return run_research_pipeline(
+    return _run_pipeline(
         input_type="speech",
         audio_path=audio_path,
         include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
+        include_claim_detection=ENABLE_CLAIM_DETECTION_BY_DEFAULT,
         knowledge_adapter=KNOWLEDGE_ADAPTER,
         save_outputs=True,
     )

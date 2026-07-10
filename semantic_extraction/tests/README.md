@@ -1,51 +1,27 @@
-# Test Samples
+# Semantic Extraction Test Samples
 
-此資料夾目前提供語意抽取的人工驗證樣例。由於核心功能需要呼叫 OpenAI API，建議先用 CLI 驗證下列文本。
+This document describes intended semantic extraction test themes. It may need further review by the project team.
 
-## 測試案例一
+## Test Themes
 
-文字：
+- Product claims that imply treatment, cure, or disease prevention.
+- Vague scientific claims without specific evidence.
+- Label-like content containing product names, ingredients, usage, warnings, and notices.
+- Claims with possible red flags.
+- Schema contract validation for entities, claims, evidence mentions, and label information.
 
-```text
-吃這個新研發的維生素 V666 可以多活 10 年。
-```
-
-期望：
-
-- `entities.products` 可能包含 `維生素 V666`
-- `claims` 至少 1 筆
-- `claim_category` 接近 `life_extension`
-- `possible_red_flags` 應包含 `life_extension_claim`
-
-## 測試案例二
-
-文字：
+## Example Text
 
 ```text
-研究指出，這款保健食品可以根治糖尿病。
+This product can cure chronic disease and is clinically proven.
 ```
 
-期望：
+Expected behavior:
 
-- `claims` 至少 1 筆
-- `evidence_mentions` 至少 1 筆
-- `evidence_mentions[0].is_specific = false`
-- `possible_red_flags` 含 `medical_treatment_claim` 或 `vague_scientific_claim`
+- At least one claim should be extracted.
+- Possible red flags may include treatment or vague scientific claim indicators.
+- The output should follow the schema in `extraction/schemas.py`.
 
-## 測試案例三
+## Safety Note
 
-文字：
-
-```text
-金盞花葉黃素複方咀嚼錠
-成份：葉黃素、維生素C、維生素E
-食用方法：每日3粒
-注意事項：請勿超過建議攝取量
-```
-
-期望：
-
-- `label_information.product_name` 有值
-- `label_information.ingredients` 有值
-- `label_information.usage` 有值
-- `label_information.warnings` 有值
+This system is for academic demonstration and preliminary risk screening only. It does not provide medical advice. A missing match does not mean the product or claim is safe. A found product record does not mean the product is suitable for every user.

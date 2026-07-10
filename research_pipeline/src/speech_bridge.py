@@ -5,7 +5,7 @@ from src.tool_importer import load_tool_function
 
 def run_speech_tool(audio_path: str) -> dict:
     analyze_speech = load_tool_function("speech_tool")
-    return analyze_speech(audio_path=audio_path, save_outputs=True)
+    return analyze_speech(audio_path=audio_path, save_outputs=False)
 
 
 def extract_text_from_speech_tool_result(result: dict) -> str:

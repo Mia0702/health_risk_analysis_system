@@ -1,0 +1,1 @@
+"""Text tool configuration package."""

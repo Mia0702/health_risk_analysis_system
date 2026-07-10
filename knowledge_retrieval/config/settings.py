@@ -14,6 +14,8 @@ OUTPUT_DIR = MODULE_ROOT / "outputs"
 
 SOURCE_CSV_PATH = DATA_DIR / "health_triples_with_reasons.csv"
 NORMALIZED_CSV_PATH = DATA_DIR / "health_triples_normalized.csv"
+CLAIM_KEYWORDS_CSV_PATH = DATA_DIR / "claim_keywords.csv"
+HEALTH_FOOD_PRODUCTS_CSV_PATH = DATA_DIR / "health_food_produce.csv"
 
 DEFAULT_MAX_RESULTS = 20
 
