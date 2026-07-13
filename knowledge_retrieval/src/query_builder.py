@@ -89,6 +89,7 @@ def build_knowledge_query(extracted_information: dict) -> dict:
     return {
         "subjects": _normalize_string_values(subjects),
         "objects": _normalize_string_values(objects),
+        "interaction_query_mode": "specific_pair" if subjects and objects else "open_ended",
         "predicates": [
             "Contraindication_Drug",
             "Contraindication_Food",

@@ -3,7 +3,10 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from config.settings import HEALTH_FOOD_PRODUCTS_CSV_PATH
+try:
+    from ..config.settings import HEALTH_FOOD_PRODUCTS_CSV_PATH
+except ImportError:
+    from config.settings import HEALTH_FOOD_PRODUCTS_CSV_PATH
 
 FIELD_MAP = {
     "許可證字號": "certificate_no",

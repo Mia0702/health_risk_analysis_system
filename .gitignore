@@ -43,6 +43,8 @@ Thumbs.db
 !**/outputs/.gitkeep
 **/inputs/line_image_*
 **/inputs/line_audio_*
+line_demo_app/inputs/sessions/
+**/inputs/sessions/
 
 # Temporary or cache files
 *.log

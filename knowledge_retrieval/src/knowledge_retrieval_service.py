@@ -110,6 +110,9 @@ def _run_local_csv_fallback(
             "reason": reason,
         },
     )
+    result.update({key: result_data[key] for key in (
+        "interaction_query_mode", "interaction_status", "related_results_available"
+    ) if key in result_data})
     if save_outputs:
         _save_result(result)
     return result
@@ -146,6 +149,9 @@ def retrieve_health_interactions(
             interaction_results=result_data["interaction_results"],
             adapter_name=result_adapter_name,
         )
+        result.update({key: result_data[key] for key in (
+            "interaction_query_mode", "interaction_status", "related_results_available"
+        ) if key in result_data})
 
         if save_outputs:
             _save_result(result)

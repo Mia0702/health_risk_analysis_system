@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from knowledge_retrieval.src.source_aggregator import collect_used_sources
+from knowledge_retrieval.src.source_resolver import resolve_sources
+from knowledge_retrieval.src.interaction_result_selector import select_best_interaction_results
+
 HIGH_KEYWORDS = [
     "cure",
     "treat",
@@ -136,6 +140,26 @@ def _extract_claim_detection_stage(pipeline_result: dict) -> dict:
     return pipeline_result.get("claim_detection_stage", {}) or {}
 
 
+def _extract_product_results(knowledge_stage: dict) -> list[dict]:
+    def find(value):
+        if isinstance(value, dict):
+            if isinstance(value.get("purchasable_candidates"), list):
+                return value["purchasable_candidates"]
+            if isinstance(value.get("products"), list):
+                return value["products"]
+            for child in value.values():
+                found = find(child)
+                if found is not None:
+                    return found
+        elif isinstance(value, list):
+            for child in value:
+                found = find(child)
+                if found is not None:
+                    return found
+        return None
+    return find(knowledge_stage.get("result") or {}) or []
+
+
 def _severity_rank(value: str) -> int:
     return {"high": 3, "medium": 2, "low": 1, "unknown": 0}.get(value, 0)
 
@@ -241,7 +265,7 @@ def _extract_knowledge_source(knowledge_stage: dict) -> str:
     return "disabled"
 
 
-def generate_demo_report(pipeline_result: dict) -> dict:
+def _generate_legacy_report(pipeline_result: dict) -> dict:
     combined_semantic = pipeline_result.get("combined_semantic_result")
     if combined_semantic:
         semantic_source = combined_semantic
@@ -259,6 +283,8 @@ def generate_demo_report(pipeline_result: dict) -> dict:
     knowledge_status = knowledge_stage.get("status", "disabled")
     knowledge_disclaimer = _build_knowledge_status_description(knowledge_status)
     knowledge_source = _extract_knowledge_source(knowledge_stage)
+    evidence_sources = collect_used_sources(pipeline_result)
+    product_query_results = _extract_product_results(knowledge_stage)
 
     claims = _collect_claims(semantic_source)
     original_text = _extract_original_text(pipeline_result)
@@ -377,5 +403,162 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         "knowledge_status": knowledge_status,
         "knowledge_source": knowledge_source,
         "knowledge_disclaimer": knowledge_disclaimer,
+        "evidence_sources": evidence_sources,
+        "product_query_results": product_query_results,
+        "product_query_disclaimer": "以下為目前資料中證況顯示為核可的產品紀錄，不代表購買推薦。",
+        "source_disclaimer": "以下連結為本次分析實際引用的政府或醫院官方資料；來源仍可能更新，請以官方頁面最新內容為準。",
         "suggestion": "建議不要僅依此內容判斷；若涉及疾病、用藥或身體不適，請諮詢醫師或藥師。",
     }
+
+
+def select_relevant_pipeline_results(pipeline_result: dict, intent_result: dict) -> dict:
+    intent = intent_result.get("intent_type", "general_query")
+    selected = {"intent_stage": pipeline_result.get("intent_stage", {})}
+    if intent in {"product_query", "registration_query", "ingredient_effect_query"}:
+        selected["product_query_stage"] = pipeline_result.get("product_query_stage", {})
+    elif intent == "interaction_query":
+        selected["knowledge_retrieval_stage"] = pipeline_result.get("knowledge_retrieval_stage", {})
+    elif intent == "claim_analysis":
+        selected["claim_detection_stage"] = pipeline_result.get("claim_detection_stage", {})
+        selected["semantic_extraction_stage"] = pipeline_result.get("semantic_extraction_stage", {})
+        selected["combined_semantic_result"] = pipeline_result.get("combined_semantic_result", {})
+        selected["regulation_sources"] = resolve_sources("claim_regulation", "*")
+    return selected
+
+
+def _intent_sources(selected: dict, intent: str) -> list[dict]:
+    allowed_supports = {
+        "product_query": {"certificate_status", "approved_claim", "official_dataset_record", "ingredient_standard", "approved_effect", "dosage", "warning"},
+        "registration_query": {"certificate_status", "official_dataset_record"},
+        "ingredient_effect_query": {"ingredient_standard", "approved_effect", "approved_claim", "dosage", "warning", "labeling"},
+        "interaction_query": {"medication_notice", "interaction", "warning"},
+        "claim_analysis": {"labeling", "claim_regulation", "advertising_regulation"},
+    }.get(intent, set())
+    return [source for source in collect_used_sources(selected) if set(source.get("supports") or []) & allowed_supports]
+
+
+def _common_report(intent: str, title: str, input_analysis: str, pipeline_result: dict, selected: dict) -> dict:
+    return {
+        "intent_type": intent,
+        "title": title,
+        "subtitle": "AI 輔助官方資料整理",
+        "input_type": _extract_input_type(pipeline_result),
+        "input_analysis": input_analysis,
+        "summary": "",
+        "warnings": [],
+        "evidence_sources": _intent_sources(selected, intent),
+        "source_disclaimer": "以下連結為本次分析實際引用的政府或醫院官方資料；來源仍可能更新，請以官方頁面最新內容為準。",
+    }
+
+
+def _product_result(selected: dict) -> dict:
+    stage = selected.get("product_query_stage") or {}
+    return stage.get("result") or {}
+
+
+def _build_product_report(pipeline_result: dict, intent_result: dict, selected: dict) -> dict:
+    result = _product_result(selected)
+    products = result.get("products") or []
+    valid = [item for item in products if item.get("certificate_validity") == "valid"]
+    excluded = [item for item in products if item.get("certificate_validity") in {"expired", "revoked"}]
+    subject = intent_result.get("query_subject") or "產品"
+    report = _common_report("product_query", "保健食品產品查詢", f"使用者想查詢{subject}相關產品、品牌或申請商資訊。", pipeline_result, selected)
+    report.update(
+        query_subject=subject, products=valid, valid_product_count=len(valid),
+        expired_product_count=sum(item.get("certificate_validity") == "expired" for item in products),
+        excluded_records_summary={"total": len(excluded), "expired": sum(item.get("certificate_validity") == "expired" for item in excluded), "revoked": sum(item.get("certificate_validity") == "revoked" for item in excluded)},
+        product_disclaimer="以下為目前官方資料中查到且證況顯示為核可的產品紀錄，不代表購買推薦。",
+        summary=f"目前資料找到 {len(valid)} 筆證況顯示為核可的產品紀錄。",
+    )
+    return report
+
+
+def _registration_status(products: list[dict]) -> str:
+    states = [item.get("certificate_validity", "unknown") for item in products]
+    if not states: return "not_found"
+    if len(products) > 1: return "multiple_matches"
+    return states[0] if states[0] in {"valid", "expired", "revoked"} else "unknown"
+
+
+def _build_registration_report(pipeline_result: dict, intent_result: dict, selected: dict) -> dict:
+    products = _product_result(selected).get("products") or []
+    status = _registration_status(products)
+    messages = {"valid": "目前資料顯示為核可。", "expired": "曾有核可紀錄，但目前證況顯示為失效。", "revoked": "曾有紀錄，但目前已註銷、撤銷或廢止。", "not_found": "目前資料未查到相符紀錄，不代表產品一定違法，可能是名稱不同或資料尚未更新。", "multiple_matches": "目前資料找到多筆相符紀錄，請以產品名稱或許可證字號進一步確認。", "unknown": "目前資料無法確認登記狀態。"}
+    report = _common_report("registration_query", "保健食品登記查詢", "使用者想確認此產品的許可證、證況與登記資訊。", pipeline_result, selected)
+    report.update(registration_status=status, products=products[:5], summary=messages[status])
+    return report
+
+
+def _build_ingredient_report(pipeline_result: dict, intent_result: dict, selected: dict) -> dict:
+    products = (_product_result(selected).get("products") or [])[:5]
+    unique = lambda key: list(dict.fromkeys(item.get(key) for item in products if item.get(key)))
+    subject = intent_result.get("query_subject") or "產品"
+    report = _common_report("ingredient_effect_query", "成分與功效查詢", f"使用者想查詢{subject}的成分、核准功效、宣稱或警語資訊。", pipeline_result, selected)
+    report.update(products=products, ingredients=unique("functional_ingredients"), approved_effects=unique("health_effect"), approved_claims=unique("approved_claim"), notices=unique("notice"), warnings=unique("warning"), general_information=[])
+    report["summary"] = f"整理目前資料中最多 {len(products)} 筆相符產品的成分與核准資訊。"
+    return report
+
+
+def _interaction_items(pipeline_result: dict, intent_result: dict) -> list[dict]:
+    raw = ((pipeline_result.get("knowledge_retrieval_stage") or {}).get("result") or {}).get("interaction_results") or []
+    objects = intent_result.get("query_objects") or []
+    subject = intent_result.get("query_subject") or ""
+    mode = intent_result.get("interaction_query_mode") or ("specific_pair" if subject and objects else "open_ended")
+    selected = select_best_interaction_results(raw, [subject] if subject else [], objects, mode)
+    output = []
+    limit = 2 if mode == "specific_pair" else 3
+    for item in selected[:limit]:
+        output.append({"subject": item.get("subject", ""), "object": item.get("object", ""), "severity": item.get("severity", "unknown"), "reason": item.get("reason_mechanism") or item.get("description") or "", "recommendation": item.get("recommendation") or "建議使用前諮詢醫師或藥師", "evidence_sources": item.get("evidence_sources") or []})
+    return output
+
+
+def _build_interaction_report(pipeline_result: dict, intent_result: dict, selected: dict) -> dict:
+    interactions = _interaction_items(pipeline_result, intent_result)
+    mode = intent_result.get("interaction_query_mode") or "open_ended"
+    levels = [item["severity"] for item in interactions]
+    risk = max(levels or ["unknown"], key=_severity_rank)
+    subject = intent_result.get("query_subject") or "相關保健品"
+    objects = intent_result.get("query_objects") or []
+    pair_label = f"{subject} × {objects[0]}" if objects else subject
+    source_selection = {"intent_stage": selected.get("intent_stage", {}), "used_interactions": interactions}
+    report = _common_report("interaction_query", "食藥／保健品交互作用分析", f"使用者想查詢{pair_label}的交互作用。" if mode == "specific_pair" else f"使用者想查詢{subject}可能涉及的食藥或保健品交互作用。", pipeline_result, source_selection)
+    if mode == "specific_pair" and interactions:
+        first = interactions[0]
+        summary = f"目前知識資料顯示，{first['subject']}與{first['object']}可能有交互作用。{first['reason']} {first['recommendation']}".strip()
+        suggestion = first["recommendation"]
+    elif mode == "specific_pair":
+        summary = f"目前知識庫未找到「{pair_label}」的明確配對資料，但不代表可以安全併用。"
+        suggestion = "建議確認藥品正式名稱，並諮詢醫師或藥師。"
+    else:
+        summary = "找到可能的交互作用警示，請依實際用藥向醫師或藥師確認。" if interactions else "目前資料未找到明確交互作用，但不代表一定安全。"
+        suggestion = "涉及用藥或身體不適時，請先諮詢醫師或藥師。"
+    knowledge_result = ((pipeline_result.get("knowledge_retrieval_stage") or {}).get("result") or {})
+    report.update(risk_level=risk, interaction_query_mode=mode, interaction_status="found" if interactions else "not_found", interaction_warnings=interactions, summary=summary, suggestion=suggestion, related_results_available=bool(knowledge_result.get("related_results_available")))
+    return report
+
+
+def _build_claim_report(pipeline_result: dict, intent_result: dict, selected: dict) -> dict:
+    sanitized = dict(pipeline_result)
+    sanitized.pop("knowledge_retrieval_stage", None)
+    legacy = _generate_legacy_report(sanitized)
+    report = _common_report("claim_analysis", "宣稱內容分析", "使用者想確認內容是否涉及誇大、疾病療效或違規宣稱。", pipeline_result, selected)
+    report.update(risk_level=legacy["risk_level"], detected_claims=legacy["main_claims"], claim_keyword_warnings=legacy["claim_keyword_warnings"], risk_signals=legacy["risk_signals"], summary=legacy["summary"], suggestion=legacy["suggestion"])
+    return report
+
+
+def _build_general_report(pipeline_result: dict, selected: dict) -> dict:
+    report = _common_report("general_query", "健康資訊查詢", "目前無法明確判斷查詢類型，以下提供簡要整理。", pipeline_result, selected)
+    report["summary"] = "請補充產品名稱、許可證字號、成分、用藥或欲查核的宣稱，以取得更精確結果。"
+    return report
+
+
+def generate_demo_report(pipeline_result: dict) -> dict:
+    intent_stage = pipeline_result.get("intent_stage") or {}
+    intent_result = intent_stage.get("result") if intent_stage.get("status") == "success" else None
+    if not intent_result:
+        return _generate_legacy_report(pipeline_result)
+    selected = select_relevant_pipeline_results(pipeline_result, intent_result)
+    intent = intent_result.get("intent_type", "general_query")
+    builders = {"product_query": _build_product_report, "registration_query": _build_registration_report, "ingredient_effect_query": _build_ingredient_report, "interaction_query": _build_interaction_report, "claim_analysis": _build_claim_report}
+    if intent == "general_query": return _build_general_report(pipeline_result, selected)
+    return builders[intent](pipeline_result, intent_result, selected)

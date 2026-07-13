@@ -1,0 +1,4 @@
+source_id,title,url,domain,organization,source_type,official_level,supports,last_verified_at,verification_status,content_summary
+source_001,魚油健康食品規格標準,https://www.fda.gov.tw/tc/siteListContent.aspx?id=42061&sid=1758,fda.gov.tw,衛生福利部食品藥物管理署,government_regulation,official,ingredient_standard|approved_effect|dosage,2026-07-12,verified,魚油健康食品適用範圍、Omega-3 規格成分及每日攝取量。
+source_002,健康食品應加標示事項,https://www.fda.gov.tw/tc/siteListContent.aspx?id=41899&sid=1758,fda.gov.tw,衛生福利部食品藥物管理署,government_regulation,official,warning|labeling|medication_notice,2026-07-12,verified,健康食品應加標示的警語及注意事項。
+source_003,健康食品概說暨導覽,https://www.fda.gov.tw/tc/sitecontent.aspx?sid=1776,fda.gov.tw,衛生福利部食品藥物管理署,government_education,official,certificate_status|approved_claim|official_dataset_record,2026-07-12,verified,健康食品查驗登記、許可證及核准保健功效官方導覽。

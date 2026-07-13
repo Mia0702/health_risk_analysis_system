@@ -17,6 +17,10 @@ from linebot.v3.messaging import (
     TextMessage,
     FlexMessage,
     FlexContainer,
+    CameraAction,
+    PostbackAction,
+    QuickReply,
+    QuickReplyItem,
 )
 
 configuration = Configuration(access_token=LINE_CHANNEL_ACCESS_TOKEN or '')
@@ -60,6 +64,30 @@ def reply_flex(reply_token: str, alt_text: str, flex_content: dict) -> None:
         )
 
 
+def reply_text_with_session_actions(reply_token: str, text: str) -> None:
+    """Reply once with the common session controls as LINE postbacks."""
+    quick_reply = QuickReply(items=[
+        QuickReplyItem(action=CameraAction(label="繼續上傳")),
+        QuickReplyItem(action=PostbackAction(
+            label="✅ 開始分析",
+            data="session_action=start_analysis",
+            displayText="開始分析",
+        )),
+        QuickReplyItem(action=PostbackAction(
+            label="🗑️ 清除重傳",
+            data="session_action=clear_session",
+            displayText="清除重傳",
+        )),
+    ])
+    with ApiClient(configuration) as api_client:
+        MessagingApi(api_client).reply_message(
+            ReplyMessageRequest(
+                reply_token=reply_token,
+                messages=[TextMessage(text=text, quickReply=quick_reply)],
+            )
+        )
+
+
 def push_text(user_id: str, text: str) -> None:
     with ApiClient(configuration) as api_client:
         line_api = MessagingApi(api_client)
@@ -85,6 +113,23 @@ def push_flex(user_id: str, alt_text: str, flex_content: dict) -> None:
                 ],
             )
         )
+
+
+def push_messages(user_id: str, messages: list[dict]) -> None:
+    """Push several LINE Messaging API v3 message objects in one request."""
+    converted = []
+    for message in messages:
+        if message.get("type") == "flex":
+            converted.append(FlexMessage(
+                altText=message.get("altText") or "Message",
+                contents=FlexContainer.from_dict(message["contents"]),
+            ))
+        elif message.get("type") == "text":
+            converted.append(TextMessage(text=message.get("text", "")))
+        else:
+            raise ValueError(f"Unsupported LINE message type: {message.get('type')}")
+    with ApiClient(configuration) as api_client:
+        MessagingApi(api_client).push_message(PushMessageRequest(to=user_id, messages=converted))
 
 
 def download_line_message_content(message_id: str, output_path: Path) -> Path:

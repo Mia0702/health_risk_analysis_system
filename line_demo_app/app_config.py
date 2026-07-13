@@ -27,3 +27,10 @@ ENABLE_CLAIM_DETECTION_BY_DEFAULT = (
     os.getenv("ENABLE_CLAIM_DETECTION_BY_DEFAULT", "true").lower() == "true"
 )
 KNOWLEDGE_ADAPTER = os.getenv("KNOWLEDGE_ADAPTER", "local_csv")
+
+MULTI_MESSAGE_MODE_ENABLED = (
+    os.getenv("MULTI_MESSAGE_MODE_ENABLED", "true").lower() == "true"
+)
+AUTO_ANALYZE_TEXT_ONLY = (
+    os.getenv("AUTO_ANALYZE_TEXT_ONLY", "false").lower() == "true"
+)

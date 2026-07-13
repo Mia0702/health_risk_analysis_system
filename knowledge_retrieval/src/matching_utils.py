@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import re
 
-from config.entity_aliases import get_aliases
+try:
+    from ..config.entity_aliases import get_aliases
+except ImportError:
+    from config.entity_aliases import get_aliases
 
 
 def normalize_term(value: str) -> str:

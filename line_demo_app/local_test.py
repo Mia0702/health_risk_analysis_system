@@ -15,7 +15,7 @@ from researcher_agent import (
     analyze_user_text_or_link,
 )
 from report_agent import generate_demo_report
-from templates import build_risk_report_flex
+from templates import build_flex_for_report
 
 
 def save_json(path: Path, data: dict) -> None:
@@ -67,7 +67,7 @@ def main() -> None:
         pipeline_result = analyze_user_text_or_link(args.text)
 
     report = generate_demo_report(pipeline_result)
-    flex_content = build_risk_report_flex(report)
+    flex_content = build_flex_for_report(report)
 
     print("=== report ===")
     print(json.dumps(report, ensure_ascii=False, indent=2))

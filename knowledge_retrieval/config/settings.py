@@ -16,6 +16,23 @@ SOURCE_CSV_PATH = DATA_DIR / "health_triples_with_reasons.csv"
 NORMALIZED_CSV_PATH = DATA_DIR / "health_triples_normalized.csv"
 CLAIM_KEYWORDS_CSV_PATH = DATA_DIR / "claim_keywords.csv"
 HEALTH_FOOD_PRODUCTS_CSV_PATH = DATA_DIR / "health_food_produce.csv"
+OFFICIAL_SOURCES_CSV_PATH = DATA_DIR / "official_sources.csv"
+SOURCE_MAPPINGS_CSV_PATH = DATA_DIR / "source_mappings.csv"
+
+GOVERNMENT_DOMAIN_ALLOWLIST = [
+    "fda.gov.tw",
+    "mohw.gov.tw",
+    "hso.mohw.gov.tw",
+    "gov.tw",
+]
+
+HOSPITAL_DOMAIN_ALLOWLIST = [
+    "ntuh.gov.tw",
+    "vghtc.gov.tw",
+    "vghks.gov.tw",
+    "cgh.org.tw",
+    "femh.org.tw",
+]
 
 DEFAULT_MAX_RESULTS = 20
 

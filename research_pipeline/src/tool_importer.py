@@ -9,14 +9,16 @@ from functools import wraps
 from types import ModuleType
 from typing import Any
 
-from config.settings import (
-    IMAGE_TOOL_DIR,
-    KNOWLEDGE_RETRIEVAL_DIR,
-    LINK_TOOL_DIR,
-    SEMANTIC_EXTRACTION_DIR,
-    SPEECH_TOOL_DIR,
-    TEXT_TOOL_DIR,
-)
+try:
+    from ..config.settings import (
+        IMAGE_TOOL_DIR, KNOWLEDGE_RETRIEVAL_DIR, LINK_TOOL_DIR,
+        SEMANTIC_EXTRACTION_DIR, SPEECH_TOOL_DIR, TEXT_TOOL_DIR,
+    )
+except ImportError:
+    from config.settings import (
+        IMAGE_TOOL_DIR, KNOWLEDGE_RETRIEVAL_DIR, LINK_TOOL_DIR,
+        SEMANTIC_EXTRACTION_DIR, SPEECH_TOOL_DIR, TEXT_TOOL_DIR,
+    )
 
 PROJECT_DIRS = {
     "text_tool": TEXT_TOOL_DIR,

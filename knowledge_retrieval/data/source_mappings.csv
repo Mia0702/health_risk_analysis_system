@@ -1,0 +1,7 @@
+record_type,record_key,source_id,supported_field,note
+health_food_rule,魚油,source_001,ingredient_standard,魚油規格及成分標準
+health_food_warning,魚油,source_002,warning,魚油警語與標示事項
+health_food_rule,魚油,source_003,certificate_status,官方資料集紀錄說明
+health_food_rule,*,source_003,approved_claim,健康食品查驗登記概說
+claim_regulation,*,source_002,labeling,健康食品標示規範
+interaction_warning,魚油,source_002,medication_notice,魚油警語與用藥注意事項

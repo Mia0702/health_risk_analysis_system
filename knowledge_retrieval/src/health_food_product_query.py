@@ -1,8 +1,12 @@
 from __future__ import annotations
 
-from config.settings import NEO4J_DATABASE, NEO4J_PASSWORD, NEO4J_URI, NEO4J_USERNAME
+try:
+    from ..config.settings import NEO4J_DATABASE, NEO4J_PASSWORD, NEO4J_URI, NEO4J_USERNAME
+except ImportError:
+    from config.settings import NEO4J_DATABASE, NEO4J_PASSWORD, NEO4J_URI, NEO4J_USERNAME
 from .health_food_product_loader import load_health_food_products
 from .matching_utils import normalize_term
+from .source_resolver import resolve_product_sources, resolve_sources
 
 SOURCE_NAME = "health_food_produce_csv"
 NOT_FOUND_WARNING = (
@@ -172,6 +176,11 @@ def _query_health_food_product_neo4j(query: dict) -> dict:
 
 def _with_certificate_validity(product: dict) -> dict:
     product.update(classify_certificate_status(product.get("certificate_status", "")))
+    product["evidence_sources"] = resolve_product_sources(product)
+    if not product.get("product_source_url"):
+        product["product_source_url"] = ""
+        product["product_source_id"] = ""
+        product["product_source_title"] = "官方資料集紀錄"
     return product
 
 
@@ -221,6 +230,9 @@ def _success(query: dict, products: list[dict]) -> dict:
         "product_query_status": "found" if products else "not_found",
         "query": query,
         "products": products,
+        "purchasable_candidates": [item for item in products if item.get("certificate_validity") == "valid"],
+        "purchase_disclaimer": "以下為目前資料中證況顯示為核可的產品紀錄，不代表購買推薦。",
+        "general_sources": _general_sources_for_query(query.get("product_name", "")),
         "summary": _build_summary(products),
         "warnings": [NOT_FOUND_WARNING, PRODUCT_QUERY_WARNING],
     }
@@ -232,7 +244,18 @@ def _failed(query: dict, message: str) -> dict:
         "product_query_status": "failed",
         "query": query,
         "products": [],
+        "purchasable_candidates": [],
+        "purchase_disclaimer": "以下為目前資料中證況顯示為核可的產品紀錄，不代表購買推薦。",
+        "general_sources": [],
         "summary": _build_summary([]),
         "warnings": [NOT_FOUND_WARNING, PRODUCT_QUERY_WARNING],
         "errors": [message],
     }
+
+
+def _general_sources_for_query(product_name: str) -> list[dict]:
+    sources = [
+        *resolve_sources("health_food_rule", product_name),
+        *resolve_sources("health_food_warning", product_name),
+    ]
+    return list({source["source_id"]: source for source in sources}.values())

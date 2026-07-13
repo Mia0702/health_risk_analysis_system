@@ -33,6 +33,7 @@ def detect_claim_keywords(text: str, max_results: int = 20) -> dict:
                     "risk_weight": int(item.get("risk_weight") or 0),
                     "reason": item.get("reason", ""),
                     "match_type": "substring",
+                    "rule_source": "project_rule_dataset",
                 }
 
     all_matches = sorted(
