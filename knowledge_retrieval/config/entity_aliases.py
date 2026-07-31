@@ -14,6 +14,14 @@ ENTITY_ALIASES = {
     "華法林": ["華法林", "warfarin", "coumarin"],
     "非類固醇抗發炎藥": ["非類固醇抗發炎藥", "NSAIDs", "NSAID", "ibuprofen", "naproxen"],
     "降血壓藥": ["降血壓藥", "降血壓藥物", "antihypertensive"],
+    "降血脂藥": [
+        "降血脂藥",
+        "降血脂藥物",
+        "降血脂西藥",
+        "statin",
+        "statins",
+        "statin類降血脂西藥",
+    ],
     "紅麴": ["紅麴", "紅曲", "red yeast rice"],
 }
 

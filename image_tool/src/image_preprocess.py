@@ -7,7 +7,6 @@
 """
 
 from pathlib import Path
-from PIL import Image, ImageEnhance
 from config.settings import PREPROCESS_MODES, PREPROCESSED_IMAGE_DIR
 
 
@@ -19,7 +18,14 @@ def preprocess_image(image_path: str, mode: str) -> str:
     - upscale：只放大圖片，適合文字小但圖片本身清楚
     - light：輕微增強對比與銳利度，保留彩色
     - strong：灰階化並強化對比與銳利度
+
+    Pillow 改成延遲載入：這個函式只有 easyocr 前處理路徑會用到，
+    專案預設引擎是 openai_vision，不應該因為這台環境沒裝 Pillow
+    就連 openai_vision 那條路徑也一起壞掉（image_analysis_service.py
+    在任何引擎下都會先 import 這個模組）。
     """
+    from PIL import Image, ImageEnhance
+
     if mode not in PREPROCESS_MODES:
         raise ValueError(
             f"未知前處理模式：{mode}。可用模式：{', '.join(PREPROCESS_MODES.keys())}"

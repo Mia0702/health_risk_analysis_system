@@ -47,3 +47,8 @@ Thumbs.db
 # Temporary or cache files
 *.log
 *.tmp
+
+# TFDA 官方開放資料本地快取：程式會在快取不存在或過期時自動從官方開放資料
+# 重新下載並重建（見 knowledge_retrieval/src/adapters/tfda_adapter.py 的
+# _load_or_refresh_cache），不需要也不應該提交進版本控制。
+knowledge_retrieval/data/tfda_health_food_cache.json

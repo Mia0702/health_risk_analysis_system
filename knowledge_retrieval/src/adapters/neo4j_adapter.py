@@ -1,9 +1,74 @@
-from __future__ import annotations
+from neo4j import GraphDatabase
+
+import difflib
+import os
+
+# 已知品牌別名（口語品牌 ↔ 官方登記全銜）。
+# 「大研生醫」↔「大研生醫國際股份有限公司」為真實案例：使用者口語只會說
+# 「大研生醫」，但官方登記全銜是「大研生醫國際股份有限公司」，兩者必須視為同一品牌。
+KNOWN_BRAND_ALIASES: list[set[str]] = [
+    {"大研生醫", "大研生醫國際股份有限公司"},
+]
+
+
+def _name_similarity(a: str | None, b: str | None) -> float:
+    if not a or not b:
+        return 0.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _normalize_brand_text(value: str | None) -> str:
+    if not value:
+        return ""
+    return value.strip().lower()
+
+
+def _brand_matches(candidate_applicant: str | None, requested_brand: str | None) -> bool:
+    """判斷候選產品的申請商（applicant）是否等同於使用者指定的品牌。
+
+    規則跟 supabase_adapter.py／tfda_adapter.py 的 _brand_matches 一致：沒指定
+    品牌就不過濾；有指定品牌時，必須完全相同（忽略頭尾空白與大小寫）或透過既有
+    別名表判定為同一品牌，否則一律視為不符，不可以用「子字串包含」這種模糊方式
+    判斷口語品牌與公司全銜是同一家公司。
+    """
+    if not requested_brand:
+        return True
+    if not candidate_applicant:
+        return False
+
+    normalized_candidate = _normalize_brand_text(candidate_applicant)
+    normalized_requested = _normalize_brand_text(requested_brand)
+    if not normalized_candidate or not normalized_requested:
+        return False
+    if normalized_candidate == normalized_requested:
+        return True
+
+    for alias_group in KNOWN_BRAND_ALIASES:
+        normalized_group = {_normalize_brand_text(alias) for alias in alias_group}
+        if normalized_candidate in normalized_group and normalized_requested in normalized_group:
+            return True
+
+    return False
 
 
 class Neo4jAdapter:
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self):
+        uri = os.getenv("NEO4J_URI")
+        # 注意：Neo4j Aura 下載的憑證檔案裡叫做 NEO4J_USERNAME，不是 NEO4J_USER。
+        # 這裡原本讀錯變數名稱，導致 .env 明明有設定，available 卻永遠是 False。
+        user = os.getenv("NEO4J_USERNAME")
+        password = os.getenv("NEO4J_PASSWORD")
         self.available = False
+        self.driver = None
+        if uri and user and password:
+            try:
+                self.driver = GraphDatabase.driver(uri, auth=(user, password))
+                self.driver.verify_connectivity()
+                self.available = True
+                print("[Neo4j] Connected")
+            except Exception as e:
+                print("[Neo4j] Connection Failed")
+                print(e)
 
     def find_interactions(
         self,
@@ -16,3 +81,125 @@ class Neo4jAdapter:
         raise NotImplementedError(
             "Neo4j adapter is reserved for the next phase."
         )
+
+    def find_product(
+        self,
+        brand_name,
+        product_name,
+        max_results=5,
+        debug=False
+    ):
+        if not self.available:
+            raise ConnectionError("Neo4j 未連線")
+
+        # 品名比品牌更具辨識度：真實 Product 節點的品牌／申請商欄位是 applicant
+        # （完整法人全銜），跟口語品牌常常對不起來，所以資料庫端的查詢優先用
+        # 品名撈候選；若同時指定品牌，還要再用 _brand_matches() 嚴格核對申請商
+        # 是否相符，不符合就要排除，避免把不同公司的相似產品誤判成同一款。
+        if product_name:
+            query = """
+            MATCH (p:Product)
+            WHERE p.name CONTAINS $product
+            RETURN p
+            LIMIT $limit
+            """
+            # 品名＋品牌都有指定時，先多撈一些候選，再用 _brand_matches() 核對，
+            # 避免真正符合品牌的那筆資料剛好被 max_results 截斷在撈取範圍之外。
+            fetch_limit = max(max_results * 5, 20) if brand_name else max_results
+            with self.driver.session() as session:
+                result = session.run(query, product=product_name, limit=fetch_limit)
+                candidates = [record["p"] for record in result]
+
+            if brand_name:
+                candidates = [row for row in candidates if _brand_matches(row.get("applicant"), brand_name)]
+
+            if debug:
+                print(f"[DEBUG][Neo4jAdapter] find_product 候選 {len(candidates)} 筆（品名={product_name!r}, 品牌={brand_name!r}）")
+
+            return candidates[:max_results]
+
+        if brand_name:
+            query = """
+            MATCH (p:Product)
+            WHERE p.applicant CONTAINS $brand
+            RETURN p
+            LIMIT $limit
+            """
+            with self.driver.session() as session:
+                result = session.run(query, brand=brand_name, limit=max_results)
+                return [record["p"] for record in result]
+
+        return []
+
+    # -----------------------------------------------------------------
+    # 同品牌近似品名候選搜尋（ingredient_query confirmation_required 流程專用）
+    #
+    # 只有在既有嚴格查詢 find_product() 已經查無資料時才會呼叫這裡；品牌一律
+    # 用 _brand_matches()（完全相同或既有別名表）嚴格核對，不同品牌不得成為
+    # 候選；品名則放寬為「相似度排序」。
+    # -----------------------------------------------------------------
+
+    def find_similar_by_brand(
+        self,
+        brand_name: str | None,
+        product_name: str | None,
+        max_results: int = 3,
+        debug: bool = False,
+    ) -> list[dict]:
+        if not self.available:
+            raise ConnectionError("Neo4j 未連線")
+        if not brand_name:
+            return []
+
+        query = """
+        MATCH (p:Product)
+        RETURN p
+        LIMIT $limit
+        """
+        with self.driver.session() as session:
+            result = session.run(query, limit=200)
+            all_nodes = [record["p"] for record in result]
+
+        ranked: list[tuple[float, dict]] = []
+        for node in all_nodes:
+            applicant = node.get("applicant")
+            if not _brand_matches(applicant, brand_name):
+                continue
+            name = node.get("name")
+            ranked.append(
+                (
+                    _name_similarity(product_name, name),
+                    {
+                        "name": name,
+                        "brand_or_applicant": applicant,
+                        "source": "neo4j",
+                        "stable_id": f"neo4j:{node.get('license_no')}",
+                    },
+                )
+            )
+
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        results = [candidate for _, candidate in ranked[:max_results]]
+        if debug:
+            print(f"[DEBUG][Neo4jAdapter] find_similar_by_brand 候選 {len(results)} 筆（品牌={brand_name!r}）")
+        return results
+
+    def get_by_stable_id(self, opaque_id: str):
+        """依 find_similar_by_brand() 產生的 stable_id（扣掉來源前綴後的部分，
+        也就是 license_no）精確取得單一產品節點。
+        """
+        if not self.available:
+            raise ConnectionError("Neo4j 未連線")
+        if not opaque_id:
+            return None
+
+        query = """
+        MATCH (p:Product)
+        WHERE p.license_no = $license_no
+        RETURN p
+        LIMIT 1
+        """
+        with self.driver.session() as session:
+            result = session.run(query, license_no=opaque_id)
+            rows = [record["p"] for record in result]
+        return rows[0] if rows else None

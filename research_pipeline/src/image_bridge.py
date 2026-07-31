@@ -18,6 +18,10 @@ def run_image_tool(
 
 
 def extract_text_from_image_tool_result(result: dict) -> str:
+    if result.get("status") == "needs_retake":
+        raise RuntimeError(
+            f"__NEEDS_RETAKE__:{result.get('quality_issue', 'unknown')}:{result.get('quality_note', '')}"
+        )
     if result.get("status") == "failed":
         error_message = result.get("error_message") or result.get("error", {}).get(
             "message"

@@ -51,12 +51,23 @@ class ContactInfo(BaseModel):
 
 
 class LabelInformation(BaseModel):
-    product_name: str | None = None
-    brand_name: str | None = None
+    product_name: str | None = Field(
+        default=None,
+        description=(
+            "商品名稱，不含品牌名稱。例如輸入為「大研生醫德國頂級魚油」時，"
+            "product_name 請填「德國頂級魚油」，品牌「大研生醫」請填在 brand_name，不要合併在一起。"
+        ),
+    )
+    brand_name: str | None = Field(
+        default=None,
+        description="品牌／廠牌名稱，例如「大研生醫」。若品牌與商品名稱連在一起出現，請拆開分別填入 brand_name 與 product_name。",
+    )
     manufacturer: str | None = None
     ingredients: list[str] = Field(default_factory=list)
     active_or_key_ingredients: list[str] = Field(default_factory=list)
     usage: str | None = None
+    # 產品內容量／淨重，例如「60粒/瓶」、「30包」；找不到時請填 null，不可臆測。
+    net_content: str | None = None
     warnings: list[str] = Field(default_factory=list)
     storage: str | None = None
     allergen_info: list[str] = Field(default_factory=list)

@@ -41,12 +41,22 @@ def _load_research_pipeline_service():
         loader = spec.loader
         assert loader is not None
         loader.exec_module(module)
-        return module.run_research_pipeline
+        return (
+            module.run_research_pipeline,
+            module.run_similar_brand_candidate_search,
+            module.run_product_lookup_by_stable_id,
+            module.run_product_retrieval,
+        )
     finally:
         sys.path = original_sys_path
 
 
-run_research_pipeline = _load_research_pipeline_service()
+(
+    run_research_pipeline,
+    find_similar_brand_candidates,
+    find_product_by_stable_id,
+    run_product_retrieval,
+) = _load_research_pipeline_service()
 
 
 def analyze_user_text_or_link(user_input: str) -> dict:

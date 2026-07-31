@@ -9,7 +9,9 @@
 
 import base64
 import os
+import time
 from pathlib import Path
+from src.vision_schemas import VisionOcrResult
 
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -59,52 +61,61 @@ def _build_data_url(image_path: str) -> str:
     return f"data:{mime_type};base64,{encoded}"
 
 
-def extract_text_with_openai_vision(image_path: str) -> str:
-    """Use OpenAI Vision to extract visible text from an image."""
+def _call_openai_with_retry(call, max_attempts: int = 2, backoff_seconds: float = 1.5):
+    """OpenAI Vision 呼叫失敗時重試一次，避免單次網路抖動就讓整張照片分析失敗。"""
+    last_exc: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return call()
+        except Exception as exc:
+            last_exc = exc
+            print(f"[DEBUG] OpenAI Vision 呼叫第 {attempt} 次失敗：{exc}")
+            if attempt < max_attempts:
+                time.sleep(backoff_seconds)
+    raise last_exc
+
+
+def extract_text_with_openai_vision(image_path: str) -> VisionOcrResult:
+    """Use OpenAI Vision to extract visible text and quality info from an image."""
     data_url = _build_data_url(image_path)
     client = _get_openai_client()
 
-    response = client.responses.create(
-        model=OPENAI_VISION_MODEL,
-        input=[
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": OPENAI_VISION_PROMPT,
-                    },
-                    {
-                        "type": "input_image",
-                        "image_url": data_url,
-                        "detail": OPENAI_IMAGE_DETAIL,
-                    },
-                ],
-            }
-        ],
+    response = _call_openai_with_retry(
+        lambda: client.responses.parse(
+            model=OPENAI_VISION_MODEL,
+            input=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": OPENAI_VISION_PROMPT},
+                        {
+                            "type": "input_image",
+                            "image_url": data_url,
+                            "detail": OPENAI_IMAGE_DETAIL,
+                        },
+                    ],
+                }
+            ],
+            text_format=VisionOcrResult,
+        )
     )
 
-    output_text = getattr(response, "output_text", None)
-    if output_text:
-        return str(output_text).strip()
-
-    output_sections = getattr(response, "output", []) or []
-    collected_text = []
-    for section in output_sections:
-        content_items = section.get("content") or []
-        for item in content_items:
-            if item.get("type") == "output_text":
-                collected_text.append(str(item.get("text", "")))
-            elif item.get("type") == "output_warning":
-                continue
-
-    return "\n".join(part.strip() for part in collected_text if part).strip()
+    parsed = response.output_parsed
+    if parsed is None:
+        raise RuntimeError("OpenAI Vision 回應沒有包含結構化輸出。")
+    return parsed
 
 
 def extract_ocr_items_from_openai_vision(image_path: str) -> list[dict]:
-    """Return a standardized OCR item list for OpenAI Vision output."""
-    text = extract_text_with_openai_vision(image_path)
-    if not text:
+    """Return a standardized OCR item list for OpenAI Vision output, including quality info."""
+    result = extract_text_with_openai_vision(image_path)
+    if not result.text:
         return []
 
-    return [{"text": text, "confidence": None}]
+    return [{
+        "text": result.text,
+        "confidence": None,
+        "is_readable": result.is_readable,
+        "quality_issue": result.quality_issue,
+        "quality_note": result.quality_note,
+    }]

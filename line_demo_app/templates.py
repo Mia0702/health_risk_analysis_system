@@ -1,23 +1,24 @@
+# 風險層級樣式與中文標籤（畫面全面改為繁體中文，且顏色需一眼可辨識）
 RISK_STYLES = {
-    "high": {"label": "High", "color": "#D93025", "background": "#FCE8E6"},
-    "medium": {"label": "Medium", "color": "#F29900", "background": "#FFF4E5"},
-    "low": {"label": "Low", "color": "#188038", "background": "#E6F4EA"},
-    "unknown": {"label": "Unknown", "color": "#5F6368", "background": "#F1F3F4"},
+    "high": {"label": "高風險", "color": "#D93025", "background": "#FCE8E6"},
+    "medium": {"label": "中風險", "color": "#F29900", "background": "#FFF4E5"},
+    "low": {"label": "低風險", "color": "#188038", "background": "#E6F4EA"},
+    "unknown": {"label": "無法判定", "color": "#5F6368", "background": "#F1F3F4"},
 }
 
 INPUT_TYPE_LABELS = {
-    "text": "Text",
-    "link": "Link",
-    "image": "Image",
-    "speech": "Speech",
-    "unknown": "Unknown",
+    "text": "文字輸入",
+    "link": "網址連結",
+    "image": "拍照辨識",
+    "speech": "語音辨識",
+    "unknown": "未知輸入類型",
 }
 
 SEVERITY_LABELS = {
-    "high": "High",
-    "medium": "Medium",
-    "low": "Low",
-    "unknown": "Unknown",
+    "high": "高",
+    "medium": "中",
+    "low": "低",
+    "unknown": "未知",
 }
 
 
@@ -45,9 +46,10 @@ def _limited_items(items: list[str], limit: int, default: str) -> list[str]:
     return visible_items or [default]
 
 
-def _section(title: str, items: list[str], color: str) -> dict:
+def _section(title: str, items: list[str], color: str, item_size: str = "md", title_size: str = "md") -> dict:
+    """條列式段落。item_size/title_size 預設從 sm 提高為 md，讓長輩用戶更容易閱讀。"""
     contents = [
-        {"type": "text", "text": title, "weight": "bold", "size": "sm", "color": "#202124"}
+        {"type": "text", "text": title, "weight": "bold", "size": title_size, "color": "#202124"}
     ]
     for item in items:
         contents.append(
@@ -56,17 +58,17 @@ def _section(title: str, items: list[str], color: str) -> dict:
                 "layout": "baseline",
                 "spacing": "sm",
                 "contents": [
-                    {"type": "text", "text": "-", "size": "sm", "color": color, "flex": 0},
-                    {"type": "text", "text": item, "wrap": True, "size": "sm", "color": "#3C4043", "flex": 1},
+                    {"type": "text", "text": "•", "size": item_size, "color": color, "flex": 0, "weight": "bold"},
+                    {"type": "text", "text": item, "wrap": True, "size": item_size, "color": "#3C4043", "flex": 1},
                 ],
             }
         )
-    return {"type": "box", "layout": "vertical", "spacing": "sm", "contents": contents}
+    return {"type": "box", "layout": "vertical", "spacing": "md", "contents": contents}
 
 
 def _build_interaction_section(interactions: list[dict]) -> dict:
     contents = [
-        {"type": "text", "text": "Interaction Warnings", "weight": "bold", "size": "sm", "color": "#202124"},
+        {"type": "text", "text": "交互作用警示", "weight": "bold", "size": "lg", "color": "#D93025"},
     ]
     for interaction in interactions[:3]:
         subject = _limit_text(interaction.get("subject", ""), 40)
@@ -79,120 +81,881 @@ def _build_interaction_section(interactions: list[dict]) -> dict:
                 "layout": "vertical",
                 "spacing": "xs",
                 "contents": [
-                    {"type": "text", "text": f"{subject} x {object_}", "wrap": True, "size": "sm", "color": "#D93025", "weight": "bold"},
-                    {"type": "text", "text": f"Severity: {_severity_label(severity)}", "wrap": True, "size": "xs", "color": "#5F6368"},
-                    {"type": "text", "text": f"Reason: {description}", "wrap": True, "size": "xs", "color": "#3C4043"},
+                    {"type": "text", "text": f"{subject} × {object_}", "wrap": True, "size": "lg", "color": "#D93025", "weight": "bold"},
+                    {"type": "text", "text": f"嚴重程度：{_severity_label(severity)}", "wrap": True, "size": "md", "color": "#5F6368"},
+                    {"type": "text", "text": f"可能原因：{description}", "wrap": True, "size": "md", "color": "#3C4043"},
                 ],
             }
         )
-    return {"type": "box", "layout": "vertical", "spacing": "sm", "contents": contents}
+    return {"type": "box", "layout": "vertical", "spacing": "md", "contents": contents}
+
+
+def _thick_divider() -> dict:
+    """區隔「摘要／重點／建議」與「詳細資訊」等主要段落用的視覺分隔線。"""
+    return {"type": "text", "text": "────────────", "size": "xs", "color": "#BDBDBD", "align": "center"}
+
+
+def _build_summary_intro(
+    report: dict,
+    accent_color: str,
+    background_color: str,
+    extra_line: str | None = None,
+) -> list[dict]:
+    """親切開場 → 一句話結論 → AI 分析摘要 → 本次重點 → 呷安心建議，長輩友善版面統一由此組出，供每張卡共用。
+
+    使用者要求「先看懂結果，再看細節」：AI 分析摘要是一段自然語言段落（不是條列），
+    本次重點與呷安心建議才用條列呈現，之後才輪到詳細產品資訊。
+    """
+    greeting = report.get("greeting") or "😊 我幫您查詢完成囉！"
+    conclusion_emoji = report.get("conclusion_emoji") or "⚪"
+    conclusion_text = report.get("conclusion_text") or "本次分析未能得出明確結論。"
+    ai_summary = report.get("ai_summary") or "本次分析未能整理出明確的摘要說明，建議提供更完整的內容再查詢一次。"
+    key_points = _limited_items(report.get("key_points", []), 5, "本次分析未能整理出明確的重點。")
+    recommendations = _limited_items(report.get("recommendations", []), 3, "本分析結果僅供參考，請自行留意產品標示與相關警語。")
+
+    conclusion_contents = [
+        {
+            "type": "text",
+            "text": f"{conclusion_emoji} {conclusion_text}",
+            "weight": "bold",
+            "size": "xl",
+            "wrap": True,
+            "color": accent_color,
+        },
+    ]
+    if extra_line:
+        conclusion_contents.append({"type": "text", "text": extra_line, "size": "sm", "color": "#5F6368"})
+
+    return [
+        {"type": "text", "text": greeting, "weight": "bold", "size": "xl", "wrap": True, "color": "#202124"},
+        {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "16px",
+            "cornerRadius": "10px",
+            "backgroundColor": background_color,
+            "contents": conclusion_contents,
+        },
+        {"type": "separator", "color": "#E0E0E0"},
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "sm",
+            "contents": [
+                {"type": "text", "text": "📝 AI 分析摘要", "weight": "bold", "size": "md", "color": "#202124"},
+                {"type": "text", "text": ai_summary, "wrap": True, "size": "lg", "color": "#3C4043"},
+            ],
+        },
+        {"type": "separator", "color": "#E0E0E0"},
+        _section("📌 本次重點", key_points, accent_color, item_size="lg"),
+        {"type": "separator", "color": "#E0E0E0"},
+        _section("💡 呷安心建議", recommendations, "#188038", item_size="lg"),
+        _thick_divider(),
+    ]
 
 
 def _build_knowledge_message(status: str) -> dict | None:
     if status == "disabled":
         return None
     if status == "not_found":
-        text = "No matching interaction was found in the local dataset. This does not prove safety."
+        text = "本次未在知識庫中比對到已知的交互作用資料，這不代表產品絕對安全。"
     elif status in {"failed", "unavailable"}:
-        text = "Knowledge Retrieval could not complete. This report used semantic analysis only."
+        text = "知識庫查詢本次未能完成，本報告僅根據語意分析結果產生。"
     else:
         return None
     return {
         "type": "text",
         "text": text,
         "wrap": True,
-        "size": "sm",
+        "size": "lg",
         "color": "#5F6368",
     }
 
 
 def build_risk_report_flex(report: dict) -> dict:
+    """組出保健食品風險分析報告的 Flex Message。
+
+    版面以長輩閱讀習慣為優先，由上而下依序是：
+    1. 親切開場
+    2. 一句話結論（emoji 表示風險燈號）
+    3. 分析重點摘要（3~5 點，AI 整理出的重點，不是下方內容的截斷版）
+    4. 詳細產品資訊：品名／品牌／主要成分／功效／適用族群／注意事項／法規提醒／資料來源
+    5. 更多分析細節（其他宣稱、宣稱分析、產品宣稱佐證、交互作用等，供想深入了解的使用者參考）
+
+    畫面上所有文字一律使用繁體中文，資料不足時要有明確的中文提示，不可只顯示 Unknown。
+    """
     risk_level = report.get("risk_level", "unknown")
     style = _risk_style(risk_level)
-    summary = report.get(
-        "summary",
-        "The input did not provide enough structured evidence for a confident risk level.",
-    )
-    suggestion = report.get(
-        "suggestion",
-        "Do not use this result as medical advice. Confirm important decisions with qualified professionals.",
-    )
-    main_claims = _limited_items(
-        report.get("main_claims", []),
-        3,
-        "No explicit health claim was extracted.",
-    )
-    risk_signals = _limited_items(
-        report.get("risk_signals", []),
-        4,
-        "No major claim risk signal was detected.",
-    )
-    interaction_warnings = report.get("interaction_warnings", []) or []
-    knowledge_status = report.get("knowledge_status", "disabled")
-    interaction_message = _build_knowledge_message(knowledge_status)
     input_label = _input_type_label(report.get("input_type", "unknown"))
 
-    body_contents = [
-        {
-            "type": "box",
-            "layout": "vertical",
-            "paddingAll": "14px",
-            "cornerRadius": "8px",
-            "backgroundColor": style["background"],
-            "spacing": "sm",
-            "contents": [
-                {
-                    "type": "text",
-                    "text": f"Risk Level: {style['label']}",
-                    "weight": "bold",
-                    "size": "xl",
-                    "color": style["color"],
-                },
-                {
-                    "type": "text",
-                    "text": f"Input: {input_label}",
-                    "size": "xs",
-                    "color": "#5F6368",
-                },
-            ],
-        },
-        {"type": "text", "text": _limit_text(summary, 240), "wrap": True, "size": "sm", "color": "#202124"},
-        {"type": "separator", "color": "#E0E0E0"},
-        _section("Main Claims", main_claims, style["color"]),
-        {"type": "separator", "color": "#E0E0E0"},
-        _section("Risk Signals", risk_signals, style["color"]),
-    ]
+    conclusion_emoji = report.get("conclusion_emoji") or "⚪"
+    conclusion_text = report.get("conclusion_text") or "本次資訊不足，暫時無法判斷是否適合食用。"
+    key_points = _limited_items(report.get("key_points", []), 5, "本次分析未能整理出明確的重點。")
 
-    if interaction_warnings:
+    product_name = report.get("product_name") or "本次未能辨識出明確的產品名稱"
+    brand_name = report.get("brand_name") or "本次未能辨識出明確的品牌名稱"
+    net_content = report.get("net_content") or "本次未能辨識出明確的內容量／淨重"
+    usage = report.get("usage") or "本次未能辨識出明確的使用方式說明"
+    missing_fields_note = report.get("missing_fields_note")
+
+    active_ingredients = _limited_items(report.get("active_ingredients", []), 6, "本次未能辨識出明確的主要成分。")
+    claimed_effects = _limited_items(report.get("claimed_effects", []), 5, "本次未能辨識出明確的功效宣稱。")
+    target_groups = _limited_items(report.get("target_groups", []), 4, "本次未標示明確的適用族群。")
+    precautions = _limited_items(report.get("precautions", []), 4, "本次未標示明確的注意事項，如有特殊體質請自行留意。")
+    regulation_notice = report.get("regulation_notice") or "本結果僅為 AI 初步篩檢，不代表官方法規判定，如有疑慮請洽衛生福利部食品藥物管理署查證。"
+    source_note = report.get("source_note") or "本報告為 AI 輔助判讀之初步結果，非官方資料庫查證結果。"
+
+    main_claims = _limited_items(report.get("main_claims", []), 3, "本次輸入內容中未擷取到明確的健康或功效宣稱文字。")
+    other_claims = _limited_items(report.get("other_claims", []), 5, "除主要宣稱外，未偵測到其他宣稱內容。")
+    endorsement_claims = _limited_items(
+        report.get("endorsement_claims", []), 5, "本次輸入內容中未偵測到產品認證、機構背書或研究佐證等相關文字。"
+    )
+    risk_signals = _limited_items(report.get("risk_signals", []), 4, "本次擷取到的內容中，未偵測到明顯的宣稱風險特徵。")
+    claim_analysis_lines = report.get("claim_analysis") or ["由於未擷取到明確的宣稱文字，本次無法針對宣稱內容進行分析。"]
+    risk_reason = report.get("risk_reason") or "目前擷取到的資訊不足以判定明確的風險成因。"
+    suggestion = report.get("suggestion") or "本分析結果僅供參考，不能作為醫療建議，重要決策請諮詢專業人士。"
+
+    interaction_warnings = report.get("interaction_warnings", []) or []
+    knowledge_disclaimer = report.get("knowledge_disclaimer") or ""
+
+    # 1+2+3：親切開場、一句話結論、重點摘要——一開始就讓長輩掌握「能不能吃」，不用先看產品資訊。
+    body_contents = _build_summary_intro(
+        report, style["color"], style["background"], extra_line=f"輸入方式：{input_label}"
+    )
+
+    if missing_fields_note:
+        body_contents.append(
+            {
+                "type": "box",
+                "layout": "vertical",
+                "paddingAll": "12px",
+                "cornerRadius": "8px",
+                "backgroundColor": "#FFF4E5",
+                "contents": [
+                    {"type": "text", "text": _limit_text(missing_fields_note, 200), "wrap": True, "size": "md", "color": "#8A5A00", "weight": "bold"},
+                ],
+            }
+        )
+
+    # 詳細產品資訊——依序：品牌／品名／成分／功效／適用族群／注意事項／法規提醒／資料來源。
+    # 若本次沒有找到明確商品（product_identified=False），不可以硬塞一堆
+    # 「本次未能辨識出...」的品牌/品名/成分欄位，改顯示單一明確提示，
+    # 直接說明接下來是針對宣稱內容分析，不是在講某個具體產品。
+    product_identified = report.get("product_identified", True)
+    no_product_message = report.get("no_product_message") or "資訊不足，請補充完整的品牌與產品名稱，或提供更清楚的照片。"
+    database_incomplete_note = report.get("database_incomplete_note")
+
+    body_contents.append({"type": "text", "text": "📦 詳細產品資訊", "weight": "bold", "size": "md", "color": "#202124"})
+
+    if product_identified:
+        if database_incomplete_note:
+            body_contents.append(
+                {
+                    "type": "box",
+                    "layout": "vertical",
+                    "paddingAll": "12px",
+                    "cornerRadius": "8px",
+                    "backgroundColor": "#FFF4E5",
+                    "contents": [
+                        {"type": "text", "text": _limit_text(database_incomplete_note, 100), "wrap": True, "size": "md", "weight": "bold", "color": "#8A5A00"},
+                    ],
+                }
+            )
         body_contents.extend(
             [
-                {"type": "separator", "color": "#E0E0E0"},
-                _build_interaction_section(interaction_warnings),
+                {
+                    "type": "box",
+                    "layout": "vertical",
+                    "spacing": "md",
+                    "contents": [
+                        {
+                            "type": "box",
+                            "layout": "vertical",
+                            "spacing": "xs",
+                            "contents": [
+                                {"type": "text", "text": "品牌", "size": "xs", "color": "#5F6368"},
+                                {"type": "text", "text": _limit_text(brand_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
+                            ],
+                        },
+                        {
+                            "type": "box",
+                            "layout": "vertical",
+                            "spacing": "xs",
+                            "contents": [
+                                {"type": "text", "text": "品名", "size": "xs", "color": "#5F6368"},
+                                {"type": "text", "text": _limit_text(product_name, 60), "size": "xl", "weight": "bold", "color": "#202124", "wrap": True},
+                            ],
+                        },
+                    ],
+                },
+                _section("成分", active_ingredients, "#188038", item_size="lg"),
+                _section("功效", claimed_effects, "#F29900", item_size="lg"),
+                _section("適用族群", target_groups, "#1A73E8", item_size="lg"),
+                _section("注意事項", precautions, "#D93025", item_size="lg"),
             ]
         )
-    elif interaction_message:
-        body_contents.extend(
-            [
-                {"type": "separator", "color": "#E0E0E0"},
-                interaction_message,
-            ]
+    else:
+        body_contents.append(
+            {
+                "type": "box",
+                "layout": "vertical",
+                "paddingAll": "12px",
+                "cornerRadius": "8px",
+                "backgroundColor": "#F1F3F4",
+                "contents": [
+                    {"type": "text", "text": _limit_text(no_product_message, 100), "wrap": True, "size": "lg", "weight": "bold", "color": "#3C4043"},
+                ],
+            }
         )
 
     body_contents.extend(
         [
-            {"type": "separator", "color": "#E0E0E0"},
             {
                 "type": "box",
                 "layout": "vertical",
                 "spacing": "sm",
                 "contents": [
-                    {"type": "text", "text": "Suggestion", "weight": "bold", "size": "sm", "color": "#202124"},
-                    {"type": "text", "text": _limit_text(suggestion, 240), "wrap": True, "size": "sm", "color": "#3C4043"},
+                    {"type": "text", "text": "法規提醒", "weight": "bold", "size": "md", "color": "#D93025"},
+                    {"type": "text", "text": _limit_text(regulation_notice, 260), "wrap": True, "size": "lg", "color": "#3C4043"},
+                ],
+            },
+            {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "xs",
+                "contents": [
+                    {"type": "text", "text": "資料來源", "weight": "bold", "size": "md", "color": "#202124"},
+                    {"type": "text", "text": _limit_text(source_note, 420), "wrap": True, "size": "md", "color": "#5F6368"},
                 ],
             },
         ]
     )
 
+    # 更多分析細節——給想深入了解的使用者，放在核心資訊之後。
+    body_contents.extend([_thick_divider(), {"type": "text", "text": "🔎 更多分析細節", "weight": "bold", "size": "md", "color": "#202124"}])
+
+    # 內容量／使用方式一樣是產品專屬欄位，沒找到商品就不要顯示，避免又是一堆「本次未能辨識出」。
+    if product_identified:
+        body_contents.extend(
+            [
+                {
+                    "type": "box",
+                    "layout": "vertical",
+                    "spacing": "xs",
+                    "contents": [
+                        {"type": "text", "text": "內容量／淨重", "size": "xs", "color": "#5F6368"},
+                        {"type": "text", "text": _limit_text(net_content, 60), "size": "md", "color": "#202124", "wrap": True},
+                    ],
+                },
+                {
+                    "type": "box",
+                    "layout": "vertical",
+                    "spacing": "xs",
+                    "contents": [
+                        {"type": "text", "text": "使用方式", "size": "xs", "color": "#5F6368"},
+                        {"type": "text", "text": _limit_text(usage, 120), "size": "md", "color": "#202124", "wrap": True},
+                    ],
+                },
+            ]
+        )
+
+    body_contents.extend(
+        [
+            _section("主要宣稱", main_claims, style["color"], item_size="md", title_size="sm"),
+            _section("其他宣稱", other_claims, "#5F6368", item_size="md", title_size="sm"),
+            _section("產品宣稱／佐證資料", endorsement_claims, "#1A73E8", item_size="md", title_size="sm"),
+            _section("可能風險", risk_signals, style["color"], item_size="md", title_size="sm"),
+            {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "md",
+                "contents": [
+                    {"type": "text", "text": "宣稱分析", "weight": "bold", "size": "sm", "color": "#202124"},
+                    *[
+                        {"type": "text", "text": line, "wrap": True, "size": "md", "color": "#3C4043"}
+                        for line in claim_analysis_lines
+                    ],
+                ],
+            },
+            {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "sm",
+                "contents": [
+                    {"type": "text", "text": "判定原因", "weight": "bold", "size": "sm", "color": "#202124"},
+                    {"type": "text", "text": _limit_text(risk_reason, 260), "wrap": True, "size": "md", "color": "#3C4043"},
+                ],
+            },
+        ]
+    )
+
+    if interaction_warnings:
+        body_contents.append(_build_interaction_section(interaction_warnings))
+    elif knowledge_disclaimer:
+        body_contents.append(
+            {"type": "text", "text": _limit_text(knowledge_disclaimer, 200), "wrap": True, "size": "md", "color": "#5F6368"}
+        )
+
+    body_contents.extend(
+        [
+            {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "sm",
+                "contents": [
+                    {"type": "text", "text": "建議事項", "weight": "bold", "size": "sm", "color": "#202124"},
+                    {"type": "text", "text": _limit_text(suggestion, 260), "wrap": True, "size": "md", "color": "#3C4043"},
+                ],
+            },
+        ]
+    )
+
+    flex_content = {
+        "type": "bubble",
+        "size": "mega",
+        "header": {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "20px",
+            "spacing": "sm",
+            "backgroundColor": style["color"],
+            "contents": [
+                {
+                    "type": "text",
+                    "text": "保健食品風險分析報告",
+                    "weight": "bold",
+                    "size": "xxl",
+                    "color": "#FFFFFF",
+                    "wrap": True,
+                },
+                {
+                    "type": "text",
+                    "text": "AI 智慧風險分析結果",
+                    "size": "sm",
+                    "color": "#FFFFFF",
+                },
+            ],
+        },
+        "body": {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "20px",
+            "spacing": "lg",
+            "contents": body_contents,
+        },
+        "footer": {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "16px",
+            "backgroundColor": "#F8F9FA",
+            "contents": [
+                {
+                    "type": "text",
+                    "text": "僅供參考，非醫療建議，重要決策請諮詢專業人士。",
+                    "wrap": True,
+                    "size": "sm",
+                    "color": "#5F6368",
+                }
+            ],
+        },
+    }
+
+    banner = "=" * 26
+    print(
+        f"\n{banner}\n【Flex Card】\n{banner}\n"
+        f"最後輸出的內容摘要：\n"
+        f"結論={conclusion_emoji} {conclusion_text}\n"
+        f"本次重點={key_points}\n"
+        f"產品名稱={product_name!r}, 品牌={brand_name!r}\n"
+        f"主要成分數={len(active_ingredients)}, 功效數={len(claimed_effects)}, "
+        f"適用族群數={len(target_groups)}, 注意事項數={len(precautions)}, "
+        f"交互作用警示數={len(interaction_warnings)}\n"
+    )
+
+    return flex_content
+
+# ---------------------------------------------------------------------------
+# A. 產品查詢卡
+# ---------------------------------------------------------------------------
+
+def build_product_query_flex(report: dict) -> dict:
+    related_products = _limited_items(report.get("related_products", []), 5, "未提取到明確產品名稱")
+    related_brands = _limited_items(report.get("related_brands", []), 5, "未提取到明確品牌名稱")
+    product_identified = report.get("product_identified", True)
+    no_product_message = report.get("no_product_message") or "資訊不足，請補充完整的品牌與產品名稱，或提供更清楚的照片。"
+    database_incomplete_note = report.get("database_incomplete_note")
+
+    body_contents = _build_summary_intro(report, "#1A73E8", "#E8F0FE")
+
+    if not product_identified:
+        body_contents.append(
+            {
+                "type": "box",
+                "layout": "vertical",
+                "paddingAll": "12px",
+                "cornerRadius": "8px",
+                "backgroundColor": "#F1F3F4",
+                "contents": [
+                    {"type": "text", "text": _limit_text(no_product_message, 100), "wrap": True, "size": "md", "weight": "bold", "color": "#3C4043"},
+                ],
+            }
+        )
+    else:
+        if database_incomplete_note:
+            body_contents.append(
+                {
+                    "type": "box",
+                    "layout": "vertical",
+                    "paddingAll": "12px",
+                    "cornerRadius": "8px",
+                    "backgroundColor": "#FFF4E5",
+                    "contents": [
+                        {"type": "text", "text": _limit_text(database_incomplete_note, 100), "wrap": True, "size": "md", "weight": "bold", "color": "#8A5A00"},
+                    ],
+                }
+            )
+        body_contents += [
+            {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "xs",
+                "contents": [
+                    {"type": "text", "text": "產品名稱", "size": "xs", "color": "#5F6368"},
+                    {"type": "text", "text": _limit_text(report.get("product_name", ""), 60), "size": "md", "weight": "bold", "color": "#202124", "wrap": True},
+                ],
+            },
+            {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "xs",
+                "contents": [
+                    {"type": "text", "text": "品牌", "size": "xs", "color": "#5F6368"},
+                    {"type": "text", "text": _limit_text(report.get("brand_name", ""), 60), "size": "sm", "color": "#202124", "wrap": True},
+                ],
+            },
+        ]
+
+    body_contents += [
+        {"type": "separator", "color": "#E0E0E0"},
+        _section("相關產品", related_products, "#1A73E8"),
+        {"type": "separator", "color": "#E0E0E0"},
+        _section("相關品牌", related_brands, "#1A73E8"),
+        {"type": "separator", "color": "#E0E0E0"},
+        {"type": "text", "text": _limit_text(report.get("note", ""), 420), "wrap": True, "size": "xs", "color": "#5F6368"},
+    ]
+
+    return _build_bubble(
+        header_title="產品查詢",
+        header_subtitle="AI 產品資訊摘要",
+        header_color="#1A73E8",
+        body_contents=body_contents,
+    )
+
+
+# ---------------------------------------------------------------------------
+# B. 登記／合法性查詢卡
+# ---------------------------------------------------------------------------
+
+def _registration_section(title: str, body: str, text_color: str = "#3C4043", text_size: str = "sm") -> dict:
+    return {
+        "type": "box",
+        "layout": "vertical",
+        "spacing": "xs",
+        "contents": [
+            {"type": "text", "text": title, "weight": "bold", "size": "md", "color": "#202124"},
+            {"type": "text", "text": body, "wrap": True, "size": text_size, "color": text_color},
+        ],
+    }
+
+
+def build_registration_flex(report: dict) -> dict:
+    """健康食品許可證查詢卡：只顯示「查詢結果」「查詢範圍」「建議下一步」
+    「資料來源」四個固定區塊，字號／製造商區塊只在使用者實際輸入／資料庫確實
+    查到對應資料時才顯示。conclusion_text 只會在「查詢結果」出現一次，不會被
+    複製進其他區塊。
+    """
+    conclusion_emoji = report.get("conclusion_emoji") or "⚪"
+    conclusion_text = report.get("conclusion_text") or "本次查詢狀態未知。"
+    result_detail = report.get("result_detail")
+    query_scope_note = report.get("query_scope_note") or (
+        "本結果僅確認健康食品許可證紀錄，不等同判定一般食品是否合法。"
+    )
+    next_step_note = report.get("next_step_note")
+    source_detail_note = report.get("source_detail_note") or ""
+    detected_license = report.get("detected_license_text")
+    has_manufacturer_info = report.get("has_manufacturer_info", False)
+    verification_available = report.get("verification_available", False)
+
+    status_color = "#188038" if verification_available else "#F29900"
+
+    result_contents = [
+        {"type": "text", "text": f"{conclusion_emoji} {conclusion_text}", "weight": "bold", "size": "lg", "wrap": True, "color": "#202124"},
+    ]
+    if result_detail:
+        result_contents.append({"type": "text", "text": _limit_text(result_detail, 200), "wrap": True, "size": "md", "color": "#3C4043"})
+
+    body_contents = [
+        {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "16px",
+            "cornerRadius": "10px",
+            "backgroundColor": "#FFF4E5" if not verification_available else "#E6F4EA",
+            "spacing": "sm",
+            "contents": [
+                {"type": "text", "text": "查詢結果", "weight": "bold", "size": "md", "color": "#5F6368"},
+                *result_contents,
+            ],
+        },
+    ]
+
+    # 字號區塊：只有使用者實際輸入字號時才顯示。
+    if detected_license:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {
+                "type": "box",
+                "layout": "vertical",
+                "paddingAll": "12px",
+                "cornerRadius": "8px",
+                "backgroundColor": "#F1F3F4",
+                "spacing": "xs",
+                "contents": [
+                    {"type": "text", "text": "偵測到的字號文字", "size": "xs", "color": "#5F6368"},
+                    {"type": "text", "text": _limit_text(detected_license, 80), "size": "md", "weight": "bold", "color": "#202124", "wrap": True},
+                ],
+            }
+        )
+
+    # 製造商區塊：製造商與地址皆無資料時，整個隱藏。
+    if has_manufacturer_info:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            _section(
+                "製造商資訊",
+                [report.get("manufacturer", "未提供"), report.get("manufacturer_address", "未提供")],
+                "#5F6368",
+            )
+        )
+
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(_registration_section("查詢範圍", query_scope_note))
+
+    if next_step_note:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_registration_section("建議下一步", _limit_text(next_step_note, 300)))
+
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(
+        _registration_section("資料來源", _limit_text(source_detail_note, 300), text_color="#5F6368", text_size="xs")
+    )
+
+    return _build_bubble(
+        header_title="健康食品許可證查詢",
+        header_subtitle="官方登記資料查詢摘要（非官方驗證）",
+        header_color=status_color,
+        body_contents=body_contents,
+    )
+
+
+# ---------------------------------------------------------------------------
+# C. 成分／功效查詢卡
+# ---------------------------------------------------------------------------
+
+CANDIDATE_SOURCE_LABELS = {
+    "supabase": "Supabase 產品資料庫",
+    "neo4j": "Neo4j 產品知識圖譜",
+    "tfda": "TFDA 官方開放資料",
+}
+
+# 與 report_agent.py 的 INGREDIENT_QUERY_NO_VERIFIED_INGREDIENTS_MESSAGE 保持一致：
+# verified_ingredients 為空時，「成分列表」只顯示這一句固定訊息。
+INGREDIENT_QUERY_NO_VERIFIED_INGREDIENTS_MESSAGE = "目前未取得可驗證的成分資料。"
+
+
+def _build_candidate_confirmation_ingredient_flex(report: dict) -> dict:
+    """同品牌近似產品候選（confirmation_required）：只顯示候選品名／申請商／
+    資料來源，以及確認前的提示文字，不可以顯示成分、功效或用法等資訊。
+    """
+    body_contents = _build_summary_intro(report, "#F29900", "#FFF4E5")
+    body_contents.append({"type": "text", "text": "找到可能相符的產品", "weight": "bold", "size": "md", "color": "#202124"})
+
+    for candidate in (report.get("candidate_products") or [])[:3]:
+        name = candidate.get("name") or "未提供品名"
+        brand_or_applicant = candidate.get("brand_or_applicant") or "未提供申請商"
+        source = candidate.get("source")
+        stable_id = candidate.get("stable_id") or ""
+        source_label = CANDIDATE_SOURCE_LABELS.get(source, source or "未知來源")
+
+        body_contents.append(
+            {
+                "type": "box",
+                "layout": "vertical",
+                "paddingAll": "12px",
+                "cornerRadius": "8px",
+                "backgroundColor": "#F1F3F4",
+                "spacing": "xs",
+                "contents": [
+                    {"type": "text", "text": _limit_text(name, 60), "size": "md", "weight": "bold", "color": "#202124", "wrap": True},
+                    {"type": "text", "text": f"申請商：{_limit_text(brand_or_applicant, 60)}", "size": "sm", "color": "#5F6368", "wrap": True},
+                    {"type": "text", "text": f"資料來源：{source_label}", "size": "xs", "color": "#5F6368"},
+                ],
+            }
+        )
+        if stable_id:
+            # postback data 必須帶 stable_id，不可以只帶品名，否則使用者確認後
+            # 無法精確取得同一產品（品名可能有多筆相似或重複）。
+            body_contents.append(
+                {
+                    "type": "button",
+                    "style": "secondary",
+                    "height": "sm",
+                    "action": {
+                        "type": "postback",
+                        "label": "確認此產品",
+                        "data": f"action=confirm_ingredient_product&stable_id={stable_id}",
+                        "displayText": f"確認：{_limit_text(name, 30)}",
+                    },
+                }
+            )
+
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(
+        {
+            "type": "text",
+            "text": "請確認完整品名或提供包裝照片",
+            "wrap": True,
+            "size": "md",
+            "weight": "bold",
+            "color": "#8A5A00",
+        }
+    )
+
+    return _build_bubble(
+        header_title="成分／功效查詢",
+        header_subtitle="需要您確認產品",
+        header_color="#F29900",
+        body_contents=body_contents,
+    )
+
+
+def build_ingredient_flex(report: dict) -> dict:
+    """成分／功效查詢卡。
+
+    這張卡同時服務 ingredient_query（成分查詢）、effect_query（功效查詢）、
+    usage_query（用法查詢）、general_knowledge_query（一般知識問答）。
+    需先顯示「品牌＋產品」，讓使用者確認這是哪個產品的資訊
+    （例如「大研生醫 德國頂級魚油 成分有哪些？」），再顯示使用方式與成分/功效內容。
+    """
+    if report.get("match_status") == "confirmation_required":
+        return _build_candidate_confirmation_ingredient_flex(report)
+
+    product_name = report.get("product_name") or "本次未能辨識出明確的產品名稱"
+    brand_name = report.get("brand_name") or "本次未能辨識出明確的品牌名稱"
+    ingredients = _limited_items(
+        report.get("ingredients", []), 8, INGREDIENT_QUERY_NO_VERIFIED_INGREDIENTS_MESSAGE
+    )
+    # 主要成分／宣稱功效／警語／使用方式：沒有已驗證資料時，整個區塊隱藏，
+    # 不顯示「本次未能辨識出...」這類預設空值文字（只有「成分列表」保留固定的
+    # 一句提示，見 INGREDIENT_QUERY_NO_VERIFIED_INGREDIENTS_MESSAGE）。
+    raw_active_ingredients = report.get("active_ingredients") or []
+    raw_claimed_effects = report.get("claimed_effects") or []
+    raw_warnings = report.get("warnings") or []
+    usage = report.get("usage") or ""
+    database_incomplete_note = report.get("database_incomplete_note")
+    user_mentioned_ingredients_note = report.get("user_mentioned_ingredients_note")
+
+    body_contents = _build_summary_intro(report, "#188038", "#E6F4EA")
+    if database_incomplete_note:
+        body_contents.append(
+            {
+                "type": "box",
+                "layout": "vertical",
+                "paddingAll": "12px",
+                "cornerRadius": "8px",
+                "backgroundColor": "#FFF4E5",
+                "contents": [
+                    {"type": "text", "text": _limit_text(database_incomplete_note, 100), "wrap": True, "size": "md", "weight": "bold", "color": "#8A5A00"},
+                ],
+            }
+        )
+    body_contents.append(
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "xs",
+            "contents": [
+                {"type": "text", "text": "產品", "size": "xs", "color": "#5F6368"},
+                {"type": "text", "text": _limit_text(product_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
+                {"type": "text", "text": f"品牌：{_limit_text(brand_name, 60)}", "size": "sm", "color": "#5F6368", "wrap": True},
+            ],
+        }
+    )
+
+    if usage:
+        body_contents.append(
+            {
+                "type": "box",
+                "layout": "vertical",
+                "paddingAll": "12px",
+                "cornerRadius": "8px",
+                "backgroundColor": "#E6F4EA",
+                "spacing": "xs",
+                "contents": [
+                    {"type": "text", "text": "使用方式", "size": "xs", "color": "#5F6368"},
+                    {"type": "text", "text": _limit_text(usage, 160), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
+                ],
+            }
+        )
+
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(_section("成分列表", ingredients, "#1A73E8"))
+
+    if user_mentioned_ingredients_note:
+        # 使用者提及的成分只是從輸入內容萃取，尚未經 Supabase／Neo4j／TFDA
+        # 驗證，不可以混進「成分列表」裡，改用獨立、明確標示未經確認的提示。
+        body_contents.append(
+            {
+                "type": "text",
+                "text": _limit_text(user_mentioned_ingredients_note, 200),
+                "wrap": True,
+                "size": "xs",
+                "color": "#8A5A00",
+            }
+        )
+
+    if raw_active_ingredients:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_section("主要成分", _limited_items(raw_active_ingredients, 5, ""), "#188038"))
+
+    if raw_claimed_effects:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_section("宣稱功效", _limited_items(raw_claimed_effects, 5, ""), "#F29900"))
+
+    if raw_warnings:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_section("警語", _limited_items(raw_warnings, 4, ""), "#D93025"))
+
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(
+        {"type": "text", "text": _limit_text(report.get("note", ""), 420), "wrap": True, "size": "xs", "color": "#5F6368"}
+    )
+
+    return _build_bubble(
+        header_title="成分／功效查詢",
+        header_subtitle="AI 成分與功效摘要",
+        header_color="#188038",
+        body_contents=body_contents,
+    )
+
+
+# ---------------------------------------------------------------------------
+# D. 交互作用查詢卡
+# ---------------------------------------------------------------------------
+
+def build_interaction_flex(report: dict) -> dict:
+    interaction_warnings = report.get("interaction_warnings", []) or []
+    knowledge_status = report.get("knowledge_status", "disabled")
+    intro_accent = "#D93025" if interaction_warnings else "#5F6368"
+    intro_background = "#FCE8E6" if interaction_warnings else "#F1F3F4"
+
+    body_contents = _build_summary_intro(report, intro_accent, intro_background)
+
+    if interaction_warnings:
+        body_contents.append(_build_interaction_section(interaction_warnings))
+    else:
+        message = _build_knowledge_message(knowledge_status) or {
+            "type": "text",
+            "text": "目前沒有找到已知的交互作用資料。這不代表絕對安全，如有疑慮請諮詢藥師。",
+            "wrap": True,
+            "size": "sm",
+            "color": "#5F6368",
+        }
+        body_contents.append(message)
+
+    body_contents.extend(
+        [
+            {"type": "separator", "color": "#E0E0E0"},
+            {
+                "type": "text",
+                "text": _limit_text(report.get("knowledge_disclaimer", ""), 220),
+                "wrap": True,
+                "size": "xs",
+                "color": "#5F6368",
+            },
+        ]
+    )
+
+    header_color = "#D93025" if interaction_warnings else "#5F6368"
+
+    return _build_bubble(
+        header_title="交互作用查詢",
+        header_subtitle="AI 交互作用篩檢摘要",
+        header_color=header_color,
+        body_contents=body_contents,
+    )
+
+
+# ---------------------------------------------------------------------------
+# E. 一般保健需求／類別推薦卡
+#
+# 服務 category_recommendation_query：使用者只描述健康需求或身體部位
+# （例如「保養眼睛」），沒有指定品牌或產品名稱，這張卡只呈現相關保健成分類別，
+# 不需要品牌／品名欄位，也不會出現「資訊不足，請補充品牌與產品名稱」。
+# ---------------------------------------------------------------------------
+
+def build_category_recommendation_flex(report: dict) -> dict:
+    ingredient_categories = _limited_items(
+        report.get("ingredient_categories", []), 6, "本次未能歸納出明確的保健成分類別。"
+    )
+    professional_reminder = report.get("professional_reminder") or (
+        "本建議僅供參考，購買或食用前請詢問醫師、藥師或藥局專業人員。"
+    )
+
+    body_contents = _build_summary_intro(report, "#188038", "#E6F4EA")
+    body_contents += [
+        {"type": "separator", "color": "#E0E0E0"},
+        _section("相關保健成分類別", ingredient_categories, "#188038"),
+        {"type": "separator", "color": "#E0E0E0"},
+        {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "12px",
+            "cornerRadius": "8px",
+            "backgroundColor": "#FFF4E5",
+            "contents": [
+                {
+                    "type": "text",
+                    "text": _limit_text(professional_reminder, 260),
+                    "wrap": True,
+                    "size": "md",
+                    "weight": "bold",
+                    "color": "#8A5A00",
+                },
+            ],
+        },
+    ]
+
+    return _build_bubble(
+        header_title="一般保健建議",
+        header_subtitle="保健成分類別參考（非特定品牌推薦）",
+        header_color="#188038",
+        body_contents=body_contents,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 共用 bubble 組裝（把原本 build_risk_report_flex 裡重複的 header/footer 邏輯抽出來）
+# 如果你的 templates.py 想保留 build_risk_report_flex 原本的寫法不變，
+# 這個 helper 只給新的四張卡片共用即可，不用去改動 build_risk_report_flex。
+# ---------------------------------------------------------------------------
+
+def _build_bubble(
+    header_title: str,
+    header_subtitle: str,
+    header_color: str,
+    body_contents: list[dict],
+) -> dict:
     return {
         "type": "bubble",
         "size": "mega",
@@ -201,21 +964,10 @@ def build_risk_report_flex(report: dict) -> dict:
             "layout": "vertical",
             "paddingAll": "18px",
             "spacing": "sm",
-            "backgroundColor": style["color"],
+            "backgroundColor": header_color,
             "contents": [
-                {
-                    "type": "text",
-                    "text": "Health Risk Analysis",
-                    "weight": "bold",
-                    "size": "lg",
-                    "color": "#FFFFFF",
-                },
-                {
-                    "type": "text",
-                    "text": "AI-assisted screening report",
-                    "size": "xs",
-                    "color": "#FFFFFF",
-                },
+                {"type": "text", "text": header_title, "weight": "bold", "size": "lg", "color": "#FFFFFF"},
+                {"type": "text", "text": header_subtitle, "size": "xs", "color": "#FFFFFF"},
             ],
         },
         "body": {
@@ -233,7 +985,7 @@ def build_risk_report_flex(report: dict) -> dict:
             "contents": [
                 {
                     "type": "text",
-                    "text": "Reference only. This is not medical advice; consult a qualified professional.",
+                    "text": "僅供參考，非醫療建議，重要決策請諮詢專業人士。",
                     "wrap": True,
                     "size": "xs",
                     "color": "#5F6368",

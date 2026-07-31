@@ -17,6 +17,12 @@ from src.semantic_bridge import (
     run_semantic_extraction,
 )
 from src.knowledge_bridge import run_knowledge_retrieval
+from src.product_retrieval_bridge import (
+    extract_brand_and_product,
+    run_product_retrieval,
+    run_similar_brand_candidate_search,
+    run_product_lookup_by_stable_id,
+)
 from src.semantic_result_merger import merge_link_text_and_image_semantics
 from src.speech_bridge import extract_text_from_speech_tool_result, run_speech_tool
 from src.text_bridge import extract_text_from_text_tool_result, run_text_tool
@@ -27,6 +33,21 @@ TOOL_NAME_BY_INPUT_TYPE = {
     "speech": "speech_tool",
     "link": "link_tool",
 }
+
+# 各輸入類型在 Debug Log 中對應的中文擷取階段名稱，圖片沿用「OCR」字樣。
+OCR_STAGE_DEBUG_LABEL = {
+    "text": "文字輸入擷取",
+    "image": "OCR",
+    "speech": "語音辨識",
+    "link": "網頁擷取",
+}
+
+
+def _debug_log_ocr_stage(input_type: str, analysis_text: str) -> None:
+    """輸出擷取階段（OCR／語音辨識／網頁擷取）的除錯資訊（需求規格書第 4 點）。"""
+    banner = "=" * 26
+    label = OCR_STAGE_DEBUG_LABEL.get(input_type, "OCR")
+    print(f"\n{banner}\n【{label}】\n{banner}\n辨識出的完整文字：\n{analysis_text}\n")
 
 BRIDGE_BY_INPUT_TYPE = {
     "text": (run_text_tool, extract_text_from_text_tool_result, "text"),
@@ -71,6 +92,7 @@ def run_research_pipeline(
             progress_callback("tool_started", TOOL_NAME_BY_INPUT_TYPE[input_type])
         tool_result = run_tool(normalized_input[value_key])
         analysis_text = extract_text(tool_result)
+        _debug_log_ocr_stage(input_type, analysis_text)
         if progress_callback:
             progress_callback("tool_completed", TOOL_NAME_BY_INPUT_TYPE[input_type])
 
@@ -143,6 +165,21 @@ def run_research_pipeline(
             else:
                 link_embedded_image_stage = {"enabled": False}
                 combined_semantic_result = None
+
+        # Entity Extraction → Retriever（Supabase → Neo4j）：
+        # 依新版查詢流程，品牌／產品名稱一旦被辨識出來，就要先查產品資料庫，
+        # 而不是直接把語意萃取的結果丟給 LLM 去猜測產品資訊。
+        brand_name, product_name = extract_brand_and_product(semantic_result, combined_semantic_result)
+        banner = "=" * 26
+        print(f"\n{banner}\n【Entity Extraction】\n{banner}\n辨識出的品牌：{brand_name}\n辨識出的產品：{product_name}\n")
+        if progress_callback:
+            progress_callback("product_retrieval_started", "Product retrieval (Supabase -> Neo4j) started.")
+        product_retrieval_stage = run_product_retrieval(brand_name=brand_name, product_name=product_name)
+        if progress_callback:
+            progress_callback(
+                "product_retrieval_completed",
+                f"Product retrieval status: {product_retrieval_stage.get('status')}",
+            )
 
         knowledge_retrieval_stage = {
             "enabled": False,
@@ -220,6 +257,7 @@ def run_research_pipeline(
             link_embedded_image_stage=link_embedded_image_stage,
             combined_semantic_result=combined_semantic_result,
             knowledge_retrieval_stage=knowledge_retrieval_stage,
+            product_retrieval_stage=product_retrieval_stage,
             pipeline_json_file=None,
         )
 

@@ -84,16 +84,22 @@ def _build_failure_payload(image_path: str, engine: str, error_message: str) -> 
 def _analyze_openai_vision(image_path: str, save_outputs: bool = True) -> dict:
     try:
         ocr_items = extract_ocr_items_from_image(image_path, engine="openai_vision")
+
+        if not ocr_items or not ocr_items[0].get("is_readable", True):
+            quality_note = ocr_items[0].get("quality_note") if ocr_items else "圖片無法辨識"
+            quality_issue = ocr_items[0].get("quality_issue") if ocr_items else "unknown"
+            return {
+                "status": "needs_retake",
+                "input": {"type": "image", "file_name": Path(image_path).name, "file_path": str(image_path)},
+                "quality_issue": quality_issue,
+                "quality_note": quality_note,
+            }
+
         text = process_ocr_items(ocr_items)
         evaluation = {"recognized_characters": len(text.replace("\n", ""))}
         payload = build_openai_vision_result_payload(
-            image_path=image_path,
-            text=text,
-            evaluation=evaluation,
-            output_files={
-                "result_text_file": None,
-                "result_json_file": None,
-            },
+            image_path=image_path, text=text, evaluation=evaluation,
+            output_files={"result_text_file": None, "result_json_file": None},
             model=OPENAI_VISION_MODEL,
         )
 

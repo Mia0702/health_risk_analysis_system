@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+# 高風險關鍵字：中英文皆比對，因為使用者輸入（拍照/語音/文字）多為中文包裝或口語內容。
 HIGH_KEYWORDS = [
     "cure",
     "treat",
@@ -9,6 +10,14 @@ HIGH_KEYWORDS = [
     "guaranteed",
     "100%",
     "miracle",
+    "根治",
+    "治療",
+    "治癒",
+    "痊癒",
+    "保證有效",
+    "百分之百",
+    "神奇療效",
+    "奇蹟",
 ]
 
 MEDIUM_KEYWORDS = [
@@ -17,30 +26,80 @@ MEDIUM_KEYWORDS = [
     "clinically proven",
     "doctor recommended",
     "scientific breakthrough",
+    "增強免疫力",
+    "排毒",
+    "臨床證實",
+    "醫師推薦",
+    "科學突破",
+    "調整體質",
 ]
 
 HIGH_RISK_FLAGS = {
     "medical_treatment_claim",
     "absolute_effect_claim",
+    "life_extension_claim",
 }
 
 MEDIUM_RISK_FLAGS = {
     "vague_scientific_claim",
     "unsupported_certainty",
     "celebrity_or_expert_authority_claim",
+    "miracle_or_breakthrough_language",
 }
 
+# 宣稱風險特徵的中文說明，對應 semantic_extraction schemas.py 的 RedFlag 選項。
 RISK_FLAG_DESCRIPTIONS = {
-    "medical_treatment_claim": "Claims to treat, cure, or prevent disease need medical evidence.",
-    "absolute_effect_claim": "Uses absolute effect language that may overstate certainty.",
-    "vague_scientific_claim": "Uses scientific-sounding wording without enough detail.",
-    "unsupported_certainty": "States a conclusion with more certainty than the evidence supports.",
-    "celebrity_or_expert_authority_claim": "Relies on authority or endorsement rather than evidence.",
+    "medical_treatment_claim": "宣稱具有治療、治癒或預防疾病的效果，此類「醫療效能」說法一般食品不得宣稱，須特別留意。",
+    "absolute_effect_claim": "使用「保證」、「一定」、「100%」等絕對化字眼，可能誇大實際效果。",
+    "life_extension_claim": "宣稱可以延年益壽，此類說法通常缺乏足夠科學實證，須特別留意。",
+    "vague_scientific_claim": "使用聽起來像科學根據、但缺乏具體出處或說明的用語。",
+    "unsupported_certainty": "陳述的肯定程度超過目前證據能支持的範圍。",
+    "celebrity_or_expert_authority_claim": "主要依賴名人或專家背書，而非具體的科學證據。",
+    "miracle_or_breakthrough_language": "使用「神奇」、「突破性」等誇張詞彙，可能誤導消費者。",
+}
+
+# 宣稱類型（claim_category）中文對照
+CLAIM_CATEGORY_LABELS = {
+    "health_benefit": "保健功效宣稱",
+    "disease_prevention": "疾病預防宣稱",
+    "disease_treatment": "疾病治療宣稱（需特別留意，可能涉及誇大醫療效能）",
+    "life_extension": "延壽／抗老化宣稱",
+    "performance_enhancement": "體能／表現提升宣稱",
+    "weight_loss": "體重管理／減重宣稱",
+    "beauty_or_antiaging": "美容／抗老宣稱",
+    "general_promotion": "一般促銷宣傳用語",
+    "unknown": "宣稱類型無法判定",
+}
+
+# 宣稱肯定程度（certainty_level）中文對照
+CERTAINTY_LEVEL_LABELS = {
+    "absolute": "絕對肯定（措辭強烈，可能誇大）",
+    "strong": "高度肯定",
+    "moderate": "中等肯定",
+    "weak": "保守／不確定",
+    "unclear": "肯定程度不明確",
+}
+
+# 佐證資料類型（evidence_type）中文對照
+EVIDENCE_TYPE_LABELS = {
+    "research_reference": "研究文獻引用",
+    "clinical_trial_reference": "臨床試驗引用",
+    "expert_endorsement": "專家背書",
+    "institution_reference": "機構／單位背書或認證",
+    "statistical_reference": "統計數據引用",
+    "unknown": "來源類型不明",
+}
+
+# 佐證資料疑慮（possible_issue）中文對照
+EVIDENCE_ISSUE_LABELS = {
+    "vague_reference": "引用來源不具體",
+    "missing_source": "未提供明確出處",
+    "appears_specific": "引用內容具體",
+    "none": "無明顯疑慮",
 }
 
 DISCLAIMER = (
-    "Knowledge Retrieval is based on a limited local CSV dataset. It is not medical "
-    "advice and cannot prove that an input is safe."
+    "知識庫比對僅根據本地有限的資料集進行，不代表醫療建議，也無法證明產品絕對安全。"
 )
 
 
@@ -115,12 +174,12 @@ def _extract_input_type(pipeline_result: dict) -> str:
 
 def _build_risk_summary(risk_level: str) -> str:
     if risk_level == "high":
-        return "High risk signals were found. Review carefully before trusting or sharing this content."
+        return "偵測到高風險宣稱特徵，請在相信或分享這則內容之前，先仔細確認相關資訊。"
     if risk_level == "medium":
-        return "Some risk signals were found. Treat the content as unverified until checked."
+        return "偵測到中等風險宣稱特徵，建議在查證之前，先將這則內容視為未經證實。"
     if risk_level == "low":
-        return "Only limited claim risk signals were found, but this does not confirm safety."
-    return "The input did not provide enough structured evidence for a confident risk level."
+        return "僅偵測到少量宣稱風險特徵，但這不代表產品絕對安全。"
+    return "本次輸入的資訊不足，系統無法給出明確的風險層級判定。"
 
 
 def _has_short_text_claim(text: str) -> bool:
@@ -129,6 +188,54 @@ def _has_short_text_claim(text: str) -> bool:
 
 def _extract_knowledge_stage(pipeline_result: dict) -> dict:
     return pipeline_result.get("knowledge_retrieval_stage", {}) or {}
+
+
+# ---------------------------------------------------------------------------
+# 產品資料查詢（Retriever：Supabase → Neo4j）狀態說明
+# 依修改需求文件「查詢優先順序」：所有查詢都要先查資料庫，LLM 只能整理，
+# 不可以自己幻想內容；資料庫查不到／尚未連接時，要清楚告知使用者，不能空白。
+# ---------------------------------------------------------------------------
+
+PRODUCT_SOURCE_LABELS = {
+    "supabase": "Supabase 產品資料庫",
+    "neo4j": "Neo4j 產品知識圖譜",
+    "tfda": "TFDA 官方開放資料（衛生福利部食品藥物管理署）",
+}
+
+
+def _extract_product_retrieval_stage(pipeline_result: dict) -> dict:
+    return pipeline_result.get("product_retrieval_stage", {}) or {}
+
+
+def _describe_product_retrieval(product_stage: dict) -> str:
+    """依查詢結果組出「資料來源」說明。
+
+    查詢優先順序固定為 Supabase → Neo4j → TFDA 官方開放資料，只有三個來源都
+    查無資料，才可以誠實說「目前官方與資料庫皆未收錄」，而且一定要附上使用者
+    可以自行再查證的具體建議，不能講完就結束、也不可以誤寫成「使用者資訊不足」
+    （品牌／品名有辨識出來，只是三個資料來源都沒收錄這項產品，是兩件不同的事）。
+    """
+    status = product_stage.get("status")
+    if status == "found":
+        source_label = PRODUCT_SOURCE_LABELS.get(product_stage.get("source"), "產品資料庫")
+        return f"已透過 {source_label} 查詢到相符的產品資料，以下內容以查詢結果為準。"
+    if status == "skipped":
+        return "本次輸入內容中未能辨識出品牌或產品名稱，因此未執行 Supabase／Neo4j／TFDA 產品資料查詢。"
+    if status == "not_found":
+        return (
+            "已辨識出產品名稱，並依序查詢 Supabase、Neo4j、TFDA 官方開放資料，"
+            "但目前官方與資料庫皆未收錄這項產品的完整資料，因此以下品牌、產品、成分等內容為 AI 由您提供的"
+            "文字或照片整理而成，並非官方查證結果。建議：(1) 至衛生福利部食品藥物管理署官網"
+            "（https://consumer.fda.gov.tw）自行查詢核可字號；(2) 直接查看產品包裝上的許可證字號與廠商資訊；"
+            "(3) 若是新核可或未登記的產品，建議聯繫廠商索取相關證明文件。"
+        )
+    if status == "unavailable":
+        return (
+            "已嘗試依序查詢 Supabase、Neo4j、TFDA，但本次三者皆無法連線查詢，"
+            "因此以下品牌、產品、成分等內容為 AI 由您提供的文字或照片整理而成，並非官方查證結果。"
+            "如需正確資訊，請至品牌官方網站或衛生福利部食品藥物管理署（TFDA）查詢。"
+        )
+    return "尚未執行產品資料庫查詢。"
 
 
 def _severity_rank(value: str) -> int:
@@ -175,15 +282,210 @@ def _build_interaction_warnings(knowledge_stage: dict) -> list[dict]:
 
 def _build_knowledge_status_description(knowledge_status: str) -> str:
     if knowledge_status == "not_found":
-        return "No matching interaction was found in the local dataset. This does not mean the input is safe."
+        return "本次未在知識庫中比對到已知的交互作用資料，但這不代表產品絕對安全。"
     if knowledge_status in {"failed", "unavailable"}:
-        return "Knowledge Retrieval could not complete. The report continues with semantic analysis only."
+        return "知識庫查詢本次未能完成，本報告僅根據語意分析結果產生，交互作用資訊可能不完整。"
     if knowledge_status == "disabled":
-        return "Knowledge Retrieval was disabled for this run."
+        return "本次分析未啟用知識庫比對功能。"
     return DISCLAIMER
 
 
+# ---------------------------------------------------------------------------
+# Debug Log：依需求規格書第 4 點，在每個關鍵環節輸出結構化除錯資訊，
+# 方便追查資料在哪一個步驟遺失或格式錯誤，而不是只看到最終的「Unknown」。
+# ---------------------------------------------------------------------------
+
+def _debug_section(title: str, content: str) -> None:
+    banner = "=" * 26
+    print(f"\n{banner}\n【{title}】\n{banner}\n{content}\n")
+
+
+INPUT_TYPE_DEBUG_LABELS = {
+    "text": "文字輸入",
+    "link": "網址擷取",
+    "image": "拍照 OCR",
+    "speech": "語音辨識",
+    "unknown": "未知輸入類型",
+}
+
+
+def _debug_log_risk_analysis_input(pipeline_result: dict, claims: list[dict], label_info: dict) -> None:
+    input_type = _extract_input_type(pipeline_result)
+    input_label = INPUT_TYPE_DEBUG_LABELS.get(input_type, input_type)
+    _debug_section(
+        "Risk Analysis Agent",
+        (
+            f"收到的輸入類型：{input_label}\n"
+            f"收到的宣稱數量：{len(claims)}\n"
+            f"收到的產品標示資訊：產品名稱={label_info.get('product_name')!r}, "
+            f"品牌={label_info.get('brand_name')!r}, 內容量={label_info.get('net_content')!r}, "
+            f"使用方式={label_info.get('usage')!r}"
+        ),
+    )
+
+
+def _debug_log_risk_analysis_output(report: dict) -> None:
+    _debug_section(
+        "Risk Analysis Agent",
+        (
+            f"判定風險層級：{report.get('risk_level')}\n"
+            f"判定原因：{report.get('risk_reason')}\n"
+            f"主要宣稱：{report.get('main_claims')}\n"
+            f"可能風險：{report.get('risk_signals')}"
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# 長輩友善版面：親切開場 → 一句話結論 → 重點摘要 → 詳細產品資訊
+# 使用者要求「不要一開始就顯示產品資訊，而是先產生一段 AI 分析摘要」，
+# 這裡負責組出開場白、結論與摘要三個區塊的內容（詳細產品資訊沿用既有欄位）。
+# ---------------------------------------------------------------------------
+
+GREETING_BY_INPUT_TYPE = {
+    "image": "📸 已成功辨識您上傳的產品！",
+    "speech": "🎤 已成功為您分析語音內容！",
+    "link": "🔗 已成功為您分析網頁內容！",
+    "text": "😊 我幫您查詢完成囉！",
+    "default": "😊 我幫您查詢完成囉！",
+}
+
+CONCLUSION_BY_RISK_LEVEL = {
+    "high": ("🔴", "建議謹慎評估，內容含有較高風險的宣稱或交互作用。"),
+    "medium": ("🟡", "建議斟酌使用，部分內容需要進一步確認。"),
+    "low": ("🟢", "建議可以安心食用（請依照建議攝取量使用）。"),
+    "unknown": ("⚪", "目前資訊不足，暫時無法判斷是否適合食用。"),
+}
+
+
+def _build_conclusion(risk_level: str) -> tuple[str, str]:
+    return CONCLUSION_BY_RISK_LEVEL.get(risk_level, CONCLUSION_BY_RISK_LEVEL["unknown"])
+
+
+def _has_exaggeration_signal(claim_categories: list[str], matched_high_keywords: list[str], all_flags: list[str]) -> bool:
+    return bool(
+        "disease_treatment" in claim_categories
+        or matched_high_keywords
+        or (set(all_flags) & HIGH_RISK_FLAGS)
+    )
+
+
+def _build_ai_summary(
+    risk_level: str,
+    product_name: str | None,
+    active_ingredients: list[str],
+    target_groups: list[str],
+    precautions: list[str],
+    interaction_warnings: list[dict],
+    has_exaggeration: bool,
+) -> str:
+    """組出一段像藥師向長輩解說的自然語言摘要（約 50~100 字），不是條列、也不是把下方內容拼接起來。
+
+    每個句子對應規格書要求回答的問題：是否可以安心食用、是否有風險、
+    哪些人需要注意、是否有違規或誇大宣稱、是否有交互作用。
+    """
+    sentences: list[str] = []
+    has_product_name = bool(product_name) and product_name != "本次未能辨識出明確的產品名稱"
+    subject = f"「{product_name}」" if has_product_name else "這項產品"
+
+    if risk_level == "high":
+        sentences.append(f"{subject}的宣稱內容風險偏高，建議先仔細確認後再考慮是否食用")
+    elif risk_level == "medium":
+        sentences.append(f"{subject}的部分宣稱內容有中等程度的風險，建議斟酌使用並多留意相關警語")
+    elif risk_level == "low":
+        sentences.append(f"{subject}目前沒有發現明顯的高風險宣稱，依照建議攝取量使用相對安心")
+    else:
+        sentences.append("這次提供的資訊還不夠完整，暫時無法判斷是否可以安心食用，建議提供更清楚的照片或說明")
+
+    if has_exaggeration:
+        sentences.append("內容中出現類似「治療」「保證」等誇大或醫療效能的用詞，這類廣告可能不符合食品相關法規")
+
+    if active_ingredients and active_ingredients[0] != "本次未能辨識出明確的主要成分。":
+        sentences.append(f"主要成分包含{'、'.join(active_ingredients[:2])}")
+
+    if interaction_warnings:
+        top = interaction_warnings[0]
+        object_name = top.get("object", "")
+        sentences.append(f"如果您正在使用「{object_name}」，可能會與此產品產生交互作用，建議先詢問醫師或藥師")
+    elif target_groups:
+        sentences.append(f"{'、'.join(target_groups[:2])}使用前請特別留意")
+    elif precautions and "本次未標示明確的注意事項" not in precautions[0]:
+        sentences.append("使用前請留意相關警語與注意事項")
+
+    return "，".join(sentences[:2]) + "。" + "".join(f"{s}。" for s in sentences[2:])
+
+
+def _build_key_points(
+    risk_level: str,
+    precautions: list[str],
+    target_groups: list[str],
+    interaction_warnings: list[dict],
+    has_exaggeration: bool,
+) -> list[str]:
+    """本次重點（3~5 點）：快速告訴使用者是否建議食用、風險等級、最重要注意事項、是否需要詢問醫師。
+
+    這裡回答的是「決策問題」，不是把資料欄位直接列出來。
+    """
+    points: list[str] = []
+
+    if risk_level == "high":
+        points.append("是否建議食用：暫不建議食用，請先確認產品資訊或諮詢專業人士。")
+    elif risk_level == "medium":
+        points.append("是否建議食用：可斟酌使用，但需留意相關警語。")
+    elif risk_level == "low":
+        points.append("是否建議食用：可依照建議攝取量安心食用。")
+    else:
+        points.append("是否建議食用：資訊不足，暫無法給出明確建議。")
+
+    risk_level_label = {"high": "高", "medium": "中", "low": "低"}.get(risk_level, "無法判定")
+    points.append(f"風險等級：{risk_level_label}")
+
+    if interaction_warnings:
+        top = interaction_warnings[0]
+        points.append(f"最重要注意事項：可能與「{top.get('object', '')}」產生交互作用。")
+    elif precautions and "本次未標示明確的注意事項" not in precautions[0]:
+        points.append(f"最重要注意事項：{_limit_text_local(precautions[0], 40)}")
+    elif target_groups:
+        points.append(f"最重要注意事項：{'、'.join(target_groups[:2])}請留意使用。")
+    else:
+        points.append("最重要注意事項：本次未標示特別的注意事項。")
+
+    needs_doctor = bool(interaction_warnings) or risk_level in {"high", "medium"}
+    points.append(
+        "是否需要詢問醫師：建議先詢問醫師或藥師。" if needs_doctor else "是否需要詢問醫師：如無特殊病史，一般情況下非必要，如有疑慮仍可諮詢。"
+    )
+
+    if has_exaggeration:
+        points.append("是否有誇大宣稱：內容疑似包含誇大或醫療效能宣稱，請留意廣告合法性。")
+
+    return points[:5]
+
+
+def _build_app_recommendations(
+    risk_level: str,
+    interaction_warnings: list[dict],
+    has_exaggeration: bool,
+) -> list[str]:
+    """呷安心建議（1~3 點）：依分析結果動態產生，不是固定模板。"""
+    recommendations = ["建議依照產品標示的每日建議攝取量食用，不要自行增加份量。"]
+
+    if interaction_warnings or risk_level in {"high", "medium"}:
+        recommendations.append("若您正在服藥或有慢性病史，建議先詢問醫師或藥師後再使用。")
+
+    if has_exaggeration:
+        recommendations.append("廣告宣稱僅供參考，不要因為誇大字眼而自行判斷療效或增加食用量。")
+
+    return recommendations[:3]
+
+
 def generate_demo_report(pipeline_result: dict) -> dict:
+    """產生保健食品風險分析報告（拍照／語音／一般文字共用的預設分析流程）。
+
+    依需求規格書第 5、8 點，這裡會完整取出 Controller Agent（語意萃取）
+    產生的 7 個本體欄位（產品名稱／品牌／主要宣稱／其他宣稱／產品宣稱／
+    內容量／使用方式），並在資料不足時明確告知使用者缺少哪些資訊，
+    而不是直接輸出 Unknown。
+    """
     combined_semantic = pipeline_result.get("combined_semantic_result")
     if combined_semantic:
         semantic_source = combined_semantic
@@ -199,7 +501,15 @@ def generate_demo_report(pipeline_result: dict) -> dict:
     knowledge_status = knowledge_stage.get("status", "disabled")
     knowledge_disclaimer = _build_knowledge_status_description(knowledge_status)
 
+    label_info = _extract_label_information(semantic_source)
+    entities = _extract_entities(semantic_source)
     claims = _collect_claims(semantic_source)
+    evidence_mentions = semantic_source.get("evidence_mentions") if isinstance(semantic_source, dict) else None
+    if not isinstance(evidence_mentions, list):
+        evidence_mentions = []
+
+    _debug_log_risk_analysis_input(pipeline_result, claims, label_info)
+
     original_text = _extract_original_text(pipeline_result)
     all_flags = []
     claim_categories = []
@@ -208,6 +518,8 @@ def generate_demo_report(pipeline_result: dict) -> dict:
     matched_high_keywords = []
     matched_medium_keywords = []
     claim_texts = []
+    claim_analysis_lines = []
+    claimed_effect_texts = []
 
     for claim in claims:
         claim_category = claim.get("claim_category")
@@ -219,6 +531,18 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         claim_texts.append(claim_text)
         matched_high_keywords.extend(_text_contains_keyword(claim_text, HIGH_KEYWORDS))
         matched_medium_keywords.extend(_text_contains_keyword(claim_text, MEDIUM_KEYWORDS))
+
+        claimed_effect = claim.get("claimed_effect") if isinstance(claim, dict) else None
+        if claimed_effect:
+            claimed_effect_texts.append(str(claimed_effect))
+
+        category_label = CLAIM_CATEGORY_LABELS.get(str(claim_category), CLAIM_CATEGORY_LABELS["unknown"])
+        certainty_label = CERTAINTY_LEVEL_LABELS.get(str(claim.get("certainty_level")), "肯定程度不明確")
+        flag_labels = [RISK_FLAG_DESCRIPTIONS[f] for f in _normalize_flags(claim.get("possible_red_flags")) if f in RISK_FLAG_DESCRIPTIONS]
+        analysis_line = f"「{_limit_text_local(claim_text, 60)}」－類型：{category_label}；肯定程度：{certainty_label}"
+        if flag_labels:
+            analysis_line += "；風險特徵：" + "；".join(flag_labels)
+        claim_analysis_lines.append(analysis_line)
 
     if original_text:
         matched_high_keywords.extend(_text_contains_keyword(original_text, HIGH_KEYWORDS))
@@ -260,9 +584,9 @@ def generate_demo_report(pipeline_result: dict) -> dict:
     final_risk_level = _max_risk_level(risk_level, knowledge_max_level)
 
     if "disease_treatment" in claim_categories:
-        risk_signals.append("Disease treatment or prevention claim detected.")
+        risk_signals.append("內容中出現疑似「疾病治療」相關宣稱，一般食品不得宣稱醫療效能。")
     if any(category in claim_categories for category in ["health_benefit", "disease_prevention"]):
-        risk_signals.append("Health benefit claim should be checked against reliable evidence.")
+        risk_signals.append("內容包含保健功效／疾病預防宣稱，建議查證是否有可靠實證支持。")
 
     for flag in all_flags:
         description = RISK_FLAG_DESCRIPTIONS.get(flag)
@@ -270,35 +594,1188 @@ def generate_demo_report(pipeline_result: dict) -> dict:
             risk_signals.append(description)
 
     if matched_high_keywords:
-        risk_signals.append(f"High-risk wording detected: {', '.join(matched_high_keywords[:3])}.")
+        risk_signals.append(f"偵測到高風險用詞：{'、'.join(matched_high_keywords[:3])}。")
     if matched_medium_keywords:
-        risk_signals.append(f"Medium-risk wording detected: {', '.join(matched_medium_keywords[:3])}.")
+        risk_signals.append(f"偵測到中等風險用詞：{'、'.join(matched_medium_keywords[:3])}。")
     if interaction_warnings:
-        risk_signals.append("Knowledge Retrieval found possible interaction warnings.")
+        risk_signals.append("知識庫比對到可能的交互作用資料，詳見下方交互作用警示。")
     elif knowledge_status == "not_found":
-        risk_signals.append("No interaction match was found, which is not proof of safety.")
+        risk_signals.append("知識庫未比對到已知的交互作用資料，但這不代表產品絕對安全。")
     elif knowledge_status in {"failed", "unavailable"}:
-        risk_signals.append("Knowledge Retrieval was unavailable, so interaction risk may be incomplete.")
+        risk_signals.append("知識庫查詢本次未能完成，交互作用風險資訊可能不完整。")
 
     risk_signals = _dedupe(risk_signals)
     if not risk_signals:
-        risk_signals = ["No major claim risk signal was detected in the extracted content."]
+        risk_signals = ["本次擷取到的內容中，未偵測到明顯的宣稱風險特徵。"]
 
-    main_claims = _dedupe(claim_texts)[:3]
+    deduped_claim_texts = _dedupe(claim_texts)
+    main_claims = deduped_claim_texts[:3]
+    other_claims = deduped_claim_texts[3:8]
     if not main_claims and _has_short_text_claim(original_text):
         main_claims = [original_text]
     if not main_claims:
-        main_claims = ["No explicit health claim was extracted."]
+        main_claims = ["本次輸入內容中未擷取到明確的健康或功效宣稱文字。"]
+    if not other_claims:
+        other_claims = ["除主要宣稱外，未偵測到其他宣稱內容。"]
 
-    return {
-        "title": "Health Risk Analysis Report",
-        "input_type": _extract_input_type(pipeline_result),
-        "risk_level": final_risk_level,
-        "summary": _build_risk_summary(final_risk_level),
-        "main_claims": main_claims[:3],
+    if not claim_analysis_lines:
+        claim_analysis_lines = ["由於未擷取到明確的宣稱文字，本次無法針對宣稱內容進行分析。"]
+
+    # 產品宣稱／佐證資料（evidence_mentions），對應規格書第 5 點的「產品宣稱」欄位。
+    endorsement_claims = []
+    for mention in evidence_mentions:
+        if not isinstance(mention, dict):
+            continue
+        evidence_text = str(mention.get("evidence_text") or "").strip()
+        if not evidence_text:
+            continue
+        evidence_type_label = EVIDENCE_TYPE_LABELS.get(str(mention.get("evidence_type")), "來源類型不明")
+        issue_label = EVIDENCE_ISSUE_LABELS.get(str(mention.get("possible_issue")), "")
+        line = f"「{_limit_text_local(evidence_text, 60)}」（{evidence_type_label}"
+        if issue_label and issue_label != "無明顯疑慮":
+            line += f"，{issue_label}"
+        line += "）"
+        endorsement_claims.append(line)
+    endorsement_claims = _dedupe(endorsement_claims)[:5]
+    if not endorsement_claims:
+        endorsement_claims = ["本次輸入內容中未偵測到產品認證、機構背書或研究佐證等相關文字。"]
+
+    # 產品標示資訊（產品名稱／品牌／內容量／使用方式），資料不足時要明確告知，而非顯示 Unknown。
+    product_name = (label_info.get("product_name") or "").strip() if isinstance(label_info.get("product_name"), str) else None
+    brand_name = (label_info.get("brand_name") or "").strip() if isinstance(label_info.get("brand_name"), str) else None
+    net_content = (label_info.get("net_content") or "").strip() if isinstance(label_info.get("net_content"), str) else None
+    usage = (label_info.get("usage") or "").strip() if isinstance(label_info.get("usage"), str) else None
+
+    # 若 Retriever（Supabase → Neo4j）查到官方登記資料，優先採用查詢結果，
+    # 而不是只用語意萃取（AI 由輸入內容猜測）的品牌／品名；官方核准的功效／成分
+    # 也一併記下來，後面組「主要成分」「功效」時優先使用。
+    retrieved_product_stage = _extract_product_retrieval_stage(pipeline_result)
+    retrieved_product = (
+        retrieved_product_stage.get("product")
+        if retrieved_product_stage.get("status") == "found"
+        else None
+    )
+    retrieved_product = retrieved_product if isinstance(retrieved_product, dict) else {}
+    if retrieved_product.get("product_name"):
+        product_name = str(retrieved_product["product_name"]).strip() or product_name
+    if retrieved_product.get("brand_name"):
+        brand_name = str(retrieved_product["brand_name"]).strip() or brand_name
+    retrieved_ingredients = _dedupe_list(retrieved_product.get("ingredients"))
+    retrieved_category = str(retrieved_product.get("category") or "").strip() or None
+    retrieved_license_no = str(retrieved_product.get("license_no") or "").strip() or None
+
+    missing_field_labels = []
+    if not product_name:
+        missing_field_labels.append("產品名稱")
+    if not brand_name:
+        missing_field_labels.append("品牌")
+    if not net_content:
+        missing_field_labels.append("內容量／淨重")
+    if not usage:
+        missing_field_labels.append("使用方式")
+
+    product_name_display = product_name or "本次未能辨識出明確的產品名稱"
+    brand_name_display = brand_name or "本次未能辨識出明確的品牌名稱"
+    net_content_display = net_content or "本次未能辨識出明確的內容量／淨重"
+    usage_display = usage or "本次未能辨識出明確的使用方式說明"
+
+    missing_fields_note = None
+    if missing_field_labels:
+        missing_fields_note = (
+            f"本次分析中，以下欄位因輸入內容有限而無法辨識：{'、'.join(missing_field_labels)}。"
+            "其餘分析結果如下，僅供參考；如需完整資訊，建議提供更清楚的照片或更完整的描述。"
+        )
+
+    # 判定原因（風險層級是根據哪些條件判斷出來的）
+    reason_parts = []
+    if "disease_treatment" in claim_categories:
+        reason_parts.append("內容中出現疑似「疾病治療」宣稱")
+    if matched_high_keywords:
+        reason_parts.append(f"偵測到高風險用詞（{'、'.join(matched_high_keywords[:3])}）")
+    if set(all_flags) & HIGH_RISK_FLAGS:
+        reason_parts.append("宣稱內容包含醫療效能或絕對化用語等高風險特徵")
+    if matched_medium_keywords:
+        reason_parts.append(f"偵測到中等風險用詞（{'、'.join(matched_medium_keywords[:3])}）")
+    if set(all_flags) & MEDIUM_RISK_FLAGS:
+        reason_parts.append("宣稱內容包含未經證實或權威背書等中等風險特徵")
+    if interaction_warnings:
+        reason_parts.append("知識庫比對到可能的交互作用資料")
+
+    if reason_parts:
+        risk_reason = "；".join(reason_parts) + "。"
+    elif not claims:
+        risk_reason = "由於本次輸入資訊不足（未擷取到明確的宣稱內容），系統無法判定具體風險層級與成因，建議提供更完整的產品標示或宣稱內容以利分析。"
+    else:
+        risk_reason = "本次擷取到的宣稱內容未觸發已知的高風險或中風險特徵。"
+
+    # 法規提醒
+    regulation_notice = (
+        "本結果僅為 AI 初步篩檢，不代表官方法規判定。依食品安全衛生管理法規定，"
+        "一般食品不得宣稱具有醫療效能；如欲確認廣告或標示是否違規，"
+        "請洽衛生福利部食品藥物管理署或所在地衛生局查證。"
+    )
+    if "disease_treatment" in claim_categories or final_risk_level == "high":
+        regulation_notice = (
+            "本次內容疑似涉及誇大或醫療效能相關宣稱，此類廣告可能違反食品安全衛生管理法相關規定。"
+            + regulation_notice
+        )
+
+    # 建議事項
+    suggestion_parts = [
+        "本分析結果僅供參考，不能作為醫療建議。",
+        "如有相關疾病、正在服藥或有特殊健康狀況，請務必諮詢醫師或藥師後再使用。",
+    ]
+    if interaction_warnings:
+        suggestion_parts.append("系統偵測到可能的交互作用，建議先諮詢藥師，確認是否可與您目前服用的藥物或食品一併使用。")
+    if final_risk_level in {"high", "medium"}:
+        suggestion_parts.append("建議先查證產品的正式核可字號與相關證明文件，避免僅依廣告宣稱做出購買或使用決定。")
+    suggestion = " ".join(suggestion_parts)
+
+    # 資料來源說明
+    input_type = _extract_input_type(pipeline_result)
+    input_source_label = INPUT_TYPE_DEBUG_LABELS.get(input_type, "使用者輸入")
+    knowledge_source_label = {
+        "partial": "本地交互作用知識庫",
+        "not_found": "本地交互作用知識庫（未比對到結果）",
+        "failed": "本地交互作用知識庫（本次查詢未成功）",
+        "unavailable": "本地交互作用知識庫（本次無法使用）",
+        "disabled": "本次未啟用知識庫比對",
+    }.get(knowledge_status, "本地交互作用知識庫")
+    product_stage = retrieved_product_stage
+    product_retrieval_note = _describe_product_retrieval(product_stage)
+    if retrieved_license_no:
+        product_retrieval_note += f" 官方登記字號：{retrieved_license_no}。"
+    _debug_section(
+        "retrieved_product",
+        f"product_retrieval_stage：{product_stage}\n"
+        f"實際採用的品牌／品名（優先使用查詢結果，查無資料才 fallback 語意萃取）：brand={brand_name!r}, product={product_name!r}",
+    )
+    source_note = (
+        f"本報告依據使用者提供的「{input_source_label}」內容，經 AI 語意分析與 {knowledge_source_label} 比對後產生，"
+        f"僅為輔助判讀之初步結果，非官方資料庫查證結果。{product_retrieval_note}"
+    )
+
+    # 主要成分／功效／適用族群／注意事項：長輩友善版面「詳細產品資訊」需要的欄位。
+    # 官方登記資料庫查到的成分／核准功效優先於語意萃取猜測的內容。
+    active_ingredients = retrieved_ingredients or _dedupe_list(
+        label_info.get("active_or_key_ingredients")
+    ) or _dedupe_list(entities.get("ingredients"))
+    claimed_effects = (
+        ([f"官方核准功效：{retrieved_category}"] if retrieved_category else [])
+        + _dedupe(claimed_effect_texts)
+    )[:5] or ["本次未能辨識出明確的功效宣稱。"]
+    target_groups = _dedupe_list(entities.get("target_groups"))
+    precautions = _dedupe_list(label_info.get("warnings")) + _dedupe_list(label_info.get("allergen_info"))
+    precautions = _dedupe(precautions)[:4] or ["本次未標示明確的注意事項，如有特殊體質或病史請自行留意。"]
+
+    # 是否找到明確商品：先只看「品牌或品名有沒有被辨識出來」（不算純成分片段），
+    # 這才是使用者說的「有沒有辨識到商品」。辨識到商品之後，再另外判斷資料庫
+    # 有沒有收錄這項商品的完整資料，這是兩件不同的事，訊息不能混在一起講：
+    #   - 沒辨識到品牌／品名（或圖片模糊看不清楚）→「資訊不足，請補充」
+    #   - 有辨識到品牌／品名，但資料庫查無這項商品 →「已辨識出產品名稱，但資料庫尚未收錄」
+    #   - 有辨識到品牌／品名，資料庫也查到了 → 不需要額外提示，直接顯示查到的官方資料
+    product_identified = bool(product_name) or bool(brand_name)
+    no_product_message = None
+    database_incomplete_note = None
+    if not product_identified:
+        no_product_message = "資訊不足，請補充完整的品牌與產品名稱，或提供更清楚的照片。"
+        missing_fields_note = None  # 已經有更明確的 no_product_message，不需要重複列出缺了哪些產品欄位
+    elif retrieved_product_stage.get("status") != "found":
+        database_incomplete_note = "已辨識出產品名稱，但目前資料庫尚未收錄，已改查官方資料（詳見下方「資料來源」說明）。"
+
+    greeting = GREETING_BY_INPUT_TYPE.get(input_type, GREETING_BY_INPUT_TYPE["default"])
+    conclusion_emoji, conclusion_text = _build_conclusion(final_risk_level)
+    has_exaggeration = _has_exaggeration_signal(claim_categories, matched_high_keywords, all_flags)
+    ai_summary = _build_ai_summary(
+        risk_level=final_risk_level,
+        product_name=product_name,
+        active_ingredients=active_ingredients,
+        target_groups=target_groups,
+        precautions=precautions,
+        interaction_warnings=interaction_warnings,
+        has_exaggeration=has_exaggeration,
+    )
+    key_points = _build_key_points(
+        risk_level=final_risk_level,
+        precautions=precautions,
+        target_groups=target_groups,
+        interaction_warnings=interaction_warnings,
+        has_exaggeration=has_exaggeration,
+    )
+    recommendations = _build_app_recommendations(
+        risk_level=final_risk_level,
+        interaction_warnings=interaction_warnings,
+        has_exaggeration=has_exaggeration,
+    )
+
+    _debug_section(
+        "final_summary_input",
+        (
+            f"product_identified={product_identified}\n"
+            f"risk_level={final_risk_level}\n"
+            f"product_name={product_name!r}, brand_name={brand_name!r}\n"
+            f"active_ingredients={active_ingredients}\n"
+            f"claim_categories={claim_categories}\n"
+            f"interaction_warnings 筆數={len(interaction_warnings)}\n"
+            f"has_exaggeration={has_exaggeration}"
+        ),
+    )
+
+    report = {
+        "title": "保健食品風險分析報告",
+        "input_type": input_type,
+        "greeting": greeting,
+        "conclusion_emoji": conclusion_emoji,
+        "conclusion_text": conclusion_text,
+        "ai_summary": ai_summary,
+        "key_points": key_points,
+        "recommendations": recommendations,
+        "product_identified": product_identified,
+        "no_product_message": no_product_message,
+        "database_incomplete_note": database_incomplete_note,
+        "product_name": product_name_display,
+        "brand_name": brand_name_display,
+        "net_content": net_content_display,
+        "usage": usage_display,
+        "active_ingredients": active_ingredients or ["本次未能辨識出明確的主要成分。"],
+        "claimed_effects": claimed_effects,
+        "target_groups": target_groups or ["本次未標示明確的適用族群。"],
+        "precautions": precautions,
+        "missing_fields_note": missing_fields_note,
+        "main_claims": main_claims,
+        "other_claims": other_claims,
+        "claim_analysis": claim_analysis_lines[:5],
+        "endorsement_claims": endorsement_claims,
         "risk_signals": risk_signals[:6],
+        "risk_level": final_risk_level,
+        "risk_reason": risk_reason,
+        "regulation_notice": regulation_notice,
+        "suggestion": suggestion,
+        "source_note": source_note,
+        "summary": _build_risk_summary(final_risk_level),
         "interaction_warnings": interaction_warnings,
         "knowledge_status": knowledge_status,
         "knowledge_disclaimer": knowledge_disclaimer,
-        "suggestion": "Do not use this result as medical advice. Confirm important decisions with qualified professionals.",
     }
+
+    _debug_log_risk_analysis_output(report)
+    return report
+
+
+# ---------------------------------------------------------------------------
+# safety_query（「這樣能吃嗎／安全嗎」類提問）專用包裝
+#
+# 修正「資料不足時錯誤判定安全」的問題：generate_demo_report() 只要語意萃取
+# 抽到任何一句宣稱（即使只是使用者自己問句被萃取出來的普通陳述，沒有任何
+# 紅旗或高/中風險關鍵字），就會把 risk_level 定為 "low"，導致 conclusion_text
+# 顯示「建議可以安心食用」。但使用者輸入的產品名稱／成分本身不能被當作
+# 已驗證的安全依據——只有 Supabase／Neo4j／TFDA 實際查到產品資料，或知識庫
+# 比對到交互作用等 retrieval evidence，才可以支持「安心食用」這類肯定結論。
+#
+# 這裡刻意不修改 generate_demo_report() 本身，只在它回傳的結果之上包一層，
+# 只影響 safety_query 這個意圖；claim_analysis_query／general 仍直接呼叫
+# generate_demo_report()，行為完全不變。
+# ---------------------------------------------------------------------------
+
+SAFETY_QUERY_INSUFFICIENT_EVIDENCE_MESSAGE = (
+    "目前缺乏足夠的產品成分、健康狀況與用藥資訊，無法直接判定是否適合食用，請向醫師或藥師確認。"
+)
+
+# product_retrieval_stage.status == "found" 只能證明資料庫裡有這項產品，不能
+# 證明適合「個人」食用（健康狀況、用藥情形、實際攝取量都不是資料庫查得到的），
+# 沒有明確風險或交互作用證據時，一律改用這句話，不可以輸出「安心食用」等結論。
+SAFETY_QUERY_PRODUCT_FOUND_NO_RISK_EVIDENCE_MESSAGE = (
+    "已找到相符的產品資料，但是否適合個人食用仍需考量健康狀況、用藥及攝取量，請向醫師或藥師確認。"
+)
+
+
+def _apply_safety_query_conclusion(report: dict, emoji: str, message: str) -> dict:
+    report["conclusion_emoji"] = emoji
+    report["conclusion_text"] = message
+    report["ai_summary"] = message
+    report["summary"] = message
+    if report.get("key_points"):
+        report["key_points"] = [f"是否建議食用：{message}", *report["key_points"][1:]]
+    return report
+
+
+def generate_safety_query_report(pipeline_result: dict) -> dict:
+    """safety_query（「這樣能吃嗎／安全嗎」類提問）專用包裝，只在
+    generate_demo_report() 回傳結果之上包一層，不修改 generate_demo_report()
+    本身，只影響 safety_query 這個意圖。
+
+    規則：
+    - 有明確風險證據（risk_level high／medium）時，維持原本的警示結論。
+    - 有交互作用證據時（即使嚴重程度只是 low），也要維持示警語氣，不可以讓
+      「低風險→安心食用」的措辭外露。
+    - 兩者都沒有時，product found 只能證明資料庫裡有這項產品，不能證明適合
+      個人食用；product not found 則代表連產品資料都沒有，兩種情況都一律
+      禁止輸出「安心食用」「放心食用」「確認安全」「沒有風險」等肯定結論。
+    """
+    report = generate_demo_report(pipeline_result)
+
+    if report.get("risk_level") in {"high", "medium"}:
+        return report
+
+    interaction_warnings = report.get("interaction_warnings") or []
+    if interaction_warnings:
+        top = interaction_warnings[0]
+        message = (
+            f"知識庫比對到可能與「{top.get('object', '')}」產生交互作用的資料，"
+            "建議先諮詢醫師或藥師，確認是否可與您目前服用的藥物或食品一併使用。"
+        )
+        return _apply_safety_query_conclusion(report, "🟡", message)
+
+    product_stage = _extract_product_retrieval_stage(pipeline_result)
+    if product_stage.get("status") == "found":
+        message = SAFETY_QUERY_PRODUCT_FOUND_NO_RISK_EVIDENCE_MESSAGE
+    else:
+        message = SAFETY_QUERY_INSUFFICIENT_EVIDENCE_MESSAGE
+
+    return _apply_safety_query_conclusion(report, "⚪", message)
+
+
+def _limit_text_local(value: str, limit: int) -> str:
+    text = str(value or "").strip()
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip() + "…"
+
+
+# ---------------------------------------------------------------------------
+# 分析流程失敗（OCR/語音辨識/擷取失敗）的友善訊息判斷
+# 對應需求規格書第 6 點：OCR 失敗不可直接輸出 Unknown，要給明確的引導訊息。
+# ---------------------------------------------------------------------------
+
+NEEDS_RETAKE_MARKER = "__NEEDS_RETAKE__"
+
+NEEDS_RETAKE_REASON_LABELS = {
+    "glare": "照片有反光，導致部分文字無法辨識",
+    "blurry": "照片模糊，導致文字無法辨識",
+    "too_dark": "照片太暗，導致文字無法辨識",
+    "cropped": "照片內容被截斷，沒有拍到完整包裝",
+    "unknown": "圖片清晰度不足，無法辨識內容",
+}
+
+
+def is_pipeline_failed(pipeline_result: dict) -> bool:
+    """判斷這次分析流程是否已經在某個步驟失敗（而不是正常但沒有宣稱內容）。"""
+    return isinstance(pipeline_result, dict) and pipeline_result.get("status") == "failed"
+
+
+def build_failure_notice(pipeline_result: dict) -> str:
+    """依失敗原因組出給使用者的中文引導訊息，取代直接顯示 Unknown 或英文錯誤訊息。"""
+    error = pipeline_result.get("error") if isinstance(pipeline_result, dict) else None
+    message = str((error or {}).get("message") or "")
+
+    if NEEDS_RETAKE_MARKER in message:
+        _, _, remainder = message.partition(NEEDS_RETAKE_MARKER + ":")
+        quality_issue, _, quality_note = remainder.partition(":")
+        reason_label = NEEDS_RETAKE_REASON_LABELS.get(quality_issue.strip(), NEEDS_RETAKE_REASON_LABELS["unknown"])
+        note_line = f"\n系統回饋：{quality_note.strip()}" if quality_note.strip() else ""
+        return (
+            "很抱歉，目前尚未能成功辨識這張照片的內容。\n"
+            f"可能原因：{reason_label}。{note_line}\n\n"
+            "請確認：\n"
+            "📷 拍攝正面完整\n"
+            "📷 光線充足\n"
+            "📷 文字清楚\n"
+            "📷 不要反光\n"
+            "📷 距離不要太遠\n\n"
+            "完成後重新上傳即可。"
+        )
+
+    stage = (pipeline_result.get("error") or {}).get("stage") if isinstance(pipeline_result, dict) else None
+    if stage == "speech_tool":
+        return (
+            "很抱歉，目前尚未能成功辨識這段語音的內容，可能是錄音不清楚或內容過短。\n\n"
+            "請重新錄製：\n"
+            "🎤 環境安靜、減少背景雜音\n"
+            "🎤 靠近麥克風清楚說話\n"
+            "🎤 內容盡量完整描述產品或問題\n\n"
+            "完成後重新傳送即可。"
+        )
+    if stage == "link_tool":
+        return (
+            "很抱歉，目前無法擷取這個網址的內容，可能是網頁無法開啟或內容不支援解析。\n"
+            "請確認網址正確且可正常開啟，或改用文字描述後再傳送一次。"
+        )
+    if stage == "text_tool":
+        return "很抱歉，目前無法分析這段文字內容，請確認內容不是空白後再重新傳送一次。"
+
+    return (
+        "分析時發生問題，請稍後再試。若是圖片或語音，請確認內容清楚後重新傳送。"
+    )
+
+# ---------------------------------------------------------------------------
+# 共用：從 pipeline_result 取出 entities 與 label_information
+# ---------------------------------------------------------------------------
+
+def _extract_semantic_source(pipeline_result: dict) -> dict:
+    """沿用 generate_demo_report() 的邏輯，取得語意萃取結果。"""
+    combined_semantic = pipeline_result.get("combined_semantic_result")
+    if combined_semantic:
+        return combined_semantic
+    return (
+        pipeline_result.get("semantic_extraction_stage", {})
+        .get("semantic_result", {})
+        .get("extracted_information", {})
+    )
+
+
+def _extract_entities(semantic_source: dict) -> dict:
+    if not isinstance(semantic_source, dict):
+        return {}
+    entities = semantic_source.get("entities")
+    return entities if isinstance(entities, dict) else {}
+
+
+def _extract_label_information(semantic_source: dict) -> dict:
+    if not isinstance(semantic_source, dict):
+        return {}
+    label_info = semantic_source.get("label_information")
+    return label_info if isinstance(label_info, dict) else {}
+
+
+def _dedupe_list(items: Any) -> list[str]:
+    if not isinstance(items, list):
+        return []
+    seen = []
+    for item in items:
+        text = str(item).strip()
+        if text and text not in seen:
+            seen.append(text)
+    return seen
+
+
+# ---------------------------------------------------------------------------
+# A. 產品查詢卡 (product_query)
+# ---------------------------------------------------------------------------
+
+def generate_product_query_report(pipeline_result: dict) -> dict:
+    """產品查詢卡的內容，服務 product_query（品牌產品查詢）與 health_food_query（保健食品查詢）。
+
+    依查詢優先順序，先看 product_retrieval_stage（Supabase → Neo4j）是否有查到資料；
+    查不到時才 fallback 使用語意萃取（AI 由輸入內容整理）的品牌／產品名稱，
+    並在 note 中誠實說明資料來源，不會假裝有經過官方查證。
+    """
+    semantic_source = _extract_semantic_source(pipeline_result)
+    entities = _extract_entities(semantic_source)
+    label_info = _extract_label_information(semantic_source)
+    product_stage = _extract_product_retrieval_stage(pipeline_result)
+
+    raw_product_name = None
+    raw_brand_name = None
+    manufacturer = None
+    if product_stage.get("status") == "found":
+        product = product_stage.get("product") or {}
+        raw_product_name = product.get("product_name") or label_info.get("product_name")
+        raw_brand_name = product.get("brand_name") or label_info.get("brand_name")
+        manufacturer = product.get("manufacturer") or label_info.get("manufacturer")
+    else:
+        raw_product_name = label_info.get("product_name")
+        raw_brand_name = label_info.get("brand_name")
+        manufacturer = label_info.get("manufacturer")
+
+    product_name = raw_product_name or "本次未能辨識出明確的產品名稱"
+    brand_name = raw_brand_name or "本次未能辨識出明確的品牌名稱"
+    manufacturer = manufacturer or "本次未能辨識出明確的製造商資訊"
+
+    products = _dedupe_list(entities.get("products"))
+    brands = _dedupe_list(entities.get("brands"))
+    organizations = _dedupe_list(entities.get("organizations"))
+
+    # 多候選產品判斷：沒有單一明確產品名稱，但同時萃取到多個不同產品時，
+    # 不要自己隨便挑一個回答，改為請使用者確認是哪一款（多輪對話 disambiguation）。
+    disambiguation_candidates = []
+    if product_stage.get("status") != "found" and not label_info.get("product_name") and len(products) > 1:
+        disambiguation_candidates = products[:5]
+
+    # 先判斷「有沒有辨識到商品」（品牌或品名，不含純成分片段），
+    # 再判斷資料庫有沒有收錄，這是兩件不同的事：
+    #   - 沒辨識到品牌／品名 →「資訊不足，請補充」
+    #   - 有辨識到，但資料庫查無 →「已辨識出產品名稱，但資料庫尚未收錄」
+    #   - 有辨識到，資料庫也查到了 → 直接呈現查到的官方資料，不需要額外提示
+    product_identified = bool(raw_product_name) or bool(raw_brand_name)
+    database_incomplete_note = None
+    if not product_identified:
+        conclusion_emoji, conclusion_text = "⚪", "資訊不足，請補充完整的品牌與產品名稱，或提供更清楚的照片。"
+        ai_summary = "這次提供的資訊還不足以辨識出明確的產品或品牌名稱，建議提供更完整的照片或描述，以便進一步查詢。"
+    elif product_stage.get("status") != "found":
+        conclusion_emoji, conclusion_text = "🟡", "已辨識出產品名稱，但目前資料庫尚未收錄這項產品的完整資料。"
+        database_incomplete_note = "已辨識出產品名稱，但目前資料庫尚未收錄，已改查官方資料（詳見下方「資料來源」說明）。"
+        ai_summary = (
+            f"根據您提供的內容，AI 辨識出這項產品可能是「{product_name}」（品牌：{brand_name}），"
+            "但目前資料庫尚未收錄這項產品的完整資料，以下資訊僅為 AI 初步整理，正確性請以官方或原廠資料為準。"
+        )
+    else:
+        conclusion_emoji, conclusion_text = "🟢", "已透過官方登記資料庫查詢到這項產品的資料。"
+        ai_summary = f"根據官方登記資料庫查詢結果，這項產品是「{product_name}」（品牌：{brand_name}），以下為查詢到的官方資訊。"
+
+    key_points = [
+        f"產品名稱：{product_name}",
+        f"品牌：{brand_name}",
+        f"相關產品共 {len(products)} 項" if products else "本次未找到其他相關產品。",
+    ]
+    recommendations = ["如需確認正確性，請至品牌官方網站或衛生福利部食品藥物管理署（TFDA）查詢。"]
+
+    return {
+        "title": "產品查詢",
+        "input_type": _extract_input_type(pipeline_result),
+        "greeting": GREETING_BY_INPUT_TYPE.get(_extract_input_type(pipeline_result), GREETING_BY_INPUT_TYPE["default"]),
+        "conclusion_emoji": conclusion_emoji,
+        "conclusion_text": conclusion_text,
+        "ai_summary": ai_summary,
+        "key_points": key_points,
+        "recommendations": recommendations,
+        "product_identified": product_identified,
+        "no_product_message": "資訊不足，請補充完整的品牌與產品名稱，或提供更清楚的照片。",
+        "database_incomplete_note": database_incomplete_note,
+        "product_name": product_name,
+        "brand_name": brand_name,
+        "manufacturer": manufacturer,
+        "related_products": products[:5] or ["本次未能辨識出明確的產品名稱"],
+        "related_brands": brands[:5] or ["本次未能辨識出明確的品牌名稱"],
+        "related_organizations": organizations[:3] or [],
+        "note": _describe_product_retrieval(product_stage),
+        "disambiguation_candidates": disambiguation_candidates,
+    }
+
+
+# ---------------------------------------------------------------------------
+# B. 登記／合法性查詢卡 (registration_query)
+#
+# 查詢流程固定為 Supabase → Neo4j → TFDA Adapter（product_retrieval_stage，
+# 已由 research_pipeline 執行完成，這裡只讀取結果，不重跑查詢、不改變順序）。
+# 顯示文字必須依照 product_retrieval_stage 的實際狀態（status／attempted_sources）
+# 組出，不可以不管查詢結果為何都固定顯示「尚未串接官方資料庫」這類舊文字，
+# 那會讓使用者誤以為系統從未查詢過 TFDA，但實際上 TFDA 已經是查詢優先順序
+# 第三順位，本次很可能已經查過了，只是查無相符的紀錄或本次連線失敗而已。
+# ---------------------------------------------------------------------------
+
+# 依需求規則固定的查無資料文字：只能表示查無紀錄、無法確認核可，
+# 不可以延伸解讀成「產品違法」或「產品不合法」（查無資料 ≠ 違法）。
+REGISTRATION_NOT_FOUND_CONCLUSION = "目前未查到相符的健康食品許可證紀錄，無法確認其具有健康食品核可。"
+
+# 固定的「查詢範圍」說明：本卡只確認健康食品許可證紀錄，不是在判定產品是否合法。
+REGISTRATION_QUERY_SCOPE_NOTE = "本結果僅確認健康食品許可證紀錄，不等同判定一般食品是否合法。"
+
+REGISTRATION_SUBSTATUS_LABELS = {
+    "found": "已查詢，找到相符紀錄",
+    "connected_no_match": "已查詢，未找到相符紀錄",
+    "not_connected": "本次查詢未完成",
+}
+
+
+def _source_substatus(attempted_sources: list, source_name: str) -> str | None:
+    """從 attempted_sources 逐一找出指定來源（supabase／neo4j／tfda）本次的實際
+    狀態（connected_no_match／not_connected），不可以用整體 status 推測各來源
+    狀態。找不到對應項目時回傳 None（代表這個來源根本沒有被嘗試到）。
+    """
+    for entry in attempted_sources or []:
+        if entry == source_name:
+            return "found"
+        prefix = f"{source_name}("
+        if entry.startswith(prefix) and entry.endswith(")"):
+            return entry[len(prefix):-1]
+    return None
+
+
+def _build_source_detail_note(attempted_sources: list, cache_updated_at: str | None) -> str:
+    """依 attempted_sources 逐一列出 Supabase／Neo4j／TFDA 各自本次的實際查詢
+    狀態（規則 8），文字與 conclusion_text 完全獨立，不可以互相複製。
+    """
+    parts = []
+    for label, source_name in (("Supabase", "supabase"), ("Neo4j", "neo4j"), ("TFDA", "tfda")):
+        substatus = _source_substatus(attempted_sources, source_name)
+        status_label = REGISTRATION_SUBSTATUS_LABELS.get(substatus, "未執行查詢")
+        parts.append(f"{label}：{status_label}")
+    note = "；".join(parts) + "。"
+    if cache_updated_at:
+        note += f" TFDA 官方資料快取更新日期：{cache_updated_at}。"
+    return note
+
+
+def _registration_status_from_stage(product_stage: dict) -> dict:
+    """依 product_retrieval_stage 組出登記查詢卡要顯示的內容。
+
+    這裡只讀取既有查詢流程已經產生的結果（status／source／product／
+    attempted_sources），不重新查詢、不改變 Supabase → Neo4j → TFDA 的順序。
+
+    刻意把「一句話結論」（conclusion_text）、「查詢結果補充說明」
+    （result_detail）、「建議下一步」（next_step_note）、「各來源查詢狀態」
+    （source_detail_note）拆成互相獨立的欄位，確保 conclusion_text 不會被
+    複製進其他說明文字，整張卡片也只會出現一次。
+    """
+    status = product_stage.get("status")
+    attempted_sources = product_stage.get("attempted_sources") or []
+
+    if status == "found":
+        product = product_stage.get("product") or {}
+        source = product_stage.get("source")
+        license_no = product.get("license_no") or "未提供許可證字號"
+        certificate_status = product.get("certificate_status")
+        # 快取更新日期只在 TFDA 來源才有意義（Supabase／Neo4j 不是本地快取）；
+        # 沒有日期資訊時維持 None，不可以捏造日期。
+        cache_updated_at = product.get("cache_updated_at") if source == "tfda" else None
+
+        if certificate_status:
+            result_detail = f"證況為「{certificate_status}」，許可證字號：{license_no}。"
+        else:
+            result_detail = f"許可證字號：{license_no}。"
+
+        return {
+            "conclusion_emoji": "🟢",
+            "conclusion_text": "已查詢到相符的官方登記資料。",
+            "result_detail": result_detail,
+            "next_step_note": "如仍有疑慮，建議進一步洽詢廠商或衛生福利部食品藥物管理署確認。",
+            "source_detail_note": _build_source_detail_note(attempted_sources, cache_updated_at),
+            "verification_available": True,
+            "tfda_cache_updated_at": cache_updated_at,
+        }
+
+    if status == "not_found":
+        tfda_status = _source_substatus(attempted_sources, "tfda")
+        if tfda_status == "not_connected":
+            supabase_status = _source_substatus(attempted_sources, "supabase")
+            neo4j_status = _source_substatus(attempted_sources, "neo4j")
+            no_match_labels = [
+                label
+                for label, status_value in (("Supabase", supabase_status), ("Neo4j", neo4j_status))
+                if status_value == "connected_no_match"
+            ]
+            not_connected_labels = [
+                label
+                for label, status_value in (("Supabase", supabase_status), ("Neo4j", neo4j_status))
+                if status_value == "not_connected"
+            ]
+            sentence_parts = []
+            if no_match_labels:
+                sentence_parts.append(f"{' 與 '.join(no_match_labels)} 未找到相符紀錄")
+            if not_connected_labels:
+                sentence_parts.append(f"{' 與 '.join(not_connected_labels)} 本次查詢未完成")
+            if not sentence_parts:
+                sentence_parts.append("Supabase 與 Neo4j 本次查詢未完成")
+
+            conclusion_text = (
+                f"{'，'.join(sentence_parts)}，但本次無法完成 TFDA 官方資料查詢，"
+                "因此暫時無法確認健康食品核可狀態。"
+            )
+            next_step_note = "建議稍後再試，或直接至衛生福利部食品藥物管理署官網自行查詢。"
+        else:
+            conclusion_text = REGISTRATION_NOT_FOUND_CONCLUSION
+            next_step_note = (
+                "查無資料的可能原因包含尚未登記健康食品字號、資料庫尚未更新，或本身屬於一般食品（非健康食品）。"
+                "建議至衛生福利部食品藥物管理署官網（https://consumer.fda.gov.tw）自行查詢，"
+                "或直接洽詢廠商確認相關證明文件。"
+            )
+
+        return {
+            "conclusion_emoji": "🟡",
+            "conclusion_text": conclusion_text,
+            "result_detail": None,
+            "next_step_note": next_step_note,
+            "source_detail_note": _build_source_detail_note(attempted_sources, None),
+            "verification_available": False,
+            "tfda_cache_updated_at": None,
+        }
+
+    if status == "unavailable":
+        return {
+            "conclusion_emoji": "⚪",
+            "conclusion_text": "本次暫時無法查證官方登記資料。",
+            "result_detail": None,
+            "next_step_note": "建議稍後再試，或直接至衛生福利部食品藥物管理署官網自行查詢。",
+            "source_detail_note": _build_source_detail_note(attempted_sources, None),
+            "verification_available": False,
+            "tfda_cache_updated_at": None,
+        }
+
+    # status == "skipped"（沒有辨識到品牌或產品名稱，未執行查詢）或其他未預期狀態
+    return {
+        "conclusion_emoji": "⚪",
+        "conclusion_text": "本次未辨識出明確的品牌或產品名稱。",
+        "result_detail": None,
+        "next_step_note": "請提供完整的品牌與產品名稱，或更清楚的照片，以便查詢官方登記資料。",
+        "source_detail_note": _build_source_detail_note(attempted_sources, None),
+        "verification_available": False,
+        "tfda_cache_updated_at": None,
+    }
+
+
+# registration_query 專用：語意萃取沒有辨識出品牌／品名（product_retrieval_stage
+# 因此變成 skipped）時，把原始問句中常見的「查詢語氣」詞彙移除，剩下的文字才有
+# 可能是實際的品牌／產品名稱，可以再試一次既有的 Supabase→Neo4j→TFDA 查詢流程，
+# 而不是直接放棄查詢。固定把剩餘文字整段當作 product_name 查詢，不可以自行拆解
+# 或猜測「哪一段是品牌、哪一段是產品名稱」，避免捏造品牌。
+REGISTRATION_FALLBACK_STRIP_PHRASES = [
+    "有登記", "登記合法", "是否合法", "合法嗎", "許可證", "核可", "嗎",
+]
+
+
+def derive_registration_fallback_product_query(pipeline_result: dict) -> str:
+    """從原始問句移除查詢語氣詞彙，回傳剩餘文字作為 fallback_product_query。
+
+    剩餘文字整段清理後才會啟用；語意萃取本身若已經有 brand_name／product_name，
+    呼叫端不應該走到這裡（見 main.py 的 _attach_registration_fallback_retrieval，
+    只在 product_retrieval_stage.status == "skipped" 時才會呼叫）。
+    """
+    cleaned = _extract_original_text(pipeline_result)
+    for phrase in REGISTRATION_FALLBACK_STRIP_PHRASES:
+        cleaned = cleaned.replace(phrase, "")
+    return cleaned.strip()
+
+
+def generate_registration_report(pipeline_result: dict) -> dict:
+    semantic_source = _extract_semantic_source(pipeline_result)
+    label_info = _extract_label_information(semantic_source)
+    original_text = _extract_original_text(pipeline_result)
+    product_stage = _extract_product_retrieval_stage(pipeline_result)
+
+    # 從原文中偵測疑似字號文字僅作為輔助資訊（使用者輸入內容本身寫了什麼），
+    # 不影響官方查證狀態的判斷，官方查證狀態一律以 product_retrieval_stage 為準。
+    import re
+
+    license_pattern = re.compile(
+        r"(衛署|衛部|衛福部)?\s*(食字|健食字|健食規|藥製字)?第?\s*[A-Za-z0-9\-]{4,}\s*號"
+    )
+    match = license_pattern.search(original_text or "")
+    detected_license_text = match.group(0) if match else None
+
+    raw_manufacturer = label_info.get("manufacturer")
+    contact = label_info.get("contact_info") or {}
+    raw_address = contact.get("address") if isinstance(contact, dict) else None
+    has_manufacturer_info = bool(raw_manufacturer or raw_address)
+
+    status_info = _registration_status_from_stage(product_stage)
+
+    input_type = _extract_input_type(pipeline_result)
+    return {
+        "title": "健康食品許可證查詢",
+        "input_type": input_type,
+        "conclusion_emoji": status_info["conclusion_emoji"],
+        "conclusion_text": status_info["conclusion_text"],
+        "result_detail": status_info["result_detail"],
+        "query_scope_note": REGISTRATION_QUERY_SCOPE_NOTE,
+        "next_step_note": status_info["next_step_note"],
+        "source_detail_note": status_info["source_detail_note"],
+        "detected_license_text": detected_license_text,
+        "manufacturer": raw_manufacturer or "未提供製造商資訊",
+        "manufacturer_address": raw_address or "未提供地址資訊",
+        "has_manufacturer_info": has_manufacturer_info,
+        "verification_available": status_info["verification_available"],
+        "tfda_cache_updated_at": status_info.get("tfda_cache_updated_at"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# C. 成分／功效查詢卡 (ingredient_query)
+# ---------------------------------------------------------------------------
+
+# 查無資料時「成分列表」固定顯示的訊息（只顯示這一則，不與舊的
+# 「本次未能辨識出明確的成分列表」文字混用）。
+INGREDIENT_QUERY_NO_VERIFIED_INGREDIENTS_MESSAGE = "目前未取得可驗證的成分資料。"
+
+# 語意萃取有時會把使用者自己的提問（例如「這個產品有哪些成分」）誤判成一筆
+# 宣稱，claimed_effect 變成「成分詢問」這種描述使用者意圖的文字，不是產品
+# 真正的功效宣稱，不可以顯示在「宣稱功效」區塊。
+_INGREDIENT_QUERY_INTENT_KEYWORDS = ["詢問", "查詢", "提問", "訊問"]
+
+
+def _is_user_intent_claim(claim: dict, claimed_effect: str) -> bool:
+    if not isinstance(claim, dict):
+        return False
+    if str(claim.get("claim_category")) == "unknown":
+        return True
+    return any(keyword in claimed_effect for keyword in _INGREDIENT_QUERY_INTENT_KEYWORDS)
+
+
+def generate_ingredient_report(pipeline_result: dict) -> dict:
+    """成分／功效查詢卡的內容。
+
+    同時服務 ingredient_query（成分查詢）、effect_query（功效查詢）、
+    usage_query（用法查詢）、general_knowledge_query（一般知識問答）四種意圖，
+    因此需要先秀出「品牌＋產品」，讓使用者知道這份成分/功效資訊對應的是哪個產品
+    （例如「大研生醫 德國頂級魚油 成分有哪些？」要先確認品牌與產品名稱）。
+
+    依查詢優先順序，先看 product_retrieval_stage（Supabase → Neo4j）是否查到產品資料；
+    查不到時才 fallback 使用語意萃取的品牌／產品／成分資訊，並誠實標示資料來源。
+    """
+    semantic_source = _extract_semantic_source(pipeline_result)
+    entities = _extract_entities(semantic_source)
+    label_info = _extract_label_information(semantic_source)
+    claims = _collect_claims(semantic_source)
+    product_stage = _extract_product_retrieval_stage(pipeline_result)
+
+    found_product = product_stage.get("product") if product_stage.get("status") == "found" else None
+    found_product = found_product if isinstance(found_product, dict) else {}
+
+    product_name = found_product.get("product_name") or label_info.get("product_name") or "本次未能辨識出明確的產品名稱"
+    brand_name = found_product.get("brand_name") or label_info.get("brand_name") or "本次未能辨識出明確的品牌名稱"
+
+    # 只有 product_retrieval_stage 實際查到的產品資料（found_product）才算是
+    # verified_ingredients；使用者輸入（entities／label_information）萃取出來的
+    # 成分只是「使用者提及」，不能當作已驗證資料放進 verified_ingredients／
+    # ingredients（成分列表），兩者不可以混用，也不可以互相 fallback。
+    verified_ingredients = _dedupe_list(found_product.get("ingredients"))
+    user_mentioned_ingredients = (
+        _dedupe_list(entities.get("ingredients"))
+        or _dedupe_list(label_info.get("ingredients"))
+        or _dedupe_list(label_info.get("active_or_key_ingredients"))
+    )
+    ingredients = verified_ingredients
+
+    user_mentioned_ingredients_note = None
+    if user_mentioned_ingredients and not verified_ingredients:
+        user_mentioned_ingredients_note = (
+            f"使用者提及成分：{'、'.join(user_mentioned_ingredients[:5])}（尚未經資料來源確認）"
+        )
+
+    # active_ingredients（「主要成分」區塊）只能來自資料庫實際查到的產品資料，
+    # 不可以在 retrieval 查無資料時，把 entities／label_information 這類使用者
+    # 輸入萃取出來的成分詞彙當作已驗證的主要成分顯示；查無資料時這些詞彙只能
+    # 出現在 user_mentioned_ingredients（見上方「使用者提及成分」提示）。
+    active_ingredients = (
+        _dedupe_list(label_info.get("active_or_key_ingredients"))
+        if product_stage.get("status") == "found"
+        else []
+    )
+
+    effect_descriptions = []
+    for claim in claims:
+        claimed_effect = claim.get("claimed_effect") if isinstance(claim, dict) else None
+        if not claimed_effect:
+            continue
+        claimed_effect = str(claimed_effect)
+        if _is_user_intent_claim(claim, claimed_effect):
+            continue
+        effect_descriptions.append(claimed_effect)
+    effect_descriptions = _dedupe_list(effect_descriptions)
+
+    usage = label_info.get("usage") or ""
+    warnings = _dedupe_list(label_info.get("warnings"))
+
+    # 同品牌近似產品候選（confirmation_required）：只有在既有嚴格查詢
+    # （product_retrieval_stage）查無資料時，才看呼叫端是否額外執行了同品牌
+    # 近似品名搜尋（product_similar_candidates_stage，只有 ingredient_query
+    # 會觸發，不影響其他意圖與既有查詢順序）。近似命中不得視為 found，也不得
+    # 套用候選的成分／功效／用法（verified_ingredients／ingredients 在這個分支
+    # 一定是空的，因為 found_product 本來就是空的）。
+    candidates_stage = pipeline_result.get("product_similar_candidates_stage") or {}
+    match_status = None
+    candidate_products: list[dict] = []
+    is_confirmation_required = (
+        product_stage.get("status") != "found" and candidates_stage.get("status") == "found"
+    )
+
+    if is_confirmation_required:
+        match_status = "confirmation_required"
+        candidate_products = candidates_stage.get("candidates") or []
+        conclusion_emoji, conclusion_text = "🟡", "找到可能相符的產品，請確認是否為您詢問的商品。"
+        ai_summary = (
+            "找到可能相符的產品，但尚未經您確認是否為同一項商品，暫不提供成分、功效或用法等資訊，"
+            "請確認完整品名或提供包裝照片，以便為您查詢正確資料。"
+        )
+        key_points = [
+            "找到可能相符的產品，需要您確認。",
+            "確認前不會顯示成分、功效或用法等資訊。",
+            "請確認完整品名或提供包裝照片，以便查詢正確資料。",
+        ]
+        recommendations = ["請點選候選產品確認，或提供更完整的品名／包裝照片。"]
+    elif ingredients or active_ingredients:
+        conclusion_emoji, conclusion_text = "🟢", "已為您整理出成分與功效資訊。"
+        ai_summary = f"根據您提供的內容，這項產品的主要成分包含{'、'.join((active_ingredients or ingredients)[:2])}"
+        if effect_descriptions:
+            ai_summary += f"，訴求功效為{_limit_text_local(effect_descriptions[0], 30)}"
+        ai_summary += "，實際效果因人而異，建議依照標示的使用方式食用。"
+        key_points = [
+            f"主要成分：{'、'.join((active_ingredients or ingredients)[:3])}",
+            f"功效：{_limit_text_local(effect_descriptions[0], 40)}" if effect_descriptions else "本次未能辨識出明確的功效宣稱。",
+        ]
+        if usage:
+            key_points.append(f"使用方式：{_limit_text_local(usage, 40)}")
+        recommendations = ["建議依照產品標示的使用方式與建議攝取量食用，如有疑慮請諮詢藥師。"]
+    elif effect_descriptions:
+        conclusion_emoji, conclusion_text = "🟡", "僅辨識出部分功效宣稱，成分資訊仍不完整。"
+        ai_summary = f"這項產品標示的功效宣稱為{_limit_text_local(effect_descriptions[0], 30)}，但本次未能辨識出明確的成分內容，建議提供更清楚的包裝照片。"
+        key_points = [
+            "本次未能辨識出明確的成分。",
+            f"功效：{_limit_text_local(effect_descriptions[0], 40)}",
+        ]
+        if usage:
+            key_points.append(f"使用方式：{_limit_text_local(usage, 40)}")
+        recommendations = ["建議依照產品標示的使用方式與建議攝取量食用，如有疑慮請諮詢藥師。"]
+    else:
+        conclusion_emoji, conclusion_text = "⚪", "本次未能辨識出明確的成分或功效資訊。"
+        ai_summary = "這次提供的資訊還不足以辨識出明確的成分或功效內容，建議提供更清楚的照片或描述。"
+        key_points = [
+            "本次未能辨識出明確的成分。",
+            "本次未能辨識出明確的功效宣稱。",
+        ]
+        if usage:
+            key_points.append(f"使用方式：{_limit_text_local(usage, 40)}")
+        recommendations = ["建議依照產品標示的使用方式與建議攝取量食用，如有疑慮請諮詢藥師。"]
+
+    # 是否辨識到商品（品牌或品名）跟「資料庫有沒有收錄」是兩件事，訊息不能混在一起講。
+    product_identified = bool(
+        found_product.get("product_name") or label_info.get("product_name")
+        or found_product.get("brand_name") or label_info.get("brand_name")
+    )
+    database_incomplete_note = None
+    if product_identified and product_stage.get("status") != "found":
+        database_incomplete_note = "已辨識出產品名稱，但目前資料庫尚未收錄，已改查官方資料（詳見下方「資料來源」說明）。"
+
+    input_type = _extract_input_type(pipeline_result)
+    return {
+        "title": "成分／功效查詢",
+        "input_type": input_type,
+        "greeting": GREETING_BY_INPUT_TYPE.get(input_type, GREETING_BY_INPUT_TYPE["default"]),
+        "conclusion_emoji": conclusion_emoji,
+        "conclusion_text": conclusion_text,
+        "ai_summary": ai_summary,
+        "key_points": key_points,
+        "recommendations": recommendations,
+        "product_identified": product_identified,
+        "no_product_message": "資訊不足，請補充完整的品牌與產品名稱，或提供更清楚的照片。",
+        "database_incomplete_note": database_incomplete_note,
+        "product_name": product_name,
+        "brand_name": brand_name,
+        "ingredients": ingredients[:8] or [INGREDIENT_QUERY_NO_VERIFIED_INGREDIENTS_MESSAGE],
+        "active_ingredients": active_ingredients[:5],
+        "claimed_effects": effect_descriptions[:5],
+        "usage": usage,
+        "warnings": warnings[:4],
+        "note": _describe_product_retrieval(product_stage),
+        "verified_ingredients": verified_ingredients,
+        "user_mentioned_ingredients": user_mentioned_ingredients,
+        "user_mentioned_ingredients_note": user_mentioned_ingredients_note,
+        "match_status": match_status,
+        "candidate_products": candidate_products,
+    }
+
+
+def generate_confirmed_ingredient_report(product: dict, input_type: str = "text") -> dict:
+    """使用者從同品牌近似產品候選中確認某一項後（依 stable_id 精確取得完整
+    資料），直接以該產品資料產生已驗證的成分／功效查詢卡，不再是
+    confirmation_required 狀態。
+
+    product 的欄位形狀跟 product_retrieval_stage.product（find_product 的回傳
+    格式）一致：product_name／brand_name／ingredients／...等。
+    """
+    product = product if isinstance(product, dict) else {}
+    pipeline_result = {
+        "product_retrieval_stage": {
+            "status": "found",
+            "source": None,
+            "product": product,
+            "attempted_sources": [],
+        },
+        "original_input": {},
+        "pipeline": {"input_type": input_type},
+    }
+    return generate_ingredient_report(pipeline_result)
+
+
+# ---------------------------------------------------------------------------
+# D. 交互作用查詢卡 (interaction_query)
+# 直接沿用 generate_demo_report() 裡已經寫好的 _build_interaction_warnings()，
+# 只是不需要風險等級文字包裝，改成更聚焦交互作用本身的呈現。
+# ---------------------------------------------------------------------------
+
+INTERACTION_QUERY_NO_EVIDENCE_MESSAGE = (
+    "目前資料庫未找到可直接確認的交互作用紀錄，不代表一定沒有風險，請向醫師或藥師確認。"
+)
+
+
+def generate_interaction_report(pipeline_result: dict) -> dict:
+    """交互作用查詢卡：每筆呈現的證據都必須同時符合「查詢成分」與「查詢藥物／
+    藥物類別」雙重比對，不可以只憑成分比對就宣稱有交互作用（例如「魚油可以和
+    抗凝血藥一起吃嗎」不可以扯到跟「抗凝血藥」完全無關的「紅麴」）。
+    """
+    knowledge_stage = _extract_knowledge_stage(pipeline_result)
+    interaction_warnings = _build_interaction_warnings(knowledge_stage)
+    knowledge_status = knowledge_stage.get("status", "disabled")
+
+    knowledge_result = knowledge_stage.get("result") or {}
+    knowledge_query = knowledge_result.get("query") or {}
+    evidence_ingredient_terms = knowledge_query.get("subjects") or []
+    evidence_drug_terms = knowledge_query.get("objects") or []
+
+    # 沒有辨識出任何藥物／食物／保健品類別（objects 是空的）時，代表沒有可以
+    # 雙重比對的另一方，不可以把資料庫裡「只比對到成分」的結果當成交互作用證據。
+    if not evidence_drug_terms:
+        interaction_warnings = []
+
+    _debug_section(
+        "Interaction Query Evidence",
+        (
+            f"evidence_ingredient_terms（查詢成分）={evidence_ingredient_terms}\n"
+            f"evidence_drug_terms（查詢藥物／類別）={evidence_drug_terms}\n"
+            f"雙重匹配後的交互作用筆數={len(interaction_warnings)}"
+        ),
+    )
+
+    severity_emoji = {"high": "🔴", "medium": "🟡", "low": "🟡"}
+    if interaction_warnings:
+        top_severity = interaction_warnings[0].get("severity", "unknown")
+        conclusion_emoji = severity_emoji.get(top_severity, "🟡")
+        conclusion_text = "偵測到可能的交互作用，建議先諮詢醫師或藥師再一併使用。"
+        top = interaction_warnings[0]
+        ai_summary = (
+            f"根據知識庫比對，這項產品可能與「{top.get('object', '')}」產生交互作用"
+            f"（嚴重程度：{_severity_label_local(top.get('severity'))}），"
+            "建議先詢問醫師或藥師後再一併使用，不要自行判斷。"
+        )
+    else:
+        conclusion_emoji, conclusion_text = "⚪", INTERACTION_QUERY_NO_EVIDENCE_MESSAGE
+        ai_summary = INTERACTION_QUERY_NO_EVIDENCE_MESSAGE
+
+    key_points = [
+        f"共找到 {len(interaction_warnings)} 筆可能的交互作用。" if interaction_warnings else "目前資料庫未找到可直接確認的交互作用紀錄。",
+    ]
+    if interaction_warnings:
+        top = interaction_warnings[0]
+        key_points.append(f"最需留意：「{top.get('subject', '')}」×「{top.get('object', '')}」（嚴重程度：{_severity_label_local(top.get('severity'))}）")
+    key_points.append("如有疑慮，請諮詢醫師或藥師，不要僅依本結果自行判斷。")
+    recommendations = ["如有疑慮，請諮詢醫師或藥師，不要僅依本結果自行判斷是否可一併使用。"]
+
+    input_type = _extract_input_type(pipeline_result)
+    return {
+        "title": "交互作用查詢",
+        "input_type": input_type,
+        "greeting": GREETING_BY_INPUT_TYPE.get(input_type, GREETING_BY_INPUT_TYPE["default"]),
+        "conclusion_emoji": conclusion_emoji,
+        "conclusion_text": conclusion_text,
+        "ai_summary": ai_summary,
+        "key_points": key_points,
+        "recommendations": recommendations,
+        "interaction_warnings": interaction_warnings,
+        "knowledge_status": knowledge_status,
+        "knowledge_disclaimer": _build_knowledge_status_description(knowledge_status),
+        "has_warnings": bool(interaction_warnings),
+        "evidence_ingredient_terms": evidence_ingredient_terms,
+        "evidence_drug_terms": evidence_drug_terms,
+    }
+
+
+def _severity_label_local(severity: str | None) -> str:
+    return {"high": "高", "medium": "中", "low": "低"}.get(str(severity), "未知")
+
+
+# ---------------------------------------------------------------------------
+# E. 一般保健需求／類別推薦卡 (category_recommendation_query)
+#
+# 對應「一般保健需求被判定為產品查詢資訊不足」修正需求：使用者只是描述健康需求
+# 或身體部位（例如「保養眼睛」「顧肝」），沒有指定任何品牌或產品名稱，這種問題
+# 不應該被導去產品查詢卡查資料庫（那張卡查不到品牌/品名只會回「資訊不足」）。
+#
+# 這裡完全不查詢 Supabase／Neo4j／TFDA（不屬於產品比對流程），只依關鍵字比對
+# 使用者描述的健康需求，回答「相關的保健成分類別」，不指定或推薦特定品牌，
+# 也不宣稱可以治療、根治或預防疾病，並固定提醒使用前詢問醫師／藥師／藥局
+# 專業人員。
+# ---------------------------------------------------------------------------
+
+HEALTH_GOAL_CATEGORIES = [
+    {
+        "label": "眼睛保養",
+        "keywords": ["眼睛", "護眼", "顧眼", "視力"],
+        "categories": ["葉黃素", "玉米黃素", "DHA／Omega-3", "花青素（如藍莓萃取）", "維生素A"],
+    },
+    {
+        "label": "肝臟保養",
+        "keywords": ["肝", "護肝", "顧肝"],
+        "categories": ["薑黃素", "穀胱甘肽（GSH）", "水飛薊（奶薊）", "卵磷脂"],
+    },
+    {
+        "label": "骨骼與關節保養",
+        "keywords": ["骨頭", "骨質", "關節", "骨骼"],
+        "categories": ["鈣", "維生素D", "葡萄糖胺", "膠原蛋白"],
+    },
+    {
+        "label": "腸胃保養",
+        "keywords": ["腸胃", "腸道", "消化", "便秘"],
+        "categories": ["益生菌", "益生元", "膳食纖維"],
+    },
+    {
+        "label": "心血管保養",
+        "keywords": ["心血管", "血脂", "膽固醇", "血壓"],
+        "categories": ["Omega-3魚油", "紅麴", "輔酶Q10", "納豆激酶"],
+    },
+    {
+        "label": "免疫力保養",
+        "keywords": ["免疫力", "抵抗力"],
+        "categories": ["維生素C", "鋅", "益生菌", "維生素D"],
+    },
+    {
+        "label": "睡眠保養",
+        "keywords": ["睡眠", "失眠", "睡不著"],
+        "categories": ["色胺酸", "GABA", "鎂", "甘胺酸"],
+    },
+    {
+        "label": "體力與精神保養",
+        "keywords": ["體力", "疲勞", "精神不濟", "提神"],
+        "categories": ["維生素B群", "輔酶Q10", "人蔘"],
+    },
+]
+
+GENERAL_CATEGORY_RECOMMENDATION = {
+    "label": "一般保健",
+    "categories": ["綜合維生素礦物質", "Omega-3魚油", "益生菌"],
+}
+
+CATEGORY_RECOMMENDATION_PROFESSIONAL_REMINDER = (
+    "本建議僅列出一般常見的相關保健成分類別，不代表適合每個人，也無法取代醫師診斷或專業判斷。"
+    "購買或食用前，請務必詢問醫師、藥師或藥局專業人員，確認是否適合您目前的健康狀況與用藥情形。"
+)
+
+
+def _detect_health_goal(text: str) -> dict:
+    text = text or ""
+    for topic in HEALTH_GOAL_CATEGORIES:
+        if any(keyword in text for keyword in topic["keywords"]):
+            return topic
+    return GENERAL_CATEGORY_RECOMMENDATION
+
+
+def generate_category_recommendation_report(pipeline_result: dict) -> dict:
+    """一般保健需求／類別推薦卡：只回答相關保健成分類別，不推薦特定品牌，
+
+    也不需要使用者提供品牌或產品名稱，因此不會出現「資訊不足，請補充品牌與
+    產品名稱」這類訊息。這個報告完全不經過產品比對／資料庫查詢流程。
+    """
+    original_text = _extract_original_text(pipeline_result)
+    topic = _detect_health_goal(original_text)
+    categories = topic["categories"]
+
+    ai_summary = (
+        f"關於「{topic['label']}」，一般常見會關注的保健成分類別包含"
+        f"{'、'.join(categories[:3])}等，這些屬於日常保養常見的營養素方向，"
+        "實際是否需要補充、補充多少，會因個人健康狀況而不同，建議依標示的建議攝取量使用。"
+    )
+
+    key_points = [
+        f"保健需求方向：{topic['label']}",
+        f"相關保健成分類別：{'、'.join(categories[:4])}",
+        "本建議不指定或推薦特定品牌，選購時請自行比較不同產品的標示與核可字號。",
+        "購買或食用前，請詢問醫師、藥師或藥局專業人員。",
+    ]
+
+    recommendations = [
+        "建議依照產品標示的建議攝取量食用，不要自行增加份量。",
+        "若您正在服藥或有慢性病史，請先詢問醫師或藥師後再選購與食用。",
+    ]
+
+    report = {
+        "title": "一般保健建議",
+        "input_type": _extract_input_type(pipeline_result),
+        "greeting": "😊 我幫您整理了一些方向！",
+        "conclusion_emoji": "🟢",
+        "conclusion_text": f"以下是關於「{topic['label']}」常見的保健成分類別，僅供參考。",
+        "ai_summary": ai_summary,
+        "key_points": key_points,
+        "recommendations": recommendations,
+        "topic_label": topic["label"],
+        "ingredient_categories": categories,
+        "professional_reminder": CATEGORY_RECOMMENDATION_PROFESSIONAL_REMINDER,
+    }
+    return report

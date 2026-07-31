@@ -7,13 +7,18 @@
 """
 
 from pathlib import Path
-import easyocr
 from config.settings import OCR_LANGUAGES, USE_GPU
 
 _reader = None
 
 
 def _get_ocr_reader():
+    # easyocr（及其相依套件 Pillow／torch）改成延遲載入：
+    # 專案預設引擎是 openai_vision，不會用到 easyocr，若在模組頂層 import，
+    # 只要這台環境沒裝 easyocr／Pillow，連 openai_vision 這條路徑也會直接壞掉
+    # （因為 image_analysis_service.py 一定會先 import 這個模組）。
+    import easyocr
+
     global _reader
     if _reader is None:
         _reader = easyocr.Reader(OCR_LANGUAGES, gpu=USE_GPU)

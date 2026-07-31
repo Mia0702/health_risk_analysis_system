@@ -19,7 +19,9 @@ def test_generate_demo_report_high_risk():
 
     report = generate_demo_report(pipeline_result)
     assert report["risk_level"] == "high"
-    assert any("Disease treatment" in item for item in report["risk_signals"])
+    assert any("疾病治療" in item for item in report["risk_signals"])
+    # 全面繁體中文：報告本體不可再出現英文標題/欄位文字。
+    assert report["title"] == "保健食品風險分析報告"
 
 
 def test_generate_demo_report_unknown_risk():
@@ -35,7 +37,10 @@ def test_generate_demo_report_unknown_risk():
 
     report = generate_demo_report(pipeline_result)
     assert report["risk_level"] == "unknown"
-    assert report["risk_signals"] == ["No major claim risk signal was detected in the extracted content."]
+    assert report["risk_signals"] == ["本次擷取到的內容中，未偵測到明顯的宣稱風險特徵。"]
+    # 資料不足時要明確告知使用者，而不是直接顯示 Unknown。
+    assert "資訊不足" in report["risk_reason"]
+    assert "Unknown" not in report["product_name"]
 
 
 def test_knowledge_interaction_raises_risk_level():

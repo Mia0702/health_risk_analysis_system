@@ -53,6 +53,20 @@ def _resolve_adapter(adapter: KnowledgeAdapter | None) -> KnowledgeAdapter:
     return LocalCsvAdapter()
 
 
+def _debug_log_knowledge_query(query: dict, interactions: list[dict], knowledge_status: str) -> None:
+    """輸出知識庫（本地交互作用資料集）查詢的除錯資訊（需求規格書第 4 點）。"""
+    banner = "=" * 26
+    print(
+        f"\n{banner}\n【Supabase】\n{banner}\n"
+        f"查詢關鍵字（subjects）：{query.get('subjects')}\n"
+        f"查詢關鍵字（objects）：{query.get('objects')}\n"
+        f"查詢的交互作用類型（predicates）：{query.get('predicates')}\n"
+        f"找到幾筆資料：{len(interactions)}\n"
+        f"查詢狀態：{knowledge_status}\n"
+        f"查詢內容：{interactions}\n"
+    )
+
+
 def check_interactions(
     extracted_information: dict,
     adapter: KnowledgeAdapter | None = None,
@@ -77,6 +91,8 @@ def check_interactions(
     knowledge_status = "not_found"
     if interactions:
         knowledge_status = "partial"
+
+    _debug_log_knowledge_query(query, interactions, knowledge_status)
 
     return {
         "query": query,

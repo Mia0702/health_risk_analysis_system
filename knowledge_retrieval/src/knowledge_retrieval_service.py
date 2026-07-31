@@ -5,6 +5,8 @@ from datetime import datetime
 from config.settings import OUTPUT_DIR
 from .adapters.local_csv_adapter import LocalCsvAdapter
 from .adapters.neo4j_adapter import Neo4jAdapter
+from .adapters.supabase_adapter import SupabaseAdapter
+from .adapters.tfda_adapter import TfdaAdapter
 from .interaction_checker import check_interactions
 from .query_builder import normalize_semantic_input
 from .result_formatter import build_knowledge_result
@@ -81,3 +83,234 @@ def retrieve_health_interactions(
                 "Knowledge Retrieval failed unexpectedly. The pipeline can continue without knowledge results."
             ],
         }
+
+
+def _debug_log_product_search(source: str, brand_name, product_name, outcome: str) -> None:
+    banner = "=" * 26
+    print(
+        f"\n{banner}\n【{source} Search】\n{banner}\n"
+        f"查詢品牌：{brand_name}\n查詢產品：{product_name}\n查詢結果：{outcome}\n"
+    )
+
+
+def retrieve_product_info(
+    brand_name: str | None,
+    product_name: str | None,
+    save_outputs: bool = True,
+    debug: bool = False,
+) -> dict:
+    """依查詢優先順序取得產品資訊：Supabase → Neo4j → TFDA 官方開放資料。
+
+    這是「Retriever」層，必須排在 LLM 整理答案之前執行，且找不到就要誠實回報，
+    不能讓呼叫端誤以為 LLM 整理出來的內容是「查證過官方資料庫」的結果。
+
+    Supabase／Neo4j 都查無資料時，不能直接回「查無資料」，要先改查 TFDA
+    （衛福部食品藥物管理署）官方開放資料集，這是本地快取的政府公開資料，
+    不需要另外的連線帳密。只有三個來源都查無資料，才誠實回報
+    「Supabase、Neo4j、TFDA 皆未收錄」，並附上可再查證的建議，不能就這樣結束。
+
+    重要：「連線失敗」跟「有連線但查無資料」是兩種不同的狀況，不可以混在一起講成
+    「尚未連接」，否則明明資料庫已經連上、只是這次沒查到，也會被誤報成「沒接資料庫」，
+    讓人誤以為是連線設定的問題，浪費時間排查錯的方向。
+    """
+    query = {"brand_name": brand_name, "product_name": product_name}
+    attempted_sources: list[str] = []
+    any_source_connected = False
+
+    if not brand_name and not product_name:
+        return {
+            "status": "skipped",
+            "source": None,
+            "product": None,
+            "query": query,
+            "attempted_sources": attempted_sources,
+            "message": "本次未從輸入內容中辨識出品牌或產品名稱，略過產品資料庫查詢。",
+        }
+
+    # Priority 1：Supabase
+    try:
+        supabase_adapter = SupabaseAdapter()
+        if supabase_adapter.available:
+            any_source_connected = True
+            matches = supabase_adapter.find_product(brand_name, product_name, debug=debug)
+            _debug_log_product_search("Supabase", brand_name, product_name, f"已連線，找到 {len(matches)} 筆資料")
+            if matches:
+                return {
+                    "status": "found",
+                    "source": "supabase",
+                    "product": matches[0],
+                    "candidates": matches,
+                    "query": query,
+                    "attempted_sources": attempted_sources + ["supabase"],
+                }
+            attempted_sources.append("supabase(connected_no_match)")
+        else:
+            attempted_sources.append("supabase(not_connected)")
+            _debug_log_product_search("Supabase", brand_name, product_name, "尚未連接（無 SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY，或連線失敗）")
+    except NotImplementedError as exc:
+        attempted_sources.append("supabase(not_connected)")
+        _debug_log_product_search("Supabase", brand_name, product_name, f"尚未連接：{exc}")
+
+    # Priority 2：Neo4j
+    try:
+        neo4j_adapter = Neo4jAdapter()
+        if neo4j_adapter.available:
+            any_source_connected = True
+            matches = neo4j_adapter.find_product(brand_name, product_name, debug=debug)
+            _debug_log_product_search("Neo4j", brand_name, product_name, f"已連線，找到 {len(matches)} 筆資料")
+            if matches:
+                return {
+                    "status": "found",
+                    "source": "neo4j",
+                    "product": matches[0],
+                    "candidates": matches,
+                    "query": query,
+                    "attempted_sources": attempted_sources + ["neo4j"],
+                }
+            attempted_sources.append("neo4j(connected_no_match)")
+        else:
+            attempted_sources.append("neo4j(not_connected)")
+            _debug_log_product_search("Neo4j", brand_name, product_name, "尚未連接（產品知識圖譜尚未建置，或連線失敗）")
+    except NotImplementedError as exc:
+        attempted_sources.append("neo4j(not_connected)")
+        _debug_log_product_search("Neo4j", brand_name, product_name, f"尚未連接：{exc}")
+
+    # Priority 3：TFDA 官方開放資料（Supabase／Neo4j 都查無資料才會查到這裡）。
+    _debug_log_product_search(
+        "TFDA", brand_name, product_name, "Supabase／Neo4j 皆未收錄，改查 TFDA 官方開放資料"
+    )
+    try:
+        tfda_adapter = TfdaAdapter()
+        if tfda_adapter.available:
+            any_source_connected = True
+            matches = tfda_adapter.find_product(brand_name, product_name, debug=debug)
+            _debug_log_product_search("TFDA", brand_name, product_name, f"已連線，找到 {len(matches)} 筆資料")
+            if matches:
+                return {
+                    "status": "found",
+                    "source": "tfda",
+                    "product": matches[0],
+                    "candidates": matches,
+                    "query": query,
+                    "attempted_sources": attempted_sources + ["tfda"],
+                }
+            attempted_sources.append("tfda(connected_no_match)")
+        else:
+            attempted_sources.append("tfda(not_connected)")
+            _debug_log_product_search("TFDA", brand_name, product_name, "本地快取無法使用（下載失敗且無舊快取）")
+    except Exception as exc:
+        attempted_sources.append("tfda(not_connected)")
+        _debug_log_product_search("TFDA", brand_name, product_name, f"查詢失敗：{exc}")
+
+    if any_source_connected:
+        result = {
+            "status": "not_found",
+            "source": None,
+            "product": None,
+            "query": query,
+            "attempted_sources": attempted_sources,
+            "message": (
+                "已依序查詢 Supabase、Neo4j、TFDA 官方開放資料，目前官方與資料庫皆未收錄這項產品。"
+                "建議：(1) 至衛生福利部食品藥物管理署官網（https://consumer.fda.gov.tw）自行查詢核可字號；"
+                "(2) 直接查看產品包裝上的許可證字號與廠商資訊；(3) 若剛好是新核可或未登記的產品，"
+                "建議聯繫廠商索取相關證明文件。"
+            ),
+        }
+    else:
+        result = {
+            "status": "unavailable",
+            "source": None,
+            "product": None,
+            "query": query,
+            "attempted_sources": attempted_sources,
+            "message": "Supabase、Neo4j 與 TFDA 本次皆無法連線查詢，暫時無法查證官方產品資訊。",
+        }
+
+    if save_outputs:
+        import json
+
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        output_path = OUTPUT_DIR / f"{timestamp}_product_retrieval_result.json"
+        with output_path.open("w", encoding="utf-8") as stream:
+            json.dump(result, stream, ensure_ascii=False, indent=2)
+        result["output_file"] = str(output_path)
+
+    return result
+
+
+# ---------------------------------------------------------------------------
+# ingredient_query 同品牌近似產品候選流程專用（confirmation_required）
+#
+# 只有在 retrieve_product_info() 既有的嚴格查詢已經回傳 not_found／unavailable
+# 時才會被呼叫（由呼叫端自行判斷是否要啟動，這裡不重複執行嚴格查詢，也不改變
+# Supabase → Neo4j → TFDA 的既有查詢順序與 retrieve_product_info() 本身）。
+# ---------------------------------------------------------------------------
+
+def find_similar_brand_candidates(
+    brand_name: str | None,
+    product_name: str | None,
+    max_results: int = 3,
+    debug: bool = False,
+) -> dict:
+    """依既有查詢優先順序（Supabase → Neo4j → TFDA），找出「品牌相符（完全相同
+    或既有別名表）、品名僅相似」的候選產品，供使用者確認。第一個查得到候選的
+    來源即採用，不跨來源合併候選（維持與 retrieve_product_info() 一致的
+    「找到就用，不再往下查」精神）。
+
+    沒有品牌時，不同品牌無法排除，不可以任意配對品名，因此直接回傳 skipped。
+    """
+    if not brand_name:
+        return {"status": "skipped", "source": None, "candidates": []}
+
+    # 注意：這裡故意在函式內才組出 (名稱, 類別) 對照，而不是放在模組層級的常數，
+    # 這樣測試用 monkeypatch 替換 SupabaseAdapter／Neo4jAdapter／TfdaAdapter 時
+    # 才會真的生效（模組層級常數會在匯入當下就把類別物件寫死，monkeypatch 換不到）。
+    for source_name, AdapterCls in (
+        ("supabase", SupabaseAdapter),
+        ("neo4j", Neo4jAdapter),
+        ("tfda", TfdaAdapter),
+    ):
+        try:
+            adapter = AdapterCls()
+            if not adapter.available:
+                continue
+            candidates = adapter.find_similar_by_brand(
+                brand_name=brand_name, product_name=product_name, max_results=max_results, debug=debug
+            )
+        except Exception as exc:
+            print(f"[find_similar_brand_candidates] {source_name} 查詢失敗：{exc}")
+            continue
+        if candidates:
+            return {"status": "found", "source": source_name, "candidates": candidates}
+
+    return {"status": "not_found", "source": None, "candidates": []}
+
+
+def find_product_by_stable_id(stable_id: str | None, debug: bool = False) -> dict | None:
+    """使用者從候選清單確認某一項產品後，依 stable_id（find_similar_brand_candidates
+    產生）精確取得該產品的完整資料，用來產生成分報告。stable_id 格式固定為
+    "{來源}:{該來源專用的識別資訊}"，只依前綴分派給對應的 Adapter，不做任何
+    模糊比對。
+    """
+    if not stable_id or ":" not in stable_id:
+        return None
+
+    source_name, _, opaque_id = stable_id.partition(":")
+    # 同上，在函式內查表而不是用模組層級常數，確保測試用 monkeypatch 換掉
+    # SupabaseAdapter／Neo4jAdapter／TfdaAdapter 時能真的生效。
+    AdapterCls = {
+        "supabase": SupabaseAdapter,
+        "neo4j": Neo4jAdapter,
+        "tfda": TfdaAdapter,
+    }.get(source_name)
+    if AdapterCls is None:
+        return None
+
+    try:
+        adapter = AdapterCls()
+        if not adapter.available:
+            return None
+        return adapter.get_by_stable_id(opaque_id)
+    except Exception as exc:
+        print(f"[find_product_by_stable_id] {source_name} 查詢失敗：{exc}")
+        return None

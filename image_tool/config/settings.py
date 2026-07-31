@@ -31,6 +31,12 @@ OPENAI_VISION_PROMPT = """
 - 劑量或數量
 - 警語
 但仍然輸出所有清楚可辨識的文字。
+
+除了文字之外，請同時評估這張圖片本身的可讀性：
+- 如果因為反光、模糊、過暗、內容被截斷等原因，導致關鍵資訊（如成分、品牌、警語）無法清楚辨識，
+  請將 is_readable 設為 false，並在 quality_issue 填入主要原因，quality_note 簡短說明。
+- 即使只有部分內容看不清楚，只要會影響後續分析判斷，也請如實標示。
+- 如果圖片整體清晰、文字可正常判讀，is_readable 請填 true，quality_issue 填 none。
 """
 
 USE_GPU = False

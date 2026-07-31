@@ -13,6 +13,7 @@ def build_pipeline_success_payload(
     link_embedded_image_stage: dict | None = None,
     combined_semantic_result: dict | None = None,
     knowledge_retrieval_stage: dict | None = None,
+    product_retrieval_stage: dict | None = None,
     pipeline_json_file: str | None = None,
 ) -> dict:
     payload = {
@@ -43,6 +44,9 @@ def build_pipeline_success_payload(
     payload["combined_semantic_result"] = combined_semantic_result
     payload["knowledge_retrieval_stage"] = (
         knowledge_retrieval_stage if knowledge_retrieval_stage is not None else {"enabled": False}
+    )
+    payload["product_retrieval_stage"] = (
+        product_retrieval_stage if product_retrieval_stage is not None else {"status": "skipped"}
     )
 
     return payload

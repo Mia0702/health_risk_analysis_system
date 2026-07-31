@@ -108,3 +108,13 @@ def load_tool_function(project_name: str) -> Any:
         raise ImportError(
             f"Sibling project '{project_name}' does not expose '{function_name}'."
         ) from exc
+
+
+def load_tool_module(project_name: str) -> ModuleType:
+    """Load a sibling project's whole service module (when more than one function is needed).
+
+    用於 product_retrieval_bridge：knowledge_retrieval_service 模組同時提供
+    retrieve_health_interactions（交互作用查詢）與 retrieve_product_info（產品資料查詢），
+    load_tool_function 只能取單一函式，因此另外提供這個版本回傳整個模組。
+    """
+    return _import_module_from_project(project_name)

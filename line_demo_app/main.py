@@ -1,59 +1,415 @@
+import sys
 import traceback
 from datetime import datetime
 
-from fastapi import FastAPI, Request, HTTPException
+# Windows 主控台常用 cp950（Big5）編碼，但 OCR／GPT 辨識出的文字可能包含 Big5 沒有的字元
+# （例如日文漢字變體、罕見字、emoji）。整個系統有大量 Debug Log print()，
+# 一旦印到這種字元就會丟出 UnicodeEncodeError；而 UnicodeEncodeError 是 ValueError 的子類別，
+# 會被 research_pipeline_service.py 誤判成「輸入驗證失敗」，導致圖片／文字分析整個失敗。
+# 在程式進入點就把 stdout/stderr 固定成 UTF-8（編碼不到的字元用替代符號顯示），從根本解決。
+if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+from fastapi import FastAPI, Request, HTTPException, BackgroundTasks
 from linebot.v3.webhook import InvalidSignatureError
+from intent_classifier import classify_intent
+from report_agent import (
+    generate_demo_report,
+    generate_product_query_report,
+    generate_registration_report,
+    generate_ingredient_report,
+    generate_confirmed_ingredient_report,
+    generate_interaction_report,
+    generate_category_recommendation_report,
+    generate_safety_query_report,
+    derive_registration_fallback_product_query,
+    is_pipeline_failed,
+    build_failure_notice,
+)
+from templates import (
+    build_risk_report_flex,
+    build_product_query_flex,
+    build_registration_flex,
+    build_ingredient_flex,
+    build_interaction_flex,
+    build_category_recommendation_flex,
+)
 
 try:
     from app_config import LINE_DEMO_INPUT_DIR
+    from input_router import detect_text_input_type
     from line_utils import (
         create_webhook_handler,
         download_line_message_content,
         reply_text,
-        reply_flex,
+        push_text,
+        push_flex,
     )
     from researcher_agent import (
         analyze_user_image,
         analyze_user_speech,
         analyze_user_text_or_link,
+        find_similar_brand_candidates,
+        find_product_by_stable_id,
+        run_product_retrieval,
     )
-    from report_agent import generate_demo_report
-    from templates import build_risk_report_flex
 except ImportError:
     from .app_config import LINE_DEMO_INPUT_DIR
+    from .input_router import detect_text_input_type
     from .line_utils import (
         create_webhook_handler,
         download_line_message_content,
         reply_text,
-        reply_flex,
+        push_text,
+        push_flex,
     )
     from .researcher_agent import (
         analyze_user_image,
         analyze_user_speech,
         analyze_user_text_or_link,
+        find_similar_brand_candidates,
+        find_product_by_stable_id,
+        run_product_retrieval,
     )
-    from .report_agent import generate_demo_report
-    from .templates import build_risk_report_flex
 
 app = FastAPI()
 parser = create_webhook_handler()
 
 ERROR_REPLY_TEXT = '分析時發生問題，請稍後再試。若是圖片或語音，請確認內容清楚後重新傳送。'
 
+# 依輸入類型分流的等待訊息：
+# 在背景分析工作開始「之前」，先立即回覆對應的等待訊息，讓使用者知道系統已收到內容並正在處理，
+# 而不是整段時間都沒有任何回應。純文字訊息也一律先回覆等待訊息，
+# 因為文字訊息同樣要經過意圖判斷＋語意萃取＋知識庫查詢，不是瞬間完成。
+WAITING_MESSAGES = {
+    "image": (
+        "📷 呷安心小助教正在分析照片，請稍候…\n"
+        "AI 正在辨識包裝內容並查詢資料庫，預計需要 5~10 秒。"
+    ),
+    "speech": (
+        "🎤 呷安心小助教正在分析語音，請稍候…\n"
+        "AI 正在將語音轉成文字並查詢資料庫，預計需要 5~10 秒。"
+    ),
+    "link": (
+        "🔗 呷安心小助教正在分析網頁，請稍候…\n"
+        "AI 正在擷取網頁內容並查詢資料庫，預計需要 5~10 秒。"
+    ),
+    "text": (
+        "呷安心小助手正在分析，請稍候…\n"
+        "AI 正在辨識內容並查詢資料庫，預計需要 5~10 秒。"
+    ),
+}
+
+
+# 多輪對話（disambiguation）暫存狀態：使用者輸入的產品名稱太模糊、同時找到多個
+# 不同候選產品時，先請使用者確認是哪一款，而不是自己隨便挑一個回答。
+# 這裡用記憶體內的 dict 保存，重啟服務就會清空，僅供 demo 使用。
+#
+# 注意：一定要有過期時間，且比對邏輯不可以太寬鬆。之前的版本沒有過期時間，
+# 且用「text in candidate」雙向比對——只要使用者之後任何一則新訊息剛好是
+# 某個候選字串的子字串（例如候選是「EPA魚油」，使用者晚點問了完全無關但
+# 剛好打「魚油」兩個字的問題），就會被誤判成在回答舊的候選清單，
+# 直接沿用上一次查詢快取的 pipeline_result，答非所問。
+PENDING_DISAMBIGUATION: dict[str, dict] = {}
+DISAMBIGUATION_TTL_SECONDS = 5 * 60
+
+
+def _resolve_disambiguation_choice(user_text: str, candidates: list[str]) -> str | None:
+    """把使用者這次輸入對應到候選清單中的哪一項；比對不到就回傳 None。
+
+    只接受「數字編號」或「使用者訊息完整包含候選字串」，
+    不接受反過來的「候選字串包含使用者訊息」，避免短字串誤配到舊資料。
+    """
+    text = (user_text or "").strip()
+    if not text:
+        return None
+    if text.isdigit():
+        index = int(text) - 1
+        if 0 <= index < len(candidates):
+            return candidates[index]
+        return None
+    for candidate in candidates:
+        if candidate and candidate in text:
+            return candidate
+    return None
+
+
+def _build_disambiguation_prompt(candidates: list[str]) -> str:
+    lines = "\n".join(f"{index + 1}. {candidate}" for index, candidate in enumerate(candidates))
+    return f"請問您是指以下哪一項產品呢？\n{lines}\n\n請回覆對應的數字或名稱，我再為您查詢詳細內容。"
+
 
 @app.get('/')
 def health_check():
     return {'status': 'ok', 'app': 'line_demo_app', 'version': 'v3'}
 
+REPORT_BUILDERS = {
+    "product_query": (generate_product_query_report, build_product_query_flex, "產品查詢"),
+    # 保健食品查詢與品牌產品查詢共用同一張產品卡（都是在問「這個產品／保健食品是什麼」）。
+    "health_food_query": (generate_product_query_report, build_product_query_flex, "保健食品查詢"),
+    "registration_query": (generate_registration_report, build_registration_flex, "登記查詢"),
+    "ingredient_query": (generate_ingredient_report, build_ingredient_flex, "成分查詢"),
+    # 功效查詢與成分查詢共用同一張卡（該卡已同時顯示成分與宣稱功效）。
+    "effect_query": (generate_ingredient_report, build_ingredient_flex, "功效查詢"),
+    "interaction_query": (generate_interaction_report, build_interaction_flex, "交互作用查詢"),
+    "claim_analysis_query": (generate_demo_report, build_risk_report_flex, "保健食品風險分析"),
+    # 詢問用法用量時，回覆成分／功效卡（內含使用方式），而不是硬套完整風險分析大卡（避免答非所問）。
+    "usage_query": (generate_ingredient_report, build_ingredient_flex, "成分功效查詢"),
+    # 詢問是否安全／能不能吃／有沒有風險，本來就是在問風險，沿用完整風險分析卡；
+    # 但需改用 generate_safety_query_report()，避免在資料不足（三個資料來源都
+    # 查無、也沒有交互作用比對到）時，誤把使用者自己的問句當成「安心食用」的依據。
+    "safety_query": (generate_safety_query_report, build_risk_report_flex, "保健食品風險分析"),
+    # 一般知識問答（與特定品牌無關的教育性提問）用最中性、不帶風險徽章的成分／功效卡呈現。
+    "general_knowledge_query": (generate_ingredient_report, build_ingredient_flex, "知識問答"),
+    # 一般保健需求／類別推薦：使用者沒有指定品牌或產品名稱，只描述健康需求（例如「保養眼睛」），
+    # 不可以套用需要品牌/品名的產品查詢卡（會誤答「資訊不足」），改用專屬的類別推薦卡。
+    "category_recommendation_query": (
+        generate_category_recommendation_report, build_category_recommendation_flex, "一般保健建議",
+    ),
+    "general": (generate_demo_report, build_risk_report_flex, "保健食品風險分析"),
+}
 
-def _reply_pipeline_report(reply_token: str, pipeline_result: dict) -> None:
-    report = generate_demo_report(pipeline_result)
-    flex_content = build_risk_report_flex(report)
-    reply_flex(reply_token, '保健食品風險分析', flex_content)
+
+def _attach_similar_brand_candidates(pipeline_result: dict) -> None:
+    """ingredient_query 專用：既有嚴格查詢（product_retrieval_stage）查無資料時，
+    才另外查詢「同品牌、近似品名」的候選產品，供使用者確認。
+
+    只在呼叫端明確判斷是 ingredient_query 時才會被呼叫，不影響
+    product_query／registration_query／safety_query 等其他意圖，也不改變
+    product_retrieval_stage 本身的查詢順序與內容。
+    """
+    product_stage = pipeline_result.get("product_retrieval_stage") or {}
+    if product_stage.get("status") == "found":
+        return
+
+    query = product_stage.get("query") or {}
+    brand_name = query.get("brand_name")
+    product_name = query.get("product_name")
+    if not brand_name:
+        return
+
+    try:
+        pipeline_result["product_similar_candidates_stage"] = find_similar_brand_candidates(
+            brand_name=brand_name, product_name=product_name, max_results=3
+        )
+    except Exception as exc:
+        print("同品牌近似產品候選搜尋失敗：", exc)
+        traceback.print_exc()
+
+
+def _attach_registration_fallback_retrieval(pipeline_result: dict) -> None:
+    """registration_query 專用：語意萃取沒有辨識出品牌／品名，導致既有查詢流程
+    直接 skipped（三個來源都沒有被嘗試）時，改用原始問句移除查詢語氣詞彙後
+    剩下的文字，再試一次既有的 Supabase→Neo4j→TFDA 查詢流程。
+
+    只在 product_retrieval_stage.status == "skipped" 時才會觸發，不影響已經有
+    結果（found／not_found／unavailable）的既有查詢狀態；只有呼叫端明確判斷是
+    registration_query 時才會呼叫這個函式，不影響其他意圖；固定把剩餘文字整段
+    當作 product_name 查詢（brand_name 維持 None），不自行拆解或捏造品牌。
+    """
+    product_stage = pipeline_result.get("product_retrieval_stage") or {}
+    if product_stage.get("status") != "skipped":
+        return
+
+    fallback_query = derive_registration_fallback_product_query(pipeline_result)
+    if not fallback_query:
+        return
+
+    try:
+        pipeline_result["product_retrieval_stage"] = run_product_retrieval(
+            brand_name=None, product_name=fallback_query
+        )
+    except Exception as exc:
+        print("registration_query fallback 查詢失敗：", exc)
+        traceback.print_exc()
+
+
+def _build_outgoing_message(pipeline_result: dict, intent: str) -> tuple:
+    """依 pipeline 結果組出要送出的訊息內容。
+
+    若分析流程本身已經失敗（例如 OCR 辨識失敗、語音無法辨識），
+    回傳友善的中文引導文字，而不是把失敗的 pipeline_result 硬塞進報告產生器，
+    產生出一堆 Unknown 的分析卡片（需求規格書第 6 點）。
+    """
+    if is_pipeline_failed(pipeline_result):
+        return ("text", build_failure_notice(pipeline_result))
+
+    if intent == "ingredient_query":
+        _attach_similar_brand_candidates(pipeline_result)
+    elif intent == "registration_query":
+        _attach_registration_fallback_retrieval(pipeline_result)
+
+    report_fn, flex_fn, alt_text = REPORT_BUILDERS.get(intent, REPORT_BUILDERS["general"])
+    report = report_fn(pipeline_result)
+
+    candidates = report.get("disambiguation_candidates") or []
+    if len(candidates) > 1:
+        return ("disambiguation", candidates)
+
+    flex_content = flex_fn(report)
+    return ("flex", alt_text, flex_content)
+
+
+def _push_pipeline_report_with_intent(user_id: str | None, pipeline_result: dict, intent: str) -> None:
+    """背景分析完成後，把結果主動推播給使用者（等待訊息已用掉 reply_token，只能用 push）。"""
+    if not user_id:
+        print('無法取得 user_id，無法推播分析結果。')
+        return
+    message = _build_outgoing_message(pipeline_result, intent)
+    if message[0] == "text":
+        push_text(user_id, message[1])
+    elif message[0] == "disambiguation":
+        _, candidates = message
+        PENDING_DISAMBIGUATION[user_id] = {
+            "candidates": candidates,
+            "pipeline_result": pipeline_result,
+            "intent": intent,
+            "created_at": datetime.now(),
+        }
+        push_text(user_id, _build_disambiguation_prompt(candidates))
+    else:
+        _, alt_text, flex_content = message
+        push_flex(user_id, alt_text, flex_content)
+
+
+def _run_disambiguated_report_and_push(user_id: str, chosen_product: str, pending: dict) -> None:
+    """使用者從候選清單中選定一項產品後，套用選擇並推播最終結果（不需要重跑整個分析流程）。"""
+    try:
+        pipeline_result = pending["pipeline_result"]
+        intent = pending["intent"]
+        if is_pipeline_failed(pipeline_result):
+            push_text(user_id, build_failure_notice(pipeline_result))
+            return
+
+        report_fn, flex_fn, alt_text = REPORT_BUILDERS.get(intent, REPORT_BUILDERS["general"])
+        report = report_fn(pipeline_result)
+        report["product_name"] = chosen_product
+        report["related_products"] = [chosen_product]
+        report["disambiguation_candidates"] = []
+        flex_content = flex_fn(report)
+        push_flex(user_id, alt_text, flex_content)
+    except Exception as exc:
+        print('套用使用者選擇的產品時發生錯誤：', exc)
+        traceback.print_exc()
+        push_text(user_id, ERROR_REPLY_TEXT)
+
+
+def _run_image_analysis_and_push(user_id: str | None, message_id: str) -> None:
+    """背景工作：下載使用者傳送的照片、跑完整分析流程，最後推播結果。"""
+    try:
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        image_path = LINE_DEMO_INPUT_DIR / f'line_image_{timestamp}.jpg'
+        saved_image_path = download_line_message_content(message_id, image_path)
+
+        pipeline_result = analyze_user_image(str(saved_image_path))
+        _push_pipeline_report_with_intent(user_id, pipeline_result, "general")
+    except Exception as exc:
+        print('圖片分析時發生錯誤：', exc)
+        traceback.print_exc()
+        if user_id:
+            push_text(user_id, ERROR_REPLY_TEXT)
+
+
+def _run_speech_analysis_and_push(user_id: str | None, message_id: str) -> None:
+    """背景工作：下載使用者傳送的語音、跑完整分析流程，最後推播結果。"""
+    try:
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        audio_path = LINE_DEMO_INPUT_DIR / f'line_audio_{timestamp}.m4a'
+        saved_audio_path = download_line_message_content(message_id, audio_path)
+
+        pipeline_result = analyze_user_speech(str(saved_audio_path))
+        _push_pipeline_report_with_intent(user_id, pipeline_result, "general")
+    except Exception as exc:
+        print('語音分析時發生錯誤：', exc)
+        traceback.print_exc()
+        if user_id:
+            push_text(user_id, ERROR_REPLY_TEXT)
+
+
+def _run_link_analysis_and_push(user_id: str | None, user_text: str) -> None:
+    """背景工作：擷取網址內容、跑完整分析流程，最後推播結果。
+
+    網址一律走預設的風險分析卡片，不做關鍵字意圖判斷（與 local_test.py 的行為一致）。
+    """
+    try:
+        pipeline_result = analyze_user_text_or_link(user_text)
+        _push_pipeline_report_with_intent(user_id, pipeline_result, "general")
+    except Exception as exc:
+        print('網址分析時發生錯誤：', exc)
+        traceback.print_exc()
+        if user_id:
+            push_text(user_id, ERROR_REPLY_TEXT)
+
+
+def _run_text_analysis_and_push(user_id: str | None, user_text: str, intent: str) -> None:
+    """背景工作：純文字訊息依判斷出的意圖跑分析流程，最後推播結果。"""
+    try:
+        pipeline_result = analyze_user_text_or_link(user_text)
+        _push_pipeline_report_with_intent(user_id, pipeline_result, intent)
+    except Exception as exc:
+        print('文字分析時發生錯誤：', exc)
+        traceback.print_exc()
+        if user_id:
+            push_text(user_id, ERROR_REPLY_TEXT)
+
+
+def _parse_postback_data(data: str) -> dict[str, str]:
+    """解析 Flex postback 按鈕的 data 欄位（格式固定為 key=value 以 & 分隔）。"""
+    params: dict[str, str] = {}
+    for pair in (data or "").split("&"):
+        if "=" in pair:
+            key, _, value = pair.partition("=")
+            params[key] = value
+    return params
+
+
+def _run_confirmed_ingredient_lookup_and_push(user_id: str | None, stable_id: str) -> None:
+    """使用者在同品牌近似產品候選中點選「確認此產品」後，依 stable_id 精確取得
+    該產品的完整資料，產生已驗證的成分／功效報告並推播（不再是 confirmation_required）。
+    """
+    try:
+        product = find_product_by_stable_id(stable_id)
+        if not product:
+            if user_id:
+                push_text(
+                    user_id,
+                    "很抱歉，目前無法確認這項產品的詳細資料，請重新查詢或提供更清楚的品名／包裝照片。",
+                )
+            return
+        report = generate_confirmed_ingredient_report(product)
+        flex_content = build_ingredient_flex(report)
+        if user_id:
+            push_flex(user_id, "成分／功效查詢", flex_content)
+    except Exception as exc:
+        print('確認產品後查詢成分時發生錯誤：', exc)
+        traceback.print_exc()
+        if user_id:
+            push_text(user_id, ERROR_REPLY_TEXT)
+
+
+def _handle_postback_event(event, background_tasks: BackgroundTasks) -> None:
+    reply_token = getattr(event, 'reply_token', None)
+    user_id = getattr(event.source, 'user_id', None) if getattr(event, 'source', None) else None
+    postback = getattr(event, 'postback', None)
+    data = getattr(postback, 'data', '') if postback else ''
+    params = _parse_postback_data(data)
+
+    if params.get('action') != 'confirm_ingredient_product' or not params.get('stable_id'):
+        return
+
+    stable_id = params['stable_id']
+    try:
+        if reply_token:
+            reply_text(reply_token, WAITING_MESSAGES['text'])
+        background_tasks.add_task(_run_confirmed_ingredient_lookup_and_push, user_id, stable_id)
+    except Exception as exc:
+        print('處理確認產品 postback 時發生錯誤：', exc)
+        traceback.print_exc()
 
 
 @app.post('/callback')
-async def callback(request: Request):
+async def callback(request: Request, background_tasks: BackgroundTasks):
     signature = request.headers.get('X-Line-Signature', '')
     body = await request.body()
     body_text = body.decode('utf-8')
@@ -64,7 +420,13 @@ async def callback(request: Request):
         raise HTTPException(status_code=400, detail='Invalid signature')
 
     for event in events:
-        if getattr(event, 'type', None) != 'message':
+        event_type = getattr(event, 'type', None)
+
+        if event_type == 'postback':
+            _handle_postback_event(event, background_tasks)
+            continue
+
+        if event_type != 'message':
             continue
 
         reply_token = getattr(event, 'reply_token', None)
@@ -72,42 +434,69 @@ async def callback(request: Request):
             continue
 
         message_type = getattr(event.message, 'type', None)
+        user_id = getattr(event.source, 'user_id', None)
 
         if message_type == 'text':
             user_text = event.message.text
-            try:
-                pipeline_result = analyze_user_text_or_link(user_text)
-                _reply_pipeline_report(reply_token, pipeline_result)
-            except Exception as exc:
-                print('文字分析時發生錯誤：', exc)
-                traceback.print_exc()
-                reply_text(reply_token, ERROR_REPLY_TEXT)
+
+            pending = PENDING_DISAMBIGUATION.get(user_id) if user_id else None
+            if pending:
+                age_seconds = (datetime.now() - pending["created_at"]).total_seconds()
+                if age_seconds > DISAMBIGUATION_TTL_SECONDS:
+                    # 過期的候選清單不可以再被拿來回答新的問題，直接清掉當作沒有這回事。
+                    del PENDING_DISAMBIGUATION[user_id]
+                    pending = None
+            chosen_product = (
+                _resolve_disambiguation_choice(user_text, pending['candidates']) if pending else None
+            )
+            if pending and chosen_product:
+                del PENDING_DISAMBIGUATION[user_id]
+                try:
+                    reply_text(reply_token, WAITING_MESSAGES['text'])
+                    background_tasks.add_task(
+                        _run_disambiguated_report_and_push, user_id, chosen_product, pending
+                    )
+                except Exception as exc:
+                    print('傳送確認訊息時發生錯誤：', exc)
+                    traceback.print_exc()
+                continue
+
+            input_kind = detect_text_input_type(user_text)
+
+            if input_kind == 'link':
+                # 網址分析（擷取網頁＋語意分析）較耗時，先回覆等待訊息，分析完成後再推播結果。
+                try:
+                    reply_text(reply_token, WAITING_MESSAGES['link'])
+                    background_tasks.add_task(_run_link_analysis_and_push, user_id, user_text)
+                except Exception as exc:
+                    print('傳送網址等待訊息時發生錯誤：', exc)
+                    traceback.print_exc()
+            else:
+                # 純文字訊息一樣要先立即回覆等待訊息，避免使用者在意圖判斷／語意萃取／
+                # 知識庫查詢完成前完全看不到任何回應。
+                try:
+                    reply_text(reply_token, WAITING_MESSAGES['text'])
+                    intent = classify_intent(user_text)
+                    background_tasks.add_task(_run_text_analysis_and_push, user_id, user_text, intent)
+                except Exception as exc:
+                    print('傳送文字等待訊息時發生錯誤：', exc)
+                    traceback.print_exc()
         elif message_type == 'image':
             try:
-                timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-                image_path = LINE_DEMO_INPUT_DIR / f'line_image_{timestamp}.jpg'
+                reply_text(reply_token, WAITING_MESSAGES['image'])
                 message_id = getattr(event.message, 'id')
-                saved_image_path = download_line_message_content(message_id, image_path)
-
-                pipeline_result = analyze_user_image(str(saved_image_path))
-                _reply_pipeline_report(reply_token, pipeline_result)
+                background_tasks.add_task(_run_image_analysis_and_push, user_id, message_id)
             except Exception as exc:
-                print('圖片分析時發生錯誤：', exc)
+                print('傳送圖片等待訊息時發生錯誤：', exc)
                 traceback.print_exc()
-                reply_text(reply_token, ERROR_REPLY_TEXT)
         elif message_type == 'audio':
             try:
-                timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-                audio_path = LINE_DEMO_INPUT_DIR / f'line_audio_{timestamp}.m4a'
+                reply_text(reply_token, WAITING_MESSAGES['speech'])
                 message_id = getattr(event.message, 'id')
-                saved_audio_path = download_line_message_content(message_id, audio_path)
-
-                pipeline_result = analyze_user_speech(str(saved_audio_path))
-                _reply_pipeline_report(reply_token, pipeline_result)
+                background_tasks.add_task(_run_speech_analysis_and_push, user_id, message_id)
             except Exception as exc:
-                print('語音分析時發生錯誤：', exc)
+                print('傳送語音等待訊息時發生錯誤：', exc)
                 traceback.print_exc()
-                reply_text(reply_token, ERROR_REPLY_TEXT)
         else:
             reply_text(
                 reply_token,
