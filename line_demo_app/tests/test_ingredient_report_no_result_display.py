@@ -178,17 +178,20 @@ def test_empty_active_ingredients_and_warnings_hide_sections_without_placeholder
 
 
 def test_no_result_no_candidate_only_shows_ingredient_list_section():
-    """整體驗收：無結果、無候選時，結論橫幅已經是「已辨識產品，但目前未取得
-    可驗證的成分資料。」，因此不會再另外用「成分列表」區塊重複顯示同一句話
-    （避免同一訊息出現兩次），也不出現宣稱功效／使用方式／主要成分／警語。
+    """整體驗收：無結果、無候選時（狀態 D），結論橫幅是「目前查不到這項產品的
+    可驗證成分資料。」，「成分列表」區塊仍顯示固定提示訊息一次（兩段文字不
+    相同，不算重複），也不出現宣稱功效／使用方式／主要成分／警語。
     """
     report = generate_ingredient_report(_no_result_no_candidate_pipeline_result())
-    assert NO_VERIFIED_INGREDIENTS_MESSAGE in report["conclusion_text"]
+    assert report["conclusion_text"] == "目前查不到這項產品的可驗證成分資料。"
 
     flex = build_ingredient_flex(report)
     titles = _section_titles(flex)
+    flex_text_nodes = _all_strings(flex)
+    occurrences = sum(1 for text in flex_text_nodes if NO_VERIFIED_INGREDIENTS_MESSAGE in text)
 
-    assert "成分列表" not in titles
+    assert "成分列表" in titles
+    assert occurrences == 1
     assert "主要營養／機能成分" not in titles
     assert "宣稱功效" not in titles
     assert "主要成分" not in titles

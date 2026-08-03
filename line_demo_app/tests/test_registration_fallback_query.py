@@ -29,12 +29,14 @@ def test_strips_registration_query_phrases_from_original_text():
 
 
 def test_strips_license_and_approval_keywords():
+    # 本輪新增「有許可證嗎」「有核可嗎」整組查詢語氣詞彙（而不是只有「許可證」
+    # 「核可」「嗎」個別片段），清理後不再留下「有」這個孤字尾巴。
     assert derive_registration_fallback_product_query(
         _pipeline_result("大研魚油有許可證嗎")
-    ) == "大研魚油有"
+    ) == "大研魚油"
     assert derive_registration_fallback_product_query(
         _pipeline_result("大研魚油有核可嗎")
-    ) == "大研魚油有"
+    ) == "大研魚油"
 
 
 def test_meaningless_question_after_stripping_returns_empty_string():

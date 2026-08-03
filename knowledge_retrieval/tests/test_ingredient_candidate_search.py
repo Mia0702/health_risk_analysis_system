@@ -210,7 +210,11 @@ def test_neo4j_get_by_stable_id_fetches_same_product():
     fetched = adapter.get_by_stable_id(stable_id.split(":", 1)[1])
 
     assert fetched is not None
-    assert dict(fetched).get("name") == "大研德國極品魚油軟膠囊"
+    # get_by_stable_id() 現在回傳跟 Supabase／TFDA adapter 一致的統一 dict
+    # 格式（product_name，不是 Neo4j 節點原本的 name 屬性），因為 Neo4j
+    # 回傳的 Node 物件不是 dict 的子類別，report_agent.py 的
+    # isinstance(found_product, dict) 防呆原本會把整筆資料當空字典丟棄。
+    assert dict(fetched).get("product_name") == "大研德國極品魚油軟膠囊"
 
 
 # --- TFDA ----------------------------------------------------------------

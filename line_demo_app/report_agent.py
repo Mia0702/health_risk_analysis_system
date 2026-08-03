@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import difflib
 import re
+import unicodedata
 from typing import Any
 
 try:
@@ -1162,10 +1164,59 @@ def generate_product_query_report(pipeline_result: dict) -> dict:
 # 依需求規則固定的查無資料文字：只能表示查無紀錄、無法確認核可，並且要明確
 # 提醒使用者「查無健康食品許可證」不等於「產品違法」（也可能只是一般食品），
 # 不可以讓使用者誤以為查無資料就是違法。
-REGISTRATION_NOT_FOUND_CONCLUSION = (
-    "目前未查到此產品的健康食品許可證，因此無法確認它是經官方核准的健康食品；"
-    "但這不等於產品違法，它也可能屬於一般食品。"
-)
+REGISTRATION_NOT_FOUND_CONCLUSION = "目前未查到此產品的健康食品許可證。這不等於產品違法，它也可能屬於一般食品。"
+
+# registration_verification_status 五種狀態對應的結論文字與情緒符號。
+# official_confirmed 只能在「TFDA 直接命中」或「Supabase／Neo4j 找到有效
+# 健康食品許可證後，再以許可證字號查詢 TFDA 且身分合理相符」時才可以使用，
+# 不可以只依 Supabase／Neo4j found 就宣稱「官方登記資料」。
+REGISTRATION_VERIFICATION_MESSAGES = {
+    "official_confirmed": "已在 TFDA 公開資料查到相符的健康食品許可紀錄。",
+    "local_record_found": "找到系統資料庫紀錄，但尚未完成官方資料核對。",
+    "confirmation_required": "系統資料庫查到相符字號的紀錄，但產品名稱或申請商與您的查詢不完全一致，建議提供更完整的品名或洽詢廠商確認。",
+    "not_found": REGISTRATION_NOT_FOUND_CONCLUSION,
+    "lookup_failed": "本次部分資料來源無法連線，暫時無法完成確認。",
+}
+
+REGISTRATION_VERIFICATION_EMOJI = {
+    "official_confirmed": "🟢",
+    "local_record_found": "🟡",
+    "confirmation_required": "🟡",
+    "not_found": "🟡",
+    "lookup_failed": "⚪",
+}
+
+_REGISTRATION_NEXT_STEP_BY_VERIFICATION_STATUS = {
+    "official_confirmed": "如仍有疑慮，建議進一步洽詢廠商或衛生福利部食品藥物管理署確認。",
+    "local_record_found": "建議至衛生福利部食品藥物管理署官網（https://consumer.fda.gov.tw）自行查詢核可字號，以完成官方資料核對。",
+    "confirmation_required": "請提供更完整的品名或包裝照片，或直接洽詢廠商確認是否為同一項產品。",
+    "lookup_failed": "建議稍後再試，或直接至衛生福利部食品藥物管理署官網自行查詢。",
+}
+
+
+def _identity_reasonably_matches(found_product: dict, other_product: dict) -> bool:
+    """判斷兩筆產品紀錄（例如 Supabase 找到的紀錄，與依同一許可證字號向 TFDA
+    交叉核對回來的紀錄）是否合理指向同一項產品。
+
+    規則：不得只因文字中都包含某個共同詞彙（例如都有「靈芝」）就視為同一
+    產品，因此品名要求一定程度的整體相似度（不是子字串比對），申請商則要求
+    正規化後完全相同（比對商業實體是否一致，不接受模糊比對）。
+    """
+    if not isinstance(found_product, dict) or not isinstance(other_product, dict):
+        return False
+
+    found_name = found_product.get("matched_product_name") or found_product.get("product_name") or ""
+    other_name = other_product.get("matched_product_name") or other_product.get("product_name") or ""
+    found_applicant = found_product.get("matched_applicant") or found_product.get("brand_name") or ""
+    other_applicant = other_product.get("matched_applicant") or other_product.get("brand_name") or ""
+
+    name_similarity = _name_similarity_local(
+        _normalize_dedupe_text(found_name), _normalize_dedupe_text(other_name)
+    )
+    applicant_matches = bool(found_applicant) and (
+        _normalize_dedupe_text(found_applicant) == _normalize_dedupe_text(other_applicant)
+    )
+    return name_similarity >= 0.6 and applicant_matches
 
 # 固定的「查詢範圍」說明：本卡只確認健康食品許可證紀錄，不是在判定產品是否合法。
 REGISTRATION_QUERY_SCOPE_NOTE = "本結果僅確認健康食品許可證紀錄，不等同判定一般食品是否合法。"
@@ -1206,8 +1257,10 @@ def _build_source_detail_note(attempted_sources: list, cache_updated_at: str | N
     return note
 
 
-def _registration_status_from_stage(product_stage: dict) -> dict:
-    """依 product_retrieval_stage 組出登記查詢卡要顯示的內容。
+def _registration_status_from_stage(product_stage: dict, tfda_verification_stage: dict | None = None) -> dict:
+    """依 product_retrieval_stage（以及 registration_query 專用的
+    registration_tfda_verification_stage 交叉核對結果）組出登記查詢卡要顯示
+    的內容。
 
     這裡只讀取既有查詢流程已經產生的結果（status／source／product／
     attempted_sources），不重新查詢、不改變 Supabase → Neo4j → TFDA 的順序。
@@ -1217,37 +1270,104 @@ def _registration_status_from_stage(product_stage: dict) -> dict:
     （source_detail_note）拆成互相獨立的欄位，確保 conclusion_text 不會被
     複製進其他說明文字，整張卡片也只會出現一次。
     """
+    tfda_verification_stage = tfda_verification_stage or {}
     status = product_stage.get("status")
     attempted_sources = product_stage.get("attempted_sources") or []
 
     if status == "found":
         product = product_stage.get("product") or {}
+        product = product if isinstance(product, dict) else {}
         source = product_stage.get("source")
         certificate_status = product.get("certificate_status")
-        # 快取更新日期只在 TFDA 來源才有意義（Supabase／Neo4j 不是本地快取）；
-        # 沒有日期資訊時維持 None，不可以捏造日期。
-        cache_updated_at = product.get("cache_updated_at") if source == "tfda" else None
 
-        # 只有「衛部健食字……號」／「衛署健食字……號」格式才可以標示為健康食品
-        # 許可證；Supabase 的一般登錄號、資料表流水號（例如
-        # food_registration_records_23/24 的 approval_no／registration_no）
-        # 都不是健康食品許可證，不可以冒充顯示成「許可證字號」。
-        permit_number = _extract_health_food_permit_number(product.get("license_no"))
-        permit_text = f"健康食品許可證：{permit_number}" if permit_number else "健康食品許可證：未查到"
-
-        if certificate_status:
-            result_detail = f"證況為「{certificate_status}」，{permit_text}。"
+        # official_confirmed 只能在以下兩種情況成立：
+        # (1) TFDA 直接以產品查詢命中；或
+        # (2) Supabase／Neo4j 找到有效健康食品許可證後，再以許可證字號查詢
+        #     TFDA（見 main.py 的 _attach_registration_tfda_verification），
+        #     且身分（品名＋申請商）合理相符。
+        # 不得只依 Supabase／Neo4j found 就宣稱「官方登記資料」。
+        if source == "tfda":
+            verification_status = "official_confirmed"
+            matched_product = product
+            verification_source_label = "TFDA 公開資料"
+            cache_updated_at = product.get("cache_updated_at")
         else:
-            result_detail = f"{permit_text}。"
+            tfda_stage_status = tfda_verification_stage.get("status")
+            if tfda_stage_status == "found":
+                tfda_product = tfda_verification_stage.get("tfda_product") or {}
+                if _identity_reasonably_matches(product, tfda_product):
+                    verification_status = "official_confirmed"
+                    matched_product = tfda_product
+                    verification_source_label = "TFDA 公開資料"
+                    cache_updated_at = tfda_product.get("cache_updated_at")
+                else:
+                    # 許可證字號相同，但產品名稱或申請商明顯不符（例如同一家
+                    # 公司名下的不同品項），不得提前宣稱有官方許可證。
+                    verification_status = "confirmation_required"
+                    matched_product = product
+                    verification_source_label = "系統資料庫（尚未通過 TFDA 核對）"
+                    cache_updated_at = None
+            elif tfda_stage_status == "lookup_failed":
+                verification_status = "lookup_failed"
+                matched_product = product
+                verification_source_label = "系統資料庫"
+                cache_updated_at = None
+            else:
+                # no_permit_number／not_found_in_tfda，或這個 stage 完全沒被
+                # 附加（防呆，理論上 main.py 一律會附加）。
+                verification_status = "local_record_found"
+                matched_product = product
+                verification_source_label = "系統資料庫"
+                cache_updated_at = None
+
+        conclusion_emoji = REGISTRATION_VERIFICATION_EMOJI[verification_status]
+        conclusion_text = REGISTRATION_VERIFICATION_MESSAGES[verification_status]
+
+        # 只有「衛部健食字……號」／「衛署健食字……號」（含健食規字）格式才可以
+        # 標示為健康食品許可證；一般登錄號、資料表流水號都不可以冒充。
+        permit_number = matched_product.get("health_food_permit_number") or _extract_health_food_permit_number(
+            matched_product.get("license_no")
+        )
+        permit_text = f"健康食品許可證：{permit_number}" if permit_number else "健康食品許可證：未查到"
+        matched_name = (
+            matched_product.get("matched_product_name") or matched_product.get("product_name") or "未提供產品名稱"
+        )
+        matched_applicant = (
+            matched_product.get("matched_applicant") or matched_product.get("brand_name") or "未提供申請商"
+        )
+
+        # 只要回傳 found（無論哪一種驗證層級），卡片都必須顯示命中身分：完整
+        # 產品名稱、申請商、健康食品許可證、驗證來源，不得只靠一個許可證字號
+        # 宣稱查詢成功。
+        if verification_status == "lookup_failed":
+            result_detail = None
+        else:
+            detail_lines = []
+            if certificate_status:
+                detail_lines.append(f"證況：{certificate_status}")
+            detail_lines.extend(
+                [
+                    f"查到的產品：{matched_name}",
+                    f"申請商：{matched_applicant}",
+                    permit_text,
+                    f"驗證來源：{verification_source_label}",
+                ]
+            )
+            result_detail = "\n".join(detail_lines)
 
         return {
-            "conclusion_emoji": "🟢",
-            "conclusion_text": "已查詢到相符的官方登記資料。",
+            "conclusion_emoji": conclusion_emoji,
+            "conclusion_text": conclusion_text,
             "result_detail": result_detail,
-            "next_step_note": "如仍有疑慮，建議進一步洽詢廠商或衛生福利部食品藥物管理署確認。",
+            "next_step_note": _REGISTRATION_NEXT_STEP_BY_VERIFICATION_STATUS.get(verification_status),
             "source_detail_note": _build_source_detail_note(attempted_sources, cache_updated_at),
-            "verification_available": True,
+            "verification_available": verification_status == "official_confirmed",
             "tfda_cache_updated_at": cache_updated_at,
+            "registration_verification_status": verification_status,
+            "matched_product_name": matched_name,
+            "matched_applicant": matched_applicant,
+            "health_food_permit_number": permit_number,
+            "verification_source_label": verification_source_label,
         }
 
     if status == "not_found":
@@ -1278,6 +1398,9 @@ def _registration_status_from_stage(product_stage: dict) -> dict:
                 "因此暫時無法確認健康食品核可狀態。"
             )
             next_step_note = "建議稍後再試，或直接至衛生福利部食品藥物管理署官網自行查詢。"
+            # TFDA（官方核准與否的最終依據）本次沒有真的完成查詢，屬於外部服務
+            # 未完成，不可以當成「查無資料」（not_found）。
+            verification_status = "lookup_failed"
         else:
             conclusion_text = REGISTRATION_NOT_FOUND_CONCLUSION
             next_step_note = (
@@ -1285,6 +1408,7 @@ def _registration_status_from_stage(product_stage: dict) -> dict:
                 "建議至衛生福利部食品藥物管理署官網（https://consumer.fda.gov.tw）自行查詢，"
                 "或直接洽詢廠商確認相關證明文件。"
             )
+            verification_status = "not_found"
 
         return {
             "conclusion_emoji": "🟡",
@@ -1294,17 +1418,27 @@ def _registration_status_from_stage(product_stage: dict) -> dict:
             "source_detail_note": _build_source_detail_note(attempted_sources, None),
             "verification_available": False,
             "tfda_cache_updated_at": None,
+            "registration_verification_status": verification_status,
+            "matched_product_name": None,
+            "matched_applicant": None,
+            "health_food_permit_number": None,
+            "verification_source_label": None,
         }
 
     if status == "unavailable":
         return {
-            "conclusion_emoji": "⚪",
-            "conclusion_text": "本次暫時無法查證官方登記資料。",
+            "conclusion_emoji": REGISTRATION_VERIFICATION_EMOJI["lookup_failed"],
+            "conclusion_text": REGISTRATION_VERIFICATION_MESSAGES["lookup_failed"],
             "result_detail": None,
-            "next_step_note": "建議稍後再試，或直接至衛生福利部食品藥物管理署官網自行查詢。",
+            "next_step_note": _REGISTRATION_NEXT_STEP_BY_VERIFICATION_STATUS["lookup_failed"],
             "source_detail_note": _build_source_detail_note(attempted_sources, None),
             "verification_available": False,
             "tfda_cache_updated_at": None,
+            "registration_verification_status": "lookup_failed",
+            "matched_product_name": None,
+            "matched_applicant": None,
+            "health_food_permit_number": None,
+            "verification_source_label": None,
         }
 
     # status == "skipped"（沒有辨識到品牌或產品名稱，未執行查詢）或其他未預期狀態
@@ -1316,6 +1450,11 @@ def _registration_status_from_stage(product_stage: dict) -> dict:
         "source_detail_note": _build_source_detail_note(attempted_sources, None),
         "verification_available": False,
         "tfda_cache_updated_at": None,
+        "registration_verification_status": "not_found",
+        "matched_product_name": None,
+        "matched_applicant": None,
+        "health_food_permit_number": None,
+        "verification_source_label": None,
     }
 
 
@@ -1325,21 +1464,63 @@ def _registration_status_from_stage(product_stage: dict) -> dict:
 # 而不是直接放棄查詢。固定把剩餘文字整段當作 product_name 查詢，不可以自行拆解
 # 或猜測「哪一段是品牌、哪一段是產品名稱」，避免捏造品牌。
 REGISTRATION_FALLBACK_STRIP_PHRASES = [
-    "有登記", "登記合法", "是否合法", "合法嗎", "許可證", "核可", "嗎",
+    "有登記合法嗎", "有登記嗎", "有許可證嗎", "有核可嗎",
+    "是否合法", "合法嗎", "有登記", "登記", "許可證", "核可", "嗎",
 ]
 
 
 def derive_registration_fallback_product_query(pipeline_result: dict) -> str:
     """從原始問句移除查詢語氣詞彙，回傳剩餘文字作為 fallback_product_query。
 
-    剩餘文字整段清理後才會啟用；語意萃取本身若已經有 brand_name／product_name，
-    呼叫端不應該走到這裡（見 main.py 的 _attach_registration_fallback_retrieval，
-    只在 product_retrieval_stage.status == "skipped" 時才會呼叫）。
+    剩餘文字整段清理後才會啟用；這是「完整品名 fallback」的輸入，呼叫端
+    （main.py 的 _attach_registration_fallback_retrieval）只在既有嚴格結構化
+    查詢（strict structured search，使用語意萃取的 brand_name／product_name）
+    沒有結果（status 為 skipped 或 not_found）時才會呼叫這裡，不影響已經找到
+    唯一且身分合理產品的既有流程。
     """
     cleaned = _extract_original_text(pipeline_result)
     for phrase in REGISTRATION_FALLBACK_STRIP_PHRASES:
         cleaned = cleaned.replace(phrase, "")
     return cleaned.strip()
+
+
+def classify_registration_fallback_match(fallback_product_query: str, retrieval_result: dict) -> dict:
+    """依「完整品名 fallback」重新查詢後的候選清單，判斷這是不是精確命中。
+
+    純邏輯函式，不重新查詢、不修改任何輸入，只依既有查詢結果（含所有候選，
+    不只是被排序在最前面的那一筆）做分類，避免品牌不確定就誤排除完整品名
+    精確相符的產品，也避免只因通用詞彙重疊（例如都含「靈芝」）就誤判為
+    精確命中：
+
+    - "exact"：正規化後的完整產品名稱與 fallback_product_query 完全相同，
+      且只有唯一一筆這樣的候選。
+    - "ambiguous"：有候選，但沒有唯一一筆完全相同名稱的候選（可能是多筆
+      相似候選，也可能只有通用詞彙部分相符），必須交由使用者確認，
+      不可以自行擇一或宣稱官方核可。
+    - "none"：完全沒有任何候選。
+    """
+    normalized_query = _normalize_dedupe_text(fallback_product_query)
+    candidates = retrieval_result.get("candidates") if isinstance(retrieval_result, dict) else None
+    candidates = [c for c in candidates if isinstance(c, dict)] if isinstance(candidates, list) else []
+
+    if not candidates or not normalized_query:
+        return {"match_kind": "none", "matched_product": None}
+
+    exact_matches = [
+        candidate
+        for candidate in candidates
+        if _normalize_dedupe_text(
+            candidate.get("matched_product_name") or candidate.get("product_name")
+        )
+        == normalized_query
+    ]
+
+    if len(exact_matches) == 1:
+        return {"match_kind": "exact", "matched_product": exact_matches[0]}
+
+    # 多筆完全同名候選，或完全沒有精確相符（僅通用詞彙／部分相似）：都必須
+    # 交由使用者確認，不得自行擇一，也不得宣稱官方核可。
+    return {"match_kind": "ambiguous", "matched_product": None}
 
 
 def generate_registration_report(pipeline_result: dict) -> dict:
@@ -1363,17 +1544,57 @@ def generate_registration_report(pipeline_result: dict) -> dict:
     raw_address = contact.get("address") if isinstance(contact, dict) else None
     has_manufacturer_info = bool(raw_manufacturer or raw_address)
 
-    status_info = _registration_status_from_stage(product_stage)
+    # registration_query 專用的 TFDA 交叉核對結果（由 main.py 的
+    # _attach_registration_tfda_verification 附加；只在 Supabase／Neo4j found
+    # 時才會嘗試核對，TFDA 直接命中或本來就查無資料時不會有這個 stage）。
+    tfda_verification_stage = pipeline_result.get("registration_tfda_verification_stage") or {}
+    status_info = _registration_status_from_stage(product_stage, tfda_verification_stage)
 
-    # 健康食品許可證字號（標準輸出欄位）：只在精確查到產品、且該產品紀錄的
-    # license_no 符合「衛部健食字……號」／「衛署健食字……號」格式時才有值，
-    # 不接受一般登錄號、資料表流水號冒充。
-    found_product_for_permit = (
-        product_stage.get("product") if product_stage.get("status") == "found" else None
+    # registration_fallback_stage 由 main.py 的 _attach_registration_fallback_retrieval
+    # 附加，只在既有嚴格結構化查詢（strict structured search）沒有結果時才會
+    # 存在。match_kind == "ambiguous" 代表完整品名 fallback 找到候選，但沒有
+    # 唯一一筆完全相符的品名（可能是多筆相似候選，也可能只有通用詞彙部分
+    # 相符），必須直接覆蓋為 confirmation_required，不得沿用 not_found／found
+    # 分支的結論文字，也不得讓 TFDA 交叉核對結果（若剛好存在）誤導使用者。
+    fallback_stage = pipeline_result.get("registration_fallback_stage") or {}
+    if fallback_stage.get("match_kind") == "ambiguous":
+        status_info = {
+            "conclusion_emoji": REGISTRATION_VERIFICATION_EMOJI["confirmation_required"],
+            "conclusion_text": REGISTRATION_VERIFICATION_MESSAGES["confirmation_required"],
+            "result_detail": None,
+            "next_step_note": _REGISTRATION_NEXT_STEP_BY_VERIFICATION_STATUS["confirmation_required"],
+            "source_detail_note": status_info.get("source_detail_note"),
+            "verification_available": False,
+            "tfda_cache_updated_at": None,
+            "registration_verification_status": "confirmation_required",
+            "matched_product_name": None,
+            "matched_applicant": None,
+            "health_food_permit_number": None,
+            "verification_source_label": None,
+        }
+
+    # 使用者輸入的產品名稱（供卡片同時顯示「使用者輸入名稱」與「查到的完整
+    # 產品名稱」比對，讓使用者自行判斷是否為同一項產品）。
+    user_input_name = (
+        (product_stage.get("query") or {}).get("product_name")
+        or label_info.get("product_name")
+        or None
     )
-    health_food_permit_number = _extract_health_food_permit_number(
-        (found_product_for_permit or {}).get("license_no")
-    )
+
+    # 除錯／測試專用欄位（規則七）：不必全部顯示在 Flex，但要讓測試與後續
+    # 除錯能追蹤這次到底是走既有嚴格結構化查詢，還是完整品名 fallback。
+    # 有 fallback_stage 時，一律以它當下捕捉到的「原始語意萃取結果」為準
+    # （即使是 None 也要如實反映，例如 GPT 完全沒抽出品牌／品名的情境），
+    # 不可以誤用 fallback 查詢覆蓋後的 product_retrieval_stage.query 當作
+    # 「GPT 萃取結果」，那是 fallback_product_query，不是原始萃取值。
+    if fallback_stage:
+        extracted_brand_name = fallback_stage.get("extracted_brand_name")
+        extracted_product_name = fallback_stage.get("extracted_product_name")
+    else:
+        extracted_brand_name = (product_stage.get("query") or {}).get("brand_name")
+        extracted_product_name = (product_stage.get("query") or {}).get("product_name")
+
+    tfda_product_for_debug = tfda_verification_stage.get("tfda_product") or {}
 
     input_type = _extract_input_type(pipeline_result)
     return {
@@ -1391,7 +1612,25 @@ def generate_registration_report(pipeline_result: dict) -> dict:
         "has_manufacturer_info": has_manufacturer_info,
         "verification_available": status_info["verification_available"],
         "tfda_cache_updated_at": status_info.get("tfda_cache_updated_at"),
-        "health_food_permit_number": health_food_permit_number,
+        "health_food_permit_number": status_info.get("health_food_permit_number"),
+        "registration_verification_status": status_info.get("registration_verification_status"),
+        "matched_product_name": status_info.get("matched_product_name"),
+        "matched_applicant": status_info.get("matched_applicant"),
+        "verification_source_label": status_info.get("verification_source_label"),
+        "user_input_name": user_input_name,
+        "is_exact_match": status_info.get("registration_verification_status") == "official_confirmed",
+        # 除錯／測試專用欄位（規則七），不必全部顯示在 Flex。
+        "registration_query_strategy": fallback_stage.get("strategy", "structured") if fallback_stage else "structured",
+        "fallback_product_query": fallback_stage.get("fallback_product_query"),
+        "extracted_brand_name": extracted_brand_name,
+        "extracted_product_name": extracted_product_name,
+        "matched_permit_number": status_info.get("health_food_permit_number"),
+        "tfda_matched_product_name": (
+            tfda_product_for_debug.get("matched_product_name") or tfda_product_for_debug.get("product_name")
+        ),
+        "tfda_matched_applicant": (
+            tfda_product_for_debug.get("matched_applicant") or tfda_product_for_debug.get("brand_name")
+        ),
     }
 
 
@@ -1417,16 +1656,19 @@ def _is_user_intent_claim(claim: dict, claimed_effect: str) -> bool:
     return any(keyword in claimed_effect for keyword in _INGREDIENT_QUERY_INTENT_KEYWORDS)
 
 
-# 健康食品許可證字號只能是「衛部健食字……號」或「衛署健食字……號」這種格式；
-# Supabase 的一般登錄號、資料表流水號（例如 food_registration_records_23/24 的
-# approval_no／registration_no）都不是健康食品許可證，不可以冒充顯示。
-_HEALTH_FOOD_PERMIT_PATTERN = re.compile(r"^(衛部|衛署)健食字第.+號$")
+# 健康食品許可證字號格式：僅接受「衛部/衛署」+「健食字」或「健食規字」+
+# 「第…號」，一般食品登錄號、資料表流水號、stable_id 都不符合這個格式。
+# 與 knowledge_retrieval 三個 adapter 裡的同名函式邏輯一致（本專案 adapter／
+# report_agent 之間不互相 import，是既有慣例），比對前先收攏所有空白
+# （含全形空白），允許「第」與字號之間、字號與「號」之間有任意空白。
+_HEALTH_FOOD_PERMIT_PATTERN = re.compile(r"^(衛部|衛署)健食(?:規)?字第[A-Za-z0-9\-]+號$")
 
 
 def _extract_health_food_permit_number(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
-    text = value.strip()
+    text = value.strip().replace("　", "")
+    text = re.sub(r"\s+", "", text)
     if _HEALTH_FOOD_PERMIT_PATTERN.match(text):
         return text
     return None
@@ -1442,34 +1684,106 @@ def _stable_id_identifier(stable_id: str) -> str | None:
     return stable_id.rpartition(":")[2] or None
 
 
+# 常見不影響識別的符號（含全形／半形標點與 ®、™ 等商標符號），候選去重比對
+# 時要先拿掉，避免同一產品因為多打／少打一個符號被誤判成兩筆不同的候選。
+_CANDIDATE_TEXT_NOISE_PATTERN = re.compile(
+    r"[®™©·・、，,。.\-_/\\|()（）\[\]【】\"'　]+"
+)
+
+
 def _normalize_dedupe_text(value: Any) -> str:
-    return re.sub(r"\s+", "", str(value or "")).strip().lower()
-
-
-def _dedupe_candidate_products(candidates: list) -> list[dict]:
-    """候選產品去重：同一健康食品許可證字號視為同一筆；沒有許可證字號時，
-    改用「正規化品名＋正規化申請商」去重。只挑保留第一筆出現的候選（維持
-    既有排序），不合併不同候選的成分等資料，也不改變 stable_id／postback 機制。
+    """候選去重用的文字正規化：Unicode NFKC（統一全形／半形）、去除換行與
+    Tab、去除常見中英文標點與 ®／™ 等符號、收攏多餘空白、頭尾空白與大小寫。
     """
-    seen_keys: set[tuple] = set()
-    deduped: list[dict] = []
+    if not value:
+        return ""
+    text = unicodedata.normalize("NFKC", str(value))
+    text = text.replace("\r\n", " ").replace("\n", " ").replace("\t", " ")
+    text = _CANDIDATE_TEXT_NOISE_PATTERN.sub("", text)
+    text = re.sub(r"\s+", "", text)
+    return text.strip().lower()
+
+
+def _name_similarity_local(a: str | None, b: str | None) -> float:
+    if not a or not b:
+        return 0.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+_CANDIDATE_SOURCE_PRIORITY = {"tfda": 3, "supabase": 2, "neo4j": 1}
+
+
+def _candidate_dedupe_key(candidate: dict) -> tuple:
+    """候選去重鍵，依優先順序：
+    a. 有有效健康食品許可證字號：用許可證字號。
+    b. 沒有許可證、但有申請商／品牌資訊：正規化品名＋正規化申請商。
+    c. 連申請商／品牌都沒有：只能用正規化品名本身。
+    """
+    identifier = _stable_id_identifier(candidate.get("stable_id") or "")
+    permit_number = _extract_health_food_permit_number(identifier)
+    if permit_number:
+        return ("permit", permit_number)
+
+    normalized_name = _normalize_dedupe_text(candidate.get("name"))
+    normalized_applicant = _normalize_dedupe_text(candidate.get("brand_or_applicant"))
+    if normalized_applicant:
+        return ("name_applicant", normalized_name, normalized_applicant)
+    return ("name_only", normalized_name)
+
+
+def _candidate_best_score(
+    candidate: dict, query_product_name: str | None, query_brand_name: str | None
+) -> tuple:
+    """同一去重群組裡，挑選「最佳候選」的排序依據（依優先順序）：
+    有有效許可證 > 品名與使用者查詢相似度較高 > 品牌相符 > 申請商資訊較完整 >
+    產品欄位較完整 > 來源優先順序（TFDA > Supabase > Neo4j）。
+    """
+    identifier = _stable_id_identifier(candidate.get("stable_id") or "")
+    has_permit = bool(_extract_health_food_permit_number(identifier))
+    name = str(candidate.get("name") or "")
+    brand_or_applicant = str(candidate.get("brand_or_applicant") or "")
+    similarity = _name_similarity_local(query_product_name, name)
+    brand_matches = bool(
+        query_brand_name
+        and _normalize_dedupe_text(brand_or_applicant) == _normalize_dedupe_text(query_brand_name)
+    )
+    return (
+        1 if has_permit else 0,
+        round(similarity, 4),
+        1 if brand_matches else 0,
+        len(brand_or_applicant.strip()),
+        len(name.strip()),
+        _CANDIDATE_SOURCE_PRIORITY.get(candidate.get("source"), 0),
+    )
+
+
+def _dedupe_candidate_products(
+    candidates: list, query_product_name: str | None = None, query_brand_name: str | None = None
+) -> list[dict]:
+    """候選產品去重：同一健康食品許可證字號視為同一筆；沒有許可證字號時，
+    改用「正規化品名＋正規化申請商（或品牌）」去重。同一去重群組只保留
+    「最佳候選」一筆（見 _candidate_best_score），不合併不同候選的成分等
+    資料，保留該候選原本的 stable_id，不改變 postback 格式。
+    """
+    groups: dict[tuple, list[dict]] = {}
+    order: list[tuple] = []
     for candidate in candidates or []:
         if not isinstance(candidate, dict):
             continue
-        identifier = _stable_id_identifier(candidate.get("stable_id") or "")
-        permit_number = _extract_health_food_permit_number(identifier)
-        if permit_number:
-            key = ("permit", permit_number)
-        else:
-            key = (
-                "name_applicant",
-                _normalize_dedupe_text(candidate.get("name")),
-                _normalize_dedupe_text(candidate.get("brand_or_applicant")),
-            )
-        if key in seen_keys:
-            continue
-        seen_keys.add(key)
-        deduped.append(candidate)
+        key = _candidate_dedupe_key(candidate)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(candidate)
+
+    deduped: list[dict] = []
+    for key in order:
+        group = groups[key]
+        best = max(
+            group,
+            key=lambda c: _candidate_best_score(c, query_product_name, query_brand_name),
+        )
+        deduped.append(best)
     return deduped
 
 
@@ -1555,10 +1869,15 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         item["zh_name"] or f"{item['raw_name']}（中文名稱待確認）" for item in primary_nutrient_items
     ]
 
-    # 官方核准保健功效：只能來自精確產品紀錄本身的官方核可功效類別
-    # （found_product.category，即健康食品許可資料上的核准功效項目），不得由
-    # 成分或宣稱推測；查無資料時保持空清單，交由畫面隱藏整個區塊。
-    approved_health_claims = _dedupe_list([found_product.get("category")]) if found_product.get("category") else []
+    # 官方核准保健功效：一律直接讀取 adapter 已經標準化好的欄位，不得再用
+    # found_product["category"]（唯讀資料語意檢查已確認：Supabase 的 category
+    # 是混雜成分／規格標準說明的複合字串，Neo4j 的 category 其實是許可審查
+    # 法源類別「衛署健食字」／「衛署健食規字」，兩者都不能直接當保健功效）。
+    # approved_health_claim_categories 是官方核准的保健功效「類別」清單；
+    # approved_health_claim_text 是官方核准的完整宣稱原文，兩者分開呈現，
+    # 不得由 AI 擴寫或互相混用。查無資料時保持空值，交由畫面隱藏對應區塊。
+    approved_health_claim_categories = _dedupe_list(found_product.get("approved_health_claim_categories"))
+    approved_health_claim_text = str(found_product.get("approved_health_claim_text") or "").strip()
 
     # 成分的一般作用：只能來自受控成分對照表（ingredient_glossary.py）的
     # plain_description，沒有可信說明的成分不會出現在這份清單裡。
@@ -1570,9 +1889,10 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         ]
     )
 
-    # 健康食品許可證字號：只接受「衛部健食字……號」／「衛署健食字……號」格式，
-    # 一般登錄號、資料表流水號、stable_id 都不可以冒充健康食品許可證。
-    health_food_permit_number = _extract_health_food_permit_number(found_product.get("license_no"))
+    # 健康食品許可證字號：一律直接讀取 adapter 已經驗證過格式的欄位
+    # （只有「衛部/衛署健食(規)?字第…號」格式才會有值），不再自行從
+    # found_product["license_no"] 重新驗證一次，避免兩邊規則不同步。
+    health_food_permit_number = found_product.get("health_food_permit_number")
 
     # 成分名稱不得被誤植進「宣稱功效」：比對已驗證成分（含中文譯名）與使用者
     # 提及成分，命中的 claimed_effect 視為誤判，直接排除。
@@ -1599,20 +1919,22 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
     usage = label_info.get("usage") or ""
     warnings = _dedupe_list(label_info.get("warnings"))
 
-    # 是否辨識到商品（品牌或品名）跟「資料庫有沒有收錄」是兩件事，訊息不能混在一起講；
-    # confirmation_required 分支也需要這個值（見下方 candidate_products 的
-    # product_identified 用途），因此提到分支判斷之前先算好，避免重複計算。
+    # 是否辨識到商品（品牌或品名）跟「資料庫有沒有收錄」是兩件事，訊息不能混在一起講。
     product_identified = bool(
         found_product.get("product_name") or label_info.get("product_name")
         or found_product.get("brand_name") or label_info.get("brand_name")
     )
+    # 狀態 C／D 的分野：只有 product_retrieval_stage 精確確認為 "found" 時，
+    # 才可以說「已找到資料庫產品紀錄」；即使 AI 從使用者句子抽出品牌或產品
+    # 名稱（product_identified 為真），只要 retrieval 不是 found，就仍屬於
+    # 狀態 D（not_found），不可以顯示「已辨識產品」這種暗示已確認身分的措辭。
+    is_exact_found = product_stage.get("status") == "found"
 
-    # 同品牌近似產品候選（confirmation_required）：只有在既有嚴格查詢
-    # （product_retrieval_stage）查無資料時，才看呼叫端是否額外執行了同品牌
-    # 近似品名搜尋（product_similar_candidates_stage，只有 ingredient_query
-    # 會觸發，不影響其他意圖與既有查詢順序）。近似命中不得視為 found，也不得
-    # 套用候選的成分／功效／用法（verified_ingredients／ingredients 在這個分支
-    # 一定是空的，因為 found_product 本來就是空的）。
+    # 同品牌近似產品候選（confirmation_required，狀態 E）：只有在既有嚴格
+    # 查詢（product_retrieval_stage）查無資料時，才看呼叫端是否額外執行了
+    # 同品牌近似品名搜尋（product_similar_candidates_stage，只有
+    # ingredient_query 會觸發，不影響其他意圖與既有查詢順序）。近似命中不得
+    # 視為 found，也不得套用候選的成分／功效／用法。
     candidates_stage = pipeline_result.get("product_similar_candidates_stage") or {}
     match_status = None
     candidate_products: list[dict] = []
@@ -1621,10 +1943,17 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
     )
 
     if is_confirmation_required:
+        # 狀態 E：confirmation_required——有多個可能產品，確認前不顯示任何
+        # 成分、功效、用法或警語。
         match_status = "confirmation_required"
-        # 候選去重：相同健康食品許可證字號、或相同「正規化品名＋正規化申請商」
-        # 視為同一筆，避免同一產品因不同資料表／來源而重複出現在候選卡。
-        candidate_products = _dedupe_candidate_products(candidates_stage.get("candidates") or [])
+        # 候選去重：見 _dedupe_candidate_products()；用同一次嚴格查詢的
+        # 品名／品牌作為「與使用者查詢相似度」及「品牌是否相符」的比對基準。
+        query_info = product_stage.get("query") or {}
+        candidate_products = _dedupe_candidate_products(
+            candidates_stage.get("candidates") or [],
+            query_product_name=query_info.get("product_name"),
+            query_brand_name=query_info.get("brand_name"),
+        )
         for candidate in candidate_products:
             candidate["health_food_permit_number"] = _extract_health_food_permit_number(
                 _stable_id_identifier(candidate.get("stable_id") or "")
@@ -1642,18 +1971,25 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         recommendations = ["請點選候選產品確認，或提供更完整的品名／包裝照片。"]
     else:
         has_verified_ingredients = bool(verified_ingredients)
-        has_approved_claims = bool(approved_health_claims)
+        has_approved_claim_categories = bool(approved_health_claim_categories)
+        has_approved_claims = has_approved_claim_categories or bool(approved_health_claim_text)
 
-        # 狀態文字依「有沒有已驗證成分」「有沒有官方核准保健功效」動態決定，
-        # 不再由使用者自己的宣稱文字（effect_descriptions）驅動，避免在沒有
-        # 官方核准功效資料時仍宣稱「已整理出成分與功效資訊」。
+        # 狀態文字依「是否精確找到產品」「有沒有已驗證成分」「有沒有官方核准
+        # 保健功效」動態決定，不再由使用者自己的宣稱文字（effect_descriptions）
+        # 驅動，避免在沒有官方核准功效資料時仍宣稱「已整理出成分與功效資訊」。
         if has_verified_ingredients and has_approved_claims:
+            # 狀態 A：exact_found_with_ingredients_and_claim
             conclusion_emoji, conclusion_text = "🟢", "已為您整理出產品成分與官方核准保健功效。"
         elif has_verified_ingredients and not has_approved_claims:
+            # 狀態 B：exact_found_with_ingredients
             conclusion_emoji, conclusion_text = "🟢", "已找到產品成分資料；目前未取得官方核准保健功效資料。"
-        elif not has_verified_ingredients and product_identified:
-            conclusion_emoji, conclusion_text = "🟡", "已辨識產品，但目前未取得可驗證的成分資料。"
+        elif is_exact_found and not has_verified_ingredients:
+            # 狀態 C：exact_found_without_ingredients（只有 found_product
+            # 存在且身分已精確確認時才可以使用這個狀態）
+            conclusion_emoji, conclusion_text = "🟡", "已找到資料庫產品紀錄，但目前未取得可驗證的成分資料。"
         else:
+            # 狀態 D：not_found（retrieval 不是 found，即使 AI 抽出了品牌或
+            # 產品名稱，也仍屬於這個狀態，不得顯示「已辨識產品」）。
             conclusion_emoji, conclusion_text = "⚪", "目前查不到這項產品的可驗證成分資料。"
 
         summary_parts = []
@@ -1661,8 +1997,8 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
             summary_parts.append(f"這項產品的主要營養／機能成分包含{'、'.join(primary_nutrient_display[:2])}")
         elif has_verified_ingredients:
             summary_parts.append("這項產品已查到成分資料，但主要營養／機能成分仍待確認")
-        if has_approved_claims:
-            summary_parts.append(f"官方核准的保健功效為{approved_health_claims[0]}")
+        if has_approved_claim_categories:
+            summary_parts.append(f"官方核准的保健功效類別為{'、'.join(approved_health_claim_categories[:2])}")
         if not summary_parts:
             summary_parts.append("這次提供的資訊還不足以辨識出明確的成分或功效內容，建議提供更清楚的照片或描述")
         ai_summary = "，".join(summary_parts) + "。"
@@ -1677,16 +2013,27 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         else:
             key_points.append("本次未能辨識出明確的成分。")
         key_points.append(
-            f"官方核准保健功效：{approved_health_claims[0]}" if has_approved_claims else "目前未取得官方核准保健功效資料。"
+            f"官方核准保健功效類別：{'、'.join(approved_health_claim_categories[:3])}"
+            if has_approved_claim_categories
+            else "目前未取得官方核准保健功效資料。"
         )
-        if usage:
+        if usage and is_exact_found:
             key_points.append(f"使用方式：{_limit_text_local(usage, 40)}")
 
-        recommendations = (
-            ["建議依照產品標示的使用方式與建議攝取量食用，如有疑慮請諮詢藥師。"]
-            if has_verified_ingredients
-            else ["請拍攝包裝背面的原料／成分欄位，以便更準確查詢。"]
-        )
+        if has_verified_ingredients:
+            recommendations = ["建議依照產品標示的使用方式與建議攝取量食用，如有疑慮請諮詢藥師。"]
+        elif is_exact_found:
+            recommendations = ["已找到產品紀錄，但資料庫未收錄詳細成分，建議直接查看包裝上的成分標示，或洽詢廠商確認。"]
+        else:
+            recommendations = ["請拍攝包裝背面的原料／成分欄位，以便繼續查詢。"]
+
+    # 狀態 D（not_found）不顯示健康食品許可證／官方功效／成分一般作用／使用
+    # 方式／警語；這裡統一把 usage／warnings 在非精確確認狀態下清空，讓
+    # templates.py 不需要重複判斷 is_exact_found，也避免其他呼叫端不小心
+    # 漏掉這個規則。
+    if not is_exact_found:
+        usage = ""
+        warnings = []
 
     database_incomplete_note = None
     if product_identified and product_stage.get("status") != "found":
@@ -1723,7 +2070,8 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         "primary_nutrient_items": primary_nutrient_items,
         "other_formulation_items": other_formulation_items,
         "unclassified_ingredient_items": unclassified_ingredient_items,
-        "approved_health_claims": approved_health_claims,
+        "approved_health_claim_categories": approved_health_claim_categories,
+        "approved_health_claim_text": approved_health_claim_text,
         "ingredient_general_descriptions": ingredient_general_descriptions,
         "health_food_permit_number": health_food_permit_number,
     }

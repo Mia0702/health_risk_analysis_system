@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import re
 import time
 from datetime import datetime
 
@@ -19,6 +20,22 @@ from config.settings import (
 KNOWN_BRAND_ALIASES: list[set[str]] = [
     {"大研生醫", "大研生醫國際股份有限公司"},
 ]
+
+# 健康食品許可證字號格式：僅接受「衛部/衛署」+「健食字」或「健食規字」+「第…號」，
+# 一般食品登錄號、資料表流水號、stable_id 都不符合這個格式。
+# 比對前會先收攏所有空白（含全形空白），允許「第」與字號之間、字號與「號」
+# 之間有任意空白，例如「衛部健食字第 A00458 號」也視為合法格式。
+_HEALTH_FOOD_PERMIT_PATTERN = re.compile(r"^(衛部|衛署)健食(?:規)?字第[A-Za-z0-9\-]+號$")
+
+
+def _extract_health_food_permit_number(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip().replace("　", "")
+    text = re.sub(r"\s+", "", text)
+    if _HEALTH_FOOD_PERMIT_PATTERN.match(text):
+        return text
+    return None
 
 
 def _name_similarity(a: str | None, b: str | None) -> float:
@@ -191,24 +208,47 @@ class TfdaAdapter:
 
         cache_updated_at = self._cache_updated_at_label()
 
-        return [
-            {
-                "product_name": row.get("中文品名"),
-                "brand_name": row.get("申請商"),
-                "manufacturer": row.get("申請商"),
-                "license_no": row.get("許可證字號"),
-                "category": row.get("保健功效"),
-                "ingredients": self._split_short_list(row.get("保健功效相關成分")),
-                "warnings": self._split_by_lines(row.get("警語")),
-                "precautions": self._split_by_lines(row.get("注意事項")),
-                "claimed_effect_detail": row.get("保健功效宣稱"),
-                "certificate_status": row.get("證況"),
-                "source_url": row.get("網址"),
-                "source_table": "tfda_health_food_opendata",
-                "cache_updated_at": cache_updated_at,
-            }
-            for row in matches
-        ]
+        return [self._build_product_dict(row, cache_updated_at) for row in matches]
+
+    def _build_product_dict(self, row: dict, cache_updated_at: str | None) -> dict:
+        """統一的產品輸出欄位（見唯讀資料語意檢查結論）：
+        - health_food_permit_number：只接受「衛部/衛署健食(規)?字第…號」格式。
+        - permit_review_type：對應 TFDA 原始「類別」欄位（審查法源類別，例如
+          「衛署健食字」／「衛署健食規字」），不是保健功效。
+        - approved_health_claim_categories：對應「保健功效」，拆分＋去重，
+          只列出官方核准的保健功效類別本身，不擴寫。
+        - approved_health_claim_text：對應「保健功效宣稱」，保留官方原文，
+          不由 AI 改寫。
+        既有欄位（category／claimed_effect_detail 等）維持不變，避免破壞
+        其他呼叫端。report_agent.py 不得再用 category 當作官方核准保健功效。
+        """
+        approved_categories = []
+        for item in self._split_short_list(row.get("保健功效")):
+            if item not in approved_categories:
+                approved_categories.append(item)
+
+        return {
+            "product_name": row.get("中文品名"),
+            "brand_name": row.get("申請商"),
+            "manufacturer": row.get("申請商"),
+            "license_no": row.get("許可證字號"),
+            "category": row.get("保健功效"),
+            "ingredients": self._split_short_list(row.get("保健功效相關成分")),
+            "warnings": self._split_by_lines(row.get("警語")),
+            "precautions": self._split_by_lines(row.get("注意事項")),
+            "claimed_effect_detail": row.get("保健功效宣稱"),
+            "certificate_status": row.get("證況"),
+            "source_url": row.get("網址"),
+            "source_table": "tfda_health_food_opendata",
+            "cache_updated_at": cache_updated_at,
+            "health_food_permit_number": _extract_health_food_permit_number(row.get("許可證字號")),
+            "permit_review_type": row.get("類別"),
+            "approved_health_claim_categories": approved_categories,
+            "approved_health_claim_text": (row.get("保健功效宣稱") or "").strip(),
+            "record_source": "tfda",
+            "matched_product_name": row.get("中文品名"),
+            "matched_applicant": row.get("申請商"),
+        }
 
     # -----------------------------------------------------------------
     # 同品牌近似品名候選搜尋（ingredient_query confirmation_required 流程專用）
@@ -264,19 +304,5 @@ class TfdaAdapter:
 
         for row in self._records:
             if row.get("許可證字號") == opaque_id:
-                return {
-                    "product_name": row.get("中文品名"),
-                    "brand_name": row.get("申請商"),
-                    "manufacturer": row.get("申請商"),
-                    "license_no": row.get("許可證字號"),
-                    "category": row.get("保健功效"),
-                    "ingredients": self._split_short_list(row.get("保健功效相關成分")),
-                    "warnings": self._split_by_lines(row.get("警語")),
-                    "precautions": self._split_by_lines(row.get("注意事項")),
-                    "claimed_effect_detail": row.get("保健功效宣稱"),
-                    "certificate_status": row.get("證況"),
-                    "source_url": row.get("網址"),
-                    "source_table": "tfda_health_food_opendata",
-                    "cache_updated_at": self._cache_updated_at_label(),
-                }
+                return self._build_product_dict(row, self._cache_updated_at_label())
         return None

@@ -2,6 +2,7 @@ from neo4j import GraphDatabase
 
 import difflib
 import os
+import re
 
 # 已知品牌別名（口語品牌 ↔ 官方登記全銜）。
 # 「大研生醫」↔「大研生醫國際股份有限公司」為真實案例：使用者口語只會說
@@ -9,6 +10,20 @@ import os
 KNOWN_BRAND_ALIASES: list[set[str]] = [
     {"大研生醫", "大研生醫國際股份有限公司"},
 ]
+
+# 健康食品許可證字號格式：與 supabase_adapter.py／tfda_adapter.py 的同名函式
+# 保持一致邏輯（本專案 adapter 之間不互相 import，是既有慣例）。
+_HEALTH_FOOD_PERMIT_PATTERN = re.compile(r"^(衛部|衛署)健食(?:規)?字第[A-Za-z0-9\-]+號$")
+
+
+def _extract_health_food_permit_number(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip().replace("　", "")
+    text = re.sub(r"\s+", "", text)
+    if _HEALTH_FOOD_PERMIT_PATTERN.match(text):
+        return text
+    return None
 
 
 def _name_similarity(a: str | None, b: str | None) -> float:
@@ -116,7 +131,7 @@ class Neo4jAdapter:
             if debug:
                 print(f"[DEBUG][Neo4jAdapter] find_product 候選 {len(candidates)} 筆（品名={product_name!r}, 品牌={brand_name!r}）")
 
-            return candidates[:max_results]
+            return [self._build_product_dict(node) for node in candidates[:max_results]]
 
         if brand_name:
             query = """
@@ -127,9 +142,48 @@ class Neo4jAdapter:
             """
             with self.driver.session() as session:
                 result = session.run(query, brand=brand_name, limit=max_results)
-                return [record["p"] for record in result]
+                nodes = [record["p"] for record in result]
+            return [self._build_product_dict(node) for node in nodes]
 
         return []
+
+    @staticmethod
+    def _build_product_dict(node) -> dict:
+        """把 Neo4j Product 節點統一整理成跟 Supabase／TFDA adapter 一致的
+        plain dict 格式（node 本身是 neo4j.graph.Node，不是 dict 的子類別；
+        report_agent.py 原本的 `isinstance(found_product, dict)` 防呆會把
+        Node 物件整個當成空字典丟棄，等同於 Neo4j 命中的資料完全遺失，
+        這裡統一轉成 dict 順便修正這個問題）。
+
+        重要：真實 Neo4j Product 節點的 category 屬性值只有「衛署健食字」
+        「衛署健食規字」這兩種（已用 `MATCH (p:Product) RETURN p.category`
+        對全部 561 筆節點驗證過），代表的是許可審查法源類別，不是保健功效，
+        因此對應到 permit_review_type，approved_health_claim_categories／
+        approved_health_claim_text 一律固定為空，除非未來 Neo4j 節點新增
+        名稱明確、來源可追溯的保健功效屬性，否則不得由這裡生成任何官方核准
+        功效資料。
+        """
+        name = node.get("name")
+        applicant = node.get("applicant")
+        license_no = node.get("license_no")
+        return {
+            "product_name": name,
+            "brand_name": applicant,
+            "manufacturer": applicant,
+            "license_no": license_no,
+            "ingredients": [],
+            "source_table": "neo4j_product_graph",
+            # 保留原始屬性名稱，避免破壞既有依賴這兩個 key 的呼叫端／測試。
+            "applicant": applicant,
+            "category": node.get("category"),
+            "health_food_permit_number": _extract_health_food_permit_number(license_no),
+            "permit_review_type": node.get("category"),
+            "approved_health_claim_categories": [],
+            "approved_health_claim_text": "",
+            "record_source": "neo4j",
+            "matched_product_name": name,
+            "matched_applicant": applicant,
+        }
 
     # -----------------------------------------------------------------
     # 同品牌近似品名候選搜尋（ingredient_query confirmation_required 流程專用）
@@ -202,4 +256,4 @@ class Neo4jAdapter:
         with self.driver.session() as session:
             result = session.run(query, license_no=opaque_id)
             rows = [record["p"] for record in result]
-        return rows[0] if rows else None
+        return self._build_product_dict(rows[0]) if rows else None

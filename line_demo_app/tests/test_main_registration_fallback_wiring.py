@@ -205,3 +205,136 @@ def test_not_found_after_fallback_still_shows_four_section_simplified_card():
     # 不合法」這種直接判定違法的斷言用語。
     assert "產品不合法" not in report["conclusion_text"]
     assert "不等於產品違法" in report["conclusion_text"]
+
+
+# ---------------------------------------------------------------------------
+# _attach_registration_tfda_verification：Supabase／Neo4j found 後才交叉核對
+# TFDA，不得只依 Supabase／Neo4j found 就宣稱官方登記資料。
+# ---------------------------------------------------------------------------
+
+
+def test_tfda_verification_skipped_when_not_found(monkeypatch):
+    called = {"count": 0}
+
+    def fake_find_product_by_stable_id(stable_id):
+        called["count"] += 1
+        return None
+
+    monkeypatch.setattr(main, "find_product_by_stable_id", fake_find_product_by_stable_id)
+
+    pipeline_result = {
+        "product_retrieval_stage": {"status": "not_found", "source": None, "product": None},
+    }
+    main._attach_registration_tfda_verification(pipeline_result)
+
+    assert called["count"] == 0
+    assert "registration_tfda_verification_stage" not in pipeline_result
+
+
+def test_tfda_verification_skipped_when_source_is_already_tfda(monkeypatch):
+    called = {"count": 0}
+
+    def fake_find_product_by_stable_id(stable_id):
+        called["count"] += 1
+        return None
+
+    monkeypatch.setattr(main, "find_product_by_stable_id", fake_find_product_by_stable_id)
+
+    pipeline_result = {
+        "product_retrieval_stage": {
+            "status": "found",
+            "source": "tfda",
+            "product": {"health_food_permit_number": "衛部健食字第A00458號"},
+        },
+    }
+    main._attach_registration_tfda_verification(pipeline_result)
+
+    assert called["count"] == 0
+    assert "registration_tfda_verification_stage" not in pipeline_result
+
+
+def test_tfda_verification_calls_stable_id_lookup_with_permit_number(monkeypatch):
+    captured = {}
+
+    def fake_find_product_by_stable_id(stable_id):
+        captured["stable_id"] = stable_id
+        return {"product_name": "雙鶴極品靈芝", "matched_product_name": "雙鶴極品靈芝"}
+
+    monkeypatch.setattr(main, "find_product_by_stable_id", fake_find_product_by_stable_id)
+
+    pipeline_result = {
+        "product_retrieval_stage": {
+            "status": "found",
+            "source": "supabase",
+            "product": {
+                "product_name": "雙鶴極品靈芝",
+                "health_food_permit_number": "衛署健食字第A00003號",
+            },
+        },
+    }
+    main._attach_registration_tfda_verification(pipeline_result)
+
+    assert captured["stable_id"] == "tfda:衛署健食字第A00003號"
+    stage = pipeline_result["registration_tfda_verification_stage"]
+    assert stage["status"] == "found"
+    assert stage["tfda_product"]["product_name"] == "雙鶴極品靈芝"
+
+
+def test_tfda_verification_no_permit_number_does_not_call_lookup(monkeypatch):
+    called = {"count": 0}
+
+    def fake_find_product_by_stable_id(stable_id):
+        called["count"] += 1
+        return None
+
+    monkeypatch.setattr(main, "find_product_by_stable_id", fake_find_product_by_stable_id)
+
+    pipeline_result = {
+        "product_retrieval_stage": {
+            "status": "found",
+            "source": "supabase",
+            "product": {"product_name": "一般食品", "health_food_permit_number": None},
+        },
+    }
+    main._attach_registration_tfda_verification(pipeline_result)
+
+    assert called["count"] == 0
+    assert pipeline_result["registration_tfda_verification_stage"]["status"] == "no_permit_number"
+
+
+def test_build_outgoing_message_only_attaches_tfda_verification_for_registration_query(monkeypatch):
+    """規則：不修改其他意圖——即使 pipeline 是 supabase found，effect_query 也
+    不可以觸發 registration_query 專用的 TFDA 交叉核對。
+    """
+    called = {"count": 0}
+
+    def fake_find_product_by_stable_id(stable_id):
+        called["count"] += 1
+        return None
+
+    monkeypatch.setattr(main, "find_product_by_stable_id", fake_find_product_by_stable_id)
+
+    def fake_find_similar_brand_candidates(**kwargs):
+        return {"status": "not_found", "source": None, "candidates": []}
+
+    monkeypatch.setattr(main, "find_similar_brand_candidates", fake_find_similar_brand_candidates)
+
+    pipeline_result = {
+        "original_input": {"text": "雙鶴極品靈芝有登記合法嗎"},
+        "combined_semantic_result": {"entities": {}, "label_information": {}, "claims": []},
+        "product_retrieval_stage": {
+            "status": "found",
+            "source": "supabase",
+            "product": {
+                "product_name": "雙鶴極品靈芝",
+                "health_food_permit_number": "衛署健食字第A00003號",
+            },
+            "attempted_sources": ["supabase"],
+        },
+    }
+
+    main._build_outgoing_message(pipeline_result, "effect_query")
+    assert called["count"] == 0
+
+    main._build_outgoing_message(pipeline_result, "registration_query")
+    assert called["count"] == 1

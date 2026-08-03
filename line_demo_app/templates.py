@@ -608,7 +608,10 @@ def build_registration_flex(report: dict) -> dict:
         {"type": "text", "text": f"{conclusion_emoji} {conclusion_text}", "weight": "bold", "size": "lg", "wrap": True, "color": "#202124"},
     ]
     if result_detail:
-        result_contents.append({"type": "text", "text": _limit_text(result_detail, 200), "wrap": True, "size": "md", "color": "#3C4043"})
+        # result_detail 現在可能是多行文字（查到的產品／申請商／健康食品
+        # 許可證／驗證來源，見規則「registration_query 卡片必須顯示命中
+        # 身分」），限制長度放寬避免被截斷。
+        result_contents.append({"type": "text", "text": _limit_text(result_detail, 400), "wrap": True, "size": "md", "color": "#3C4043"})
 
     body_contents = [
         {
@@ -668,7 +671,8 @@ def build_registration_flex(report: dict) -> dict:
 
     return _build_bubble(
         header_title="健康食品許可證查詢",
-        header_subtitle="TFDA 等公開資料查詢結果｜本系統非政府官方服務",
+        # 副標題避免過長被截斷，縮短為固定格式。
+        header_subtitle="公開資料查詢結果｜非政府官方服務",
         header_color=status_color,
         body_contents=body_contents,
     )
@@ -794,7 +798,11 @@ def build_ingredient_flex(report: dict) -> dict:
     # 「本次未能辨識出...」這類預設空值文字。
     raw_claimed_effects = report.get("claimed_effects") or []
     raw_warnings = report.get("warnings") or []
-    approved_health_claims = report.get("approved_health_claims") or []
+    # 官方核准保健功效類別（approved_health_claim_categories）與官方核准宣稱
+    # 完整原文（approved_health_claim_text）必須分開顯示，不得合併成一個欄位、
+    # 也不得由 AI 互相擴寫。
+    approved_health_claim_categories = report.get("approved_health_claim_categories") or []
+    approved_health_claim_text = report.get("approved_health_claim_text") or ""
     ingredient_general_descriptions = report.get("ingredient_general_descriptions") or []
     usage = report.get("usage") or ""
     database_incomplete_note = report.get("database_incomplete_note")
@@ -883,12 +891,21 @@ def build_ingredient_flex(report: dict) -> dict:
             }
         )
 
-    if approved_health_claims:
-        # 官方核准保健功效：只能來自精確產品紀錄本身的健康食品許可資料，
-        # 沒有資料時整個區塊隱藏，不得由成分推測。
+    if approved_health_claim_categories:
+        # 官方核准保健功效類別：只能來自精確產品紀錄本身的健康食品許可資料
+        # （approved_health_claim_categories），沒有資料時整個區塊隱藏，
+        # 不得由成分推測，也不得自行擴寫成完整功效描述。
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(
-            _section("官方核准保健功效", _limited_items(approved_health_claims, 5, ""), "#188038")
+            _section("官方核准保健功效類別", _limited_items(approved_health_claim_categories, 5, ""), "#188038")
+        )
+
+    if approved_health_claim_text:
+        # 官方核准宣稱：顯示官方原文（或合理長度節錄），不得由 AI 重寫成
+        # 治療效果；approved_health_claim_categories 與這裡完全分開呈現。
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            _section("官方核准宣稱", [_limit_text(approved_health_claim_text, 300)], "#188038")
         )
 
     if ingredient_general_descriptions:
@@ -923,9 +940,14 @@ def build_ingredient_flex(report: dict) -> dict:
             {"type": "text", "text": _limit_text(report.get("note", ""), 420), "wrap": True, "size": "xs", "color": "#5F6368"}
         )
 
+    # 狀態 D（not_found）用專屬的副標題，不可以沿用「AI 成分與功效摘要」這種
+    # 暗示已經整理出資訊的措辭；狀態 A／B／C（is_verified_match 為真）維持
+    # 原本的副標題。
+    header_subtitle = "AI 成分與功效摘要" if is_verified_match else "目前查不到可驗證的產品資料"
+
     return _build_bubble(
         header_title="成分／功效查詢",
-        header_subtitle="AI 成分與功效摘要",
+        header_subtitle=header_subtitle,
         header_color="#188038",
         body_contents=body_contents,
     )

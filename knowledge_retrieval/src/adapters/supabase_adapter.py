@@ -3,6 +3,7 @@ from __future__ import annotations
 import difflib
 import html
 import os
+import re
 
 from supabase import create_client, Client
 
@@ -12,6 +13,74 @@ from supabase import create_client, Client
 KNOWN_BRAND_ALIASES: list[set[str]] = [
     {"大研生醫", "大研生醫國際股份有限公司"},
 ]
+
+# 健康食品許可證字號格式：僅接受「衛部/衛署」+「健食字」或「健食規字」+「第…號」。
+# 與 tfda_adapter.py 的同名函式保持一致邏輯（本專案 adapter 之間不互相 import，
+# 是既有慣例），比對前先收攏所有空白（含全形空白）。
+_HEALTH_FOOD_PERMIT_PATTERN = re.compile(r"^(衛部|衛署)健食(?:規)?字第[A-Za-z0-9\-]+號$")
+
+
+def _extract_health_food_permit_number(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip().replace("　", "")
+    text = re.sub(r"\s+", "", text)
+    if _HEALTH_FOOD_PERMIT_PATTERN.match(text):
+        return text
+    return None
+
+
+# 受控的官方保健功效類別白名單（依台灣現行健康食品規格標準／個案審查認可的保健
+# 功效項目）。info_health_food.category 欄位可能是「調節血脂, 魚油（規格標準）
+# -調節血脂」這種混雜成分／規格標準說明的複合字串，只能從中抽取這份白名單裡的
+# 類別名稱，不可以把「魚油」「紅麴」「膠囊」「規格標準」「健康食品」等詞誤判為
+# 功效。依字串長度由長到短排序，確保「調節血脂功能」不會被較短的「調節血脂」
+# 搶先命中而重複列出兩筆。
+_APPROVED_HEALTH_CLAIM_CATEGORY_WHITELIST: list[str] = sorted(
+    {
+        "調節血脂",
+        "調節血脂功能",
+        "調節血糖",
+        "免疫調節",
+        "胃腸功能改善",
+        "護肝",
+        "延緩衰老功能",
+        "骨質保健",
+        "牙齒保健",
+        "抗疲勞",
+        "不易形成體脂肪",
+    },
+    key=len,
+    reverse=True,
+)
+
+
+def extract_approved_health_claim_categories(raw_category) -> list[str]:
+    """從 Supabase info_health_food.category 這種可能混雜成分／規格標準說明的
+    複合字串中，只抽取受控白名單裡的官方保健功效類別名稱。
+
+    規則：
+    - 以逗號（全形／半形）、頓號分隔成片段，逐片段比對。
+    - 每個片段只取「最長且有命中」的一個白名單項目（避免「調節血脂」與
+      「調節血脂功能」同時出現，只保留較精確的那一個）。
+    - 結果依出現順序去重。
+    - 無法從白名單可靠比對到任何項目時，回傳空陣列，不可以自行猜測。
+    """
+    if not raw_category or not isinstance(raw_category, str):
+        return []
+
+    segments = re.split(r"[,，、]", raw_category)
+    matched: list[str] = []
+    for segment in segments:
+        segment = segment.strip()
+        if not segment:
+            continue
+        for candidate in _APPROVED_HEALTH_CLAIM_CATEGORY_WHITELIST:
+            if candidate in segment:
+                if candidate not in matched:
+                    matched.append(candidate)
+                break
+    return matched
 
 
 def _name_similarity(a: str | None, b: str | None) -> float:
@@ -140,18 +209,35 @@ class SupabaseAdapter:
         rows = rows[:max_results]
         if debug:
             print(f"[DEBUG][SupabaseAdapter] info_health_food matches: {len(rows)}")
-        return [
-            {
-                "product_name": row.get("product_name"),
-                "brand_name": row.get("brand"),
-                "manufacturer": row.get("company"),
-                "license_no": row.get("license_no"),
-                "category": row.get("category"),
-                "ingredients": [],
-                "source_table": "info_health_food",
-            }
-            for row in rows
-        ]
+        return [self._build_info_health_food_product_dict(row) for row in rows]
+
+    @staticmethod
+    def _build_info_health_food_product_dict(row: dict) -> dict:
+        """info_health_food 資料表的統一產品輸出欄位。
+
+        category 欄位可能是「調節血脂, 魚油（規格標準）-調節血脂」這種混雜
+        成分／規格標準說明的複合字串，approved_health_claim_categories 必須
+        透過 extract_approved_health_claim_categories() 這個受控清理函式抽取，
+        不可以直接把整段 category 當作官方核准保健功效。這張表沒有獨立的
+        「保健功效宣稱」完整文字欄位，因此 approved_health_claim_text 固定
+        為空字串，不可以自行生成。
+        """
+        return {
+            "product_name": row.get("product_name"),
+            "brand_name": row.get("brand"),
+            "manufacturer": row.get("company"),
+            "license_no": row.get("license_no"),
+            "category": row.get("category"),
+            "ingredients": [],
+            "source_table": "info_health_food",
+            "health_food_permit_number": _extract_health_food_permit_number(row.get("license_no")),
+            "permit_review_type": None,
+            "approved_health_claim_categories": extract_approved_health_claim_categories(row.get("category")),
+            "approved_health_claim_text": "",
+            "record_source": "supabase",
+            "matched_product_name": row.get("product_name"),
+            "matched_applicant": row.get("brand") or row.get("company"),
+        }
 
     def _search_food_registration(
         self,
@@ -188,23 +274,37 @@ class SupabaseAdapter:
 
         products = []
         for row in rows:
-            raw_ingredients = row.get("ingredients") or ""
-            ingredient_list = [
-                html.unescape(item.strip())
-                for item in raw_ingredients.split(";;")
-                if item.strip()
-            ]
-            products.append(
-                {
-                    "product_name": row.get("product_name_zh") or row.get("product_name_en"),
-                    "brand_name": row.get("applicant_name"),
-                    "manufacturer": row.get("applicant_name"),
-                    "license_no": row.get(id_column),
-                    "ingredients": ingredient_list,
-                    "source_table": table_name,
-                }
-            )
+            products.append(self._build_food_registration_product_dict(row, table_name, id_column))
         return products
+
+    @staticmethod
+    def _build_food_registration_product_dict(row: dict, table_name: str, id_column: str) -> dict:
+        """food_registration_records_23/24 是一般食品登記，不是健康食品許可證，
+        approval_no／registration_no 一律不符合健康食品許可證格式（由
+        _extract_health_food_permit_number() 驗證後自然回傳 None，不需要另外
+        寫死），也沒有官方核准保健功效資料。
+        """
+        raw_ingredients = row.get("ingredients") or ""
+        ingredient_list = [
+            html.unescape(item.strip())
+            for item in raw_ingredients.split(";;")
+            if item.strip()
+        ]
+        return {
+            "product_name": row.get("product_name_zh") or row.get("product_name_en"),
+            "brand_name": row.get("applicant_name"),
+            "manufacturer": row.get("applicant_name"),
+            "license_no": row.get(id_column),
+            "ingredients": ingredient_list,
+            "source_table": table_name,
+            "health_food_permit_number": _extract_health_food_permit_number(row.get(id_column)),
+            "permit_review_type": None,
+            "approved_health_claim_categories": [],
+            "approved_health_claim_text": "",
+            "record_source": "supabase",
+            "matched_product_name": row.get("product_name_zh") or row.get("product_name_en"),
+            "matched_applicant": row.get("applicant_name"),
+        }
 
     def find_product(
         self,
@@ -335,16 +435,7 @@ class SupabaseAdapter:
             rows = self.client.table("info_health_food").select("*").eq("license_no", id_value).limit(1).execute().data or []
             if not rows:
                 return None
-            row = rows[0]
-            return {
-                "product_name": row.get("product_name"),
-                "brand_name": row.get("brand"),
-                "manufacturer": row.get("company"),
-                "license_no": row.get("license_no"),
-                "category": row.get("category"),
-                "ingredients": [],
-                "source_table": "info_health_food",
-            }
+            return self._build_info_health_food_product_dict(rows[0])
 
         id_column = "approval_no" if table_name == "food_registration_records_23" else "registration_no"
         if table_name not in ("food_registration_records_23", "food_registration_records_24"):
@@ -352,14 +443,4 @@ class SupabaseAdapter:
         rows = self.client.table(table_name).select("*").eq(id_column, id_value).limit(1).execute().data or []
         if not rows:
             return None
-        row = rows[0]
-        raw_ingredients = row.get("ingredients") or ""
-        ingredient_list = [html.unescape(item.strip()) for item in raw_ingredients.split(";;") if item.strip()]
-        return {
-            "product_name": row.get("product_name_zh") or row.get("product_name_en"),
-            "brand_name": row.get("applicant_name"),
-            "manufacturer": row.get("applicant_name"),
-            "license_no": row.get(id_column),
-            "ingredients": ingredient_list,
-            "source_table": table_name,
-        }
+        return self._build_food_registration_product_dict(rows[0], table_name, id_column)

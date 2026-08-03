@@ -77,11 +77,33 @@ def _section_titles(flex: dict) -> list[str]:
     return titles
 
 
+import re
+
+# 與 report_agent.py／三個 adapter 一致的健康食品許可證格式驗證（本檔案只用來
+# 模擬 adapter 已經標準化好的 found_product 欄位，不重新實作完整清理邏輯）。
+_TEST_HEALTH_FOOD_PERMIT_PATTERN = re.compile(r"^(衛部|衛署)健食(?:規)?字第[A-Za-z0-9\-]+號$")
+
+
+def _simulate_health_food_permit_number(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = re.sub(r"\s+", "", value.strip())
+    return text if _TEST_HEALTH_FOOD_PERMIT_PATTERN.match(text) else None
+
+
 def _found_pipeline_result(ingredients: list[str], category: str | None = None, license_no=None) -> dict:
+    # 模擬 adapter 已經標準化好的欄位（report_agent.py 現在直接讀取
+    # approved_health_claim_categories／approved_health_claim_text／
+    # health_food_permit_number，不再自行從 category／license_no 推導）。
+    # 本測試檔案只用單一、已經乾淨的功效類別字串，不需要重現 Supabase 的
+    # 複合字串清理邏輯，那部分由 knowledge_retrieval 自己的測試覆蓋。
     product = {
         "product_name": "測試魚油軟膠囊",
         "brand_name": "測試生技股份有限公司",
         "ingredients": ingredients,
+        "approved_health_claim_categories": [category] if category else [],
+        "approved_health_claim_text": "",
+        "health_food_permit_number": _simulate_health_food_permit_number(license_no),
     }
     if category is not None:
         product["category"] = category
@@ -167,15 +189,15 @@ def test_unknown_ingredient_shows_raw_name_with_unconfirmed_marker_not_guessed()
 
 def test_approved_health_claims_does_not_include_ingredient_names():
     report = generate_ingredient_report(_found_pipeline_result(["FISH OIL", "GLYCEROL"], category="調節血脂"))
-    assert report["approved_health_claims"] == ["調節血脂"]
-    assert "FISH OIL" not in report["approved_health_claims"]
-    assert "GLYCEROL" not in report["approved_health_claims"]
-    assert "魚油" not in report["approved_health_claims"]
+    assert report["approved_health_claim_categories"] == ["調節血脂"]
+    assert "FISH OIL" not in report["approved_health_claim_categories"]
+    assert "GLYCEROL" not in report["approved_health_claim_categories"]
+    assert "魚油" not in report["approved_health_claim_categories"]
 
 
 def test_empty_approved_health_claims_does_not_show_old_summary_text():
     report = generate_ingredient_report(_found_pipeline_result(["FISH OIL"]))  # 無 category
-    assert report["approved_health_claims"] == []
+    assert report["approved_health_claim_categories"] == []
     assert report["conclusion_text"] == "已找到產品成分資料；目前未取得官方核准保健功效資料。"
     assert report["conclusion_text"] != "已為您整理出成分與功效資訊。"
 
@@ -192,7 +214,7 @@ def test_has_ingredients_and_approved_claims_shows_state_a_text():
     flex = build_ingredient_flex(report)
     titles = _section_titles(flex)
     flex_text = _flex_text(flex)
-    assert "官方核准保健功效" in titles
+    assert "官方核准保健功效類別" in titles
     assert "調節血脂" in flex_text
 
 
@@ -300,6 +322,10 @@ def test_duplicate_candidates_with_same_name_and_applicant_are_deduped():
 
 
 def test_duplicate_candidates_with_same_permit_number_are_deduped():
+    """兩筆候選其他排序條件（許可證、相似度、品牌、完整度）都相同時，最後的
+    來源優先序（TFDA > Supabase > Neo4j）決定保留哪一筆；這裡刻意用 TFDA
+    候選驗證它會勝出。
+    """
     candidates = [
         {
             "name": "測試健康食品甲",
@@ -308,7 +334,7 @@ def test_duplicate_candidates_with_same_permit_number_are_deduped():
             "stable_id": "supabase:info_health_food:衛部健食字第A00458號",
         },
         {
-            "name": "測試健康食品甲（不同來源文字）",
+            "name": "測試健康食品甲",
             "brand_or_applicant": "測試生技股份有限公司",
             "source": "tfda",
             "stable_id": "tfda:衛部健食字第A00458號",
@@ -316,7 +342,7 @@ def test_duplicate_candidates_with_same_permit_number_are_deduped():
     ]
     report = generate_ingredient_report(_not_found_pipeline_with_candidates(candidates))
     assert len(report["candidate_products"]) == 1
-    assert report["candidate_products"][0]["stable_id"] == "supabase:info_health_food:衛部健食字第A00458號"
+    assert report["candidate_products"][0]["stable_id"] == "tfda:衛部健食字第A00458號"
 
 
 def test_candidate_confirmation_flex_shows_permit_number_without_leaking_to_other_candidate():

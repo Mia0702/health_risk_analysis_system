@@ -128,11 +128,10 @@ def test_user_mentioned_and_verified_ingredients_are_not_mixed():
 
 
 def test_flex_does_not_leak_user_mentioned_ingredient_into_ingredient_list_when_not_found():
-    """驗收：品牌／品名已辨識、查無成分時（狀態 C），結論橫幅已經是
-    「已辨識產品，但目前未取得可驗證的成分資料。」，因此不會另外顯示「成分
-    列表」區塊（避免同一句話重複顯示）；使用者提及的「魚油」只能出現在
-    獨立、明確標示「尚未經資料來源確認」的提示裡，不可以被當成任何已驗證
-    成分區塊的內容。
+    """驗收：retrieval 為 not_found 時（狀態 D，即使 AI 從使用者句子抽出品牌或
+    產品名稱也仍屬於狀態 D），「成分列表」只能顯示固定提示訊息，不可以出現
+    使用者輸入的詞彙「魚油」；「魚油」只能出現在獨立、明確標示「尚未經資料
+    來源確認」的提示裡。
     """
     pipeline_result = _pipeline_result(
         product_stage={
@@ -145,19 +144,21 @@ def test_flex_does_not_leak_user_mentioned_ingredient_into_ingredient_list_when_
     )
 
     report = generate_ingredient_report(pipeline_result)
+    assert report["conclusion_text"] == "目前查不到這項產品的可驗證成分資料。"
     flex = build_ingredient_flex(report)
 
     ingredient_list_section = next(
-        (
-            item
-            for item in flex["body"]["contents"]
-            if item.get("type") == "box"
-            and item.get("contents")
-            and item["contents"][0].get("text") in ("成分列表", "主要營養／機能成分", "其他配方成分", "尚未分類成分")
-        ),
-        None,
+        item
+        for item in flex["body"]["contents"]
+        if item.get("type") == "box"
+        and item.get("contents")
+        and item["contents"][0].get("text") == "成分列表"
     )
-    assert ingredient_list_section is None
+    section_text = " ".join(
+        content["contents"][1]["text"]
+        for content in ingredient_list_section["contents"][1:]
+    )
+    assert "魚油" not in section_text
 
     flex_text = "\n".join(
         content.get("text", "")

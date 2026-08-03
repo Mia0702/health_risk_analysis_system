@@ -24,6 +24,7 @@ from report_agent import (
     generate_category_recommendation_report,
     generate_safety_query_report,
     derive_registration_fallback_product_query,
+    classify_registration_fallback_match,
     is_pipeline_failed,
     build_failure_notice,
 )
@@ -199,30 +200,126 @@ def _attach_similar_brand_candidates(pipeline_result: dict) -> None:
 
 
 def _attach_registration_fallback_retrieval(pipeline_result: dict) -> None:
-    """registration_query 專用：語意萃取沒有辨識出品牌／品名，導致既有查詢流程
-    直接 skipped（三個來源都沒有被嘗試）時，改用原始問句移除查詢語氣詞彙後
-    剩下的文字，再試一次既有的 Supabase→Neo4j→TFDA 查詢流程。
+    """registration_query 專用：既有嚴格結構化查詢（strict structured search，
+    使用語意萃取的 brand_name／product_name）沒有結果時（status 為 skipped，
+    完全沒辨識出品牌／品名；或 not_found，即使有 brand_name／product_name也
+    查無資料，例如 GPT 把「雙鶴極品靈芝」拆成 brand_name="雙鶴"、
+    product_name="極品靈芝"，導致嚴格品牌檢查誤判 not_found)，改用原始問句
+    移除查詢語氣詞彙後剩下的完整文字，再試一次既有的 Supabase→Neo4j→TFDA
+    查詢流程（brand_name 固定為 None，fallback 階段不得用猜測出來的品牌硬性
+    排除任何候選）。
 
-    只在 product_retrieval_stage.status == "skipped" 時才會觸發，不影響已經有
-    結果（found／not_found／unavailable）的既有查詢狀態；只有呼叫端明確判斷是
-    registration_query 時才會呼叫這個函式，不影響其他意圖；固定把剩餘文字整段
-    當作 product_name 查詢（brand_name 維持 None），不自行拆解或捏造品牌。
+    只在 product_retrieval_stage.status 為 skipped 或 not_found 時才會觸發，
+    不影響已經 found 的既有查詢狀態；只有呼叫端明確判斷是 registration_query
+    時才會呼叫這個函式，不影響其他意圖；固定把剩餘文字整段當作 product_name
+    查詢，不自行拆解或捏造品牌。
+
+    重新查詢後，用 classify_registration_fallback_match() 判斷是不是「唯一且
+    完整品名精確相符」的候選：
+    - "exact"：改寫 product_retrieval_stage 為 found，沿用該候選，讓既有的
+      _attach_registration_tfda_verification() 繼續依許可證字號交叉核對
+      TFDA（本函式不做任何官方核可判斷，只負責提供候選）。
+    - "ambiguous"：不得自行擇一，也不得改成 found（避免誤觸發 TFDA 交叉
+      核對），維持原本 product_retrieval_stage，改由 generate_registration_report()
+      依 registration_fallback_stage.match_kind 直接回 confirmation_required。
+    - "none"：維持既有行為，直接採用這次重新查詢的原始結果（通常是
+      not_found）。
     """
     product_stage = pipeline_result.get("product_retrieval_stage") or {}
-    if product_stage.get("status") != "skipped":
+    if product_stage.get("status") not in ("skipped", "not_found"):
         return
+
+    original_query = product_stage.get("query") or {}
+    extracted_brand_name = original_query.get("brand_name")
+    extracted_product_name = original_query.get("product_name")
 
     fallback_query = derive_registration_fallback_product_query(pipeline_result)
     if not fallback_query:
         return
 
     try:
-        pipeline_result["product_retrieval_stage"] = run_product_retrieval(
-            brand_name=None, product_name=fallback_query
-        )
+        retrieval_result = run_product_retrieval(brand_name=None, product_name=fallback_query)
     except Exception as exc:
         print("registration_query fallback 查詢失敗：", exc)
         traceback.print_exc()
+        return
+
+    match_info = classify_registration_fallback_match(fallback_query, retrieval_result)
+    match_kind = match_info["match_kind"]
+
+    pipeline_result["registration_fallback_stage"] = {
+        "strategy": "full_name_fallback",
+        "fallback_product_query": fallback_query,
+        "match_kind": match_kind,
+        "extracted_brand_name": extracted_brand_name,
+        "extracted_product_name": extracted_product_name,
+    }
+
+    if match_kind == "exact":
+        matched_product = match_info["matched_product"]
+        pipeline_result["product_retrieval_stage"] = {
+            "status": "found",
+            "source": retrieval_result.get("source"),
+            "product": matched_product,
+            "candidates": [matched_product],
+            "query": {"brand_name": None, "product_name": fallback_query},
+            "attempted_sources": retrieval_result.get("attempted_sources") or [],
+        }
+    elif match_kind == "none":
+        pipeline_result["product_retrieval_stage"] = retrieval_result
+    # match_kind == "ambiguous"：刻意不覆蓋 product_retrieval_stage，讓
+    # generate_registration_report() 依 registration_fallback_stage 直接
+    # 回 confirmation_required，也讓既有 _attach_registration_tfda_verification()
+    # 因為 status 不是 found 而自然不會被觸發，不需要另外新增判斷。
+
+
+def _attach_registration_tfda_verification(pipeline_result: dict) -> None:
+    """registration_query 專用：Supabase／Neo4j 找到產品，但還不是 TFDA 直接
+    命中時，再以該產品的健康食品許可證字號向 TFDA 交叉核對身分，report_agent.py
+    的 generate_registration_report() 才能判斷能不能宣稱
+    「official_confirmed」（已在 TFDA 公開資料查到相符的健康食品許可紀錄）。
+
+    不得只依 Supabase／Neo4j found 就宣稱官方登記資料——這正是本次要修正的
+    問題（例如「雙鶴極品靈芝」畫面過去只依 Supabase found 產生結論，TFDA
+    從未被實際查詢過）。
+
+    重複使用既有的 find_product_by_stable_id()（postback 確認候選時已經在用
+    的同一個函式），用 "tfda:{許可證字號}" 組出 stable_id 查詢 TFDA，不需要
+    新增任何資料來源，也不改變 stable_id／postback 格式。
+    """
+    product_stage = pipeline_result.get("product_retrieval_stage") or {}
+    if product_stage.get("status") != "found":
+        return
+    if product_stage.get("source") == "tfda":
+        return  # TFDA 已經直接命中，不需要再交叉核對
+
+    found_product = product_stage.get("product")
+    found_product = found_product if isinstance(found_product, dict) else {}
+    permit_number = found_product.get("health_food_permit_number")
+    if not permit_number:
+        pipeline_result["registration_tfda_verification_stage"] = {"status": "no_permit_number"}
+        return
+
+    try:
+        tfda_product = find_product_by_stable_id(f"tfda:{permit_number}")
+    except Exception as exc:
+        print("registration_query TFDA 交叉核對失敗：", exc)
+        traceback.print_exc()
+        pipeline_result["registration_tfda_verification_stage"] = {"status": "lookup_failed"}
+        return
+
+    if not tfda_product:
+        pipeline_result["registration_tfda_verification_stage"] = {
+            "status": "not_found_in_tfda",
+            "permit_number": permit_number,
+        }
+        return
+
+    pipeline_result["registration_tfda_verification_stage"] = {
+        "status": "found",
+        "permit_number": permit_number,
+        "tfda_product": tfda_product,
+    }
 
 
 def _build_outgoing_message(pipeline_result: dict, intent: str) -> tuple:
@@ -239,6 +336,7 @@ def _build_outgoing_message(pipeline_result: dict, intent: str) -> tuple:
         _attach_similar_brand_candidates(pipeline_result)
     elif intent == "registration_query":
         _attach_registration_fallback_retrieval(pipeline_result)
+        _attach_registration_tfda_verification(pipeline_result)
 
     report_fn, flex_fn, alt_text = REPORT_BUILDERS.get(intent, REPORT_BUILDERS["general"])
     report = report_fn(pipeline_result)

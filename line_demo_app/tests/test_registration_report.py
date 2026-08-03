@@ -290,10 +290,8 @@ def test_all_three_connected_no_match_keeps_original_message():
             }
         )
     )
-    assert report["conclusion_text"] == (
-        "目前未查到此產品的健康食品許可證，因此無法確認它是經官方核准的健康食品；"
-        "但這不等於產品違法，它也可能屬於一般食品。"
-    )
+    assert report["conclusion_text"] == "目前未查到此產品的健康食品許可證。這不等於產品違法，它也可能屬於一般食品。"
+    assert report["registration_verification_status"] == "not_found"
     _assert_does_not_assert_illegality(report)
 
 
