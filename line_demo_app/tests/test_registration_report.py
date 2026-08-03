@@ -26,13 +26,23 @@ BANNED_PHRASES = [
     "無法查詢 TFDA",
     "尚未串接 TFDA",
     "尚未串接TFDA",
-    "違法",
-    "不合法",
-    "非法",
     "即時官網查證",
     "即時查詢官網",
     "未偵測到明確字號文字",
 ]
+
+# 「違法」「不合法」「非法」不能再列為全面禁用的裸字串：查無健康食品許可證的
+# 新版必要文字（見 test_registration_not_found_conclusion.py）明確要求誠實
+# 提醒使用者「這不等於產品違法」，這是安全、正確的用法；真正要防止的是
+# 直接斷言「產品不合法／產品違法」這種違反規則 9 的錯誤判定，改用下面這個
+# 更精準的檢查函式取代粗暴的substring 全面禁用。
+DIRECT_ILLEGALITY_ASSERTIONS = ["產品不合法", "已違法", "這項產品違法", "屬於違法產品"]
+
+
+def _assert_does_not_assert_illegality(value) -> None:
+    full_text = "\n".join(_all_strings(value))
+    for phrase in DIRECT_ILLEGALITY_ASSERTIONS:
+        assert phrase not in full_text, f"不可以直接斷言產品違法：{phrase!r}"
 
 
 def _all_strings(value) -> list[str]:
@@ -280,7 +290,11 @@ def test_all_three_connected_no_match_keeps_original_message():
             }
         )
     )
-    assert report["conclusion_text"] == "目前未查到相符的健康食品許可證紀錄，無法確認其具有健康食品核可。"
+    assert report["conclusion_text"] == (
+        "目前未查到此產品的健康食品許可證，因此無法確認它是經官方核准的健康食品；"
+        "但這不等於產品違法，它也可能屬於一般食品。"
+    )
+    _assert_does_not_assert_illegality(report)
 
 
 def test_unavailable_status_does_not_say_never_integrated():

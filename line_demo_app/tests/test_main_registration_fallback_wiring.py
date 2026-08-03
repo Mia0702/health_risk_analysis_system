@@ -200,4 +200,8 @@ def test_not_found_after_fallback_still_shows_four_section_simplified_card():
     titles = _section_titles(flex)
 
     assert titles == ["查詢結果", "查詢範圍", "建議下一步", "資料來源"]
-    assert "違法" not in report["conclusion_text"]
+    # 查無健康食品許可證不等於「產品違法」，但可以誠實提醒使用者「不等於產品
+    # 違法」這件事本身（新版查無文字明確加上這句安心提醒），不可以出現「產品
+    # 不合法」這種直接判定違法的斷言用語。
+    assert "產品不合法" not in report["conclusion_text"]
+    assert "不等於產品違法" in report["conclusion_text"]

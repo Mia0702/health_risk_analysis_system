@@ -178,14 +178,18 @@ def test_empty_active_ingredients_and_warnings_hide_sections_without_placeholder
 
 
 def test_no_result_no_candidate_only_shows_ingredient_list_section():
-    """整體驗收：無結果、無候選時，只剩「成分列表」這個內容區塊（加上共用的
-    摘要／重點／建議與資料來源說明），不出現宣稱功效／使用方式／主要成分／警語。
+    """整體驗收：無結果、無候選時，結論橫幅已經是「已辨識產品，但目前未取得
+    可驗證的成分資料。」，因此不會再另外用「成分列表」區塊重複顯示同一句話
+    （避免同一訊息出現兩次），也不出現宣稱功效／使用方式／主要成分／警語。
     """
     report = generate_ingredient_report(_no_result_no_candidate_pipeline_result())
+    assert NO_VERIFIED_INGREDIENTS_MESSAGE in report["conclusion_text"]
+
     flex = build_ingredient_flex(report)
     titles = _section_titles(flex)
 
-    assert "成分列表" in titles
+    assert "成分列表" not in titles
+    assert "主要營養／機能成分" not in titles
     assert "宣稱功效" not in titles
     assert "主要成分" not in titles
     assert "警語" not in titles
@@ -261,7 +265,7 @@ def test_found_case_still_shows_verified_ingredients_effects_and_usage():
     flex_text = _flex_text(flex)
     titles = _section_titles(flex)
 
-    assert "成分列表" in titles
+    assert "主要營養／機能成分" in titles
     assert "EPA" in flex_text and "DHA" in flex_text
     assert "宣稱功效" in titles
     assert "有助於降低血中三酸甘油酯" in flex_text

@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import re
 from typing import Any
+
+try:
+    from ingredient_glossary import lookup_ingredient
+except ImportError:
+    from .ingredient_glossary import lookup_ingredient
 
 # 高風險關鍵字：中英文皆比對，因為使用者輸入（拍照/語音/文字）多為中文包裝或口語內容。
 HIGH_KEYWORDS = [
@@ -1153,9 +1159,13 @@ def generate_product_query_report(pipeline_result: dict) -> dict:
 # 第三順位，本次很可能已經查過了，只是查無相符的紀錄或本次連線失敗而已。
 # ---------------------------------------------------------------------------
 
-# 依需求規則固定的查無資料文字：只能表示查無紀錄、無法確認核可，
-# 不可以延伸解讀成「產品違法」或「產品不合法」（查無資料 ≠ 違法）。
-REGISTRATION_NOT_FOUND_CONCLUSION = "目前未查到相符的健康食品許可證紀錄，無法確認其具有健康食品核可。"
+# 依需求規則固定的查無資料文字：只能表示查無紀錄、無法確認核可，並且要明確
+# 提醒使用者「查無健康食品許可證」不等於「產品違法」（也可能只是一般食品），
+# 不可以讓使用者誤以為查無資料就是違法。
+REGISTRATION_NOT_FOUND_CONCLUSION = (
+    "目前未查到此產品的健康食品許可證，因此無法確認它是經官方核准的健康食品；"
+    "但這不等於產品違法，它也可能屬於一般食品。"
+)
 
 # 固定的「查詢範圍」說明：本卡只確認健康食品許可證紀錄，不是在判定產品是否合法。
 REGISTRATION_QUERY_SCOPE_NOTE = "本結果僅確認健康食品許可證紀錄，不等同判定一般食品是否合法。"
@@ -1213,16 +1223,22 @@ def _registration_status_from_stage(product_stage: dict) -> dict:
     if status == "found":
         product = product_stage.get("product") or {}
         source = product_stage.get("source")
-        license_no = product.get("license_no") or "未提供許可證字號"
         certificate_status = product.get("certificate_status")
         # 快取更新日期只在 TFDA 來源才有意義（Supabase／Neo4j 不是本地快取）；
         # 沒有日期資訊時維持 None，不可以捏造日期。
         cache_updated_at = product.get("cache_updated_at") if source == "tfda" else None
 
+        # 只有「衛部健食字……號」／「衛署健食字……號」格式才可以標示為健康食品
+        # 許可證；Supabase 的一般登錄號、資料表流水號（例如
+        # food_registration_records_23/24 的 approval_no／registration_no）
+        # 都不是健康食品許可證，不可以冒充顯示成「許可證字號」。
+        permit_number = _extract_health_food_permit_number(product.get("license_no"))
+        permit_text = f"健康食品許可證：{permit_number}" if permit_number else "健康食品許可證：未查到"
+
         if certificate_status:
-            result_detail = f"證況為「{certificate_status}」，許可證字號：{license_no}。"
+            result_detail = f"證況為「{certificate_status}」，{permit_text}。"
         else:
-            result_detail = f"許可證字號：{license_no}。"
+            result_detail = f"{permit_text}。"
 
         return {
             "conclusion_emoji": "🟢",
@@ -1349,6 +1365,16 @@ def generate_registration_report(pipeline_result: dict) -> dict:
 
     status_info = _registration_status_from_stage(product_stage)
 
+    # 健康食品許可證字號（標準輸出欄位）：只在精確查到產品、且該產品紀錄的
+    # license_no 符合「衛部健食字……號」／「衛署健食字……號」格式時才有值，
+    # 不接受一般登錄號、資料表流水號冒充。
+    found_product_for_permit = (
+        product_stage.get("product") if product_stage.get("status") == "found" else None
+    )
+    health_food_permit_number = _extract_health_food_permit_number(
+        (found_product_for_permit or {}).get("license_no")
+    )
+
     input_type = _extract_input_type(pipeline_result)
     return {
         "title": "健康食品許可證查詢",
@@ -1365,6 +1391,7 @@ def generate_registration_report(pipeline_result: dict) -> dict:
         "has_manufacturer_info": has_manufacturer_info,
         "verification_available": status_info["verification_available"],
         "tfda_cache_updated_at": status_info.get("tfda_cache_updated_at"),
+        "health_food_permit_number": health_food_permit_number,
     }
 
 
@@ -1388,6 +1415,83 @@ def _is_user_intent_claim(claim: dict, claimed_effect: str) -> bool:
     if str(claim.get("claim_category")) == "unknown":
         return True
     return any(keyword in claimed_effect for keyword in _INGREDIENT_QUERY_INTENT_KEYWORDS)
+
+
+# 健康食品許可證字號只能是「衛部健食字……號」或「衛署健食字……號」這種格式；
+# Supabase 的一般登錄號、資料表流水號（例如 food_registration_records_23/24 的
+# approval_no／registration_no）都不是健康食品許可證，不可以冒充顯示。
+_HEALTH_FOOD_PERMIT_PATTERN = re.compile(r"^(衛部|衛署)健食字第.+號$")
+
+
+def _extract_health_food_permit_number(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if _HEALTH_FOOD_PERMIT_PATTERN.match(text):
+        return text
+    return None
+
+
+def _stable_id_identifier(stable_id: str) -> str | None:
+    """從 stable_id（格式固定為 "{source}:{opaque_id}"，opaque_id 本身可能再含
+    ":"，例如 "supabase:info_health_food:衛部健食字第A00458號"）取出最後一段
+    識別碼，用來判斷是否為健康食品許可證字號、或作為候選去重的輔助鍵。
+    """
+    if not stable_id or ":" not in stable_id:
+        return None
+    return stable_id.rpartition(":")[2] or None
+
+
+def _normalize_dedupe_text(value: Any) -> str:
+    return re.sub(r"\s+", "", str(value or "")).strip().lower()
+
+
+def _dedupe_candidate_products(candidates: list) -> list[dict]:
+    """候選產品去重：同一健康食品許可證字號視為同一筆；沒有許可證字號時，
+    改用「正規化品名＋正規化申請商」去重。只挑保留第一筆出現的候選（維持
+    既有排序），不合併不同候選的成分等資料，也不改變 stable_id／postback 機制。
+    """
+    seen_keys: set[tuple] = set()
+    deduped: list[dict] = []
+    for candidate in candidates or []:
+        if not isinstance(candidate, dict):
+            continue
+        identifier = _stable_id_identifier(candidate.get("stable_id") or "")
+        permit_number = _extract_health_food_permit_number(identifier)
+        if permit_number:
+            key = ("permit", permit_number)
+        else:
+            key = (
+                "name_applicant",
+                _normalize_dedupe_text(candidate.get("name")),
+                _normalize_dedupe_text(candidate.get("brand_or_applicant")),
+            )
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        deduped.append(candidate)
+    return deduped
+
+
+def _build_ingredient_items(raw_ingredients: list[str], source_type: str) -> list[dict]:
+    """把資料庫查到的原始成分名稱轉成顯示層用的結構（見 ingredient_glossary.py）。
+
+    只負責查表與組資料，不自行猜測翻譯、分類或功效說明；查無受控對照時
+    zh_name 為 None、role_type 為 "unknown"、plain_description 為空字串。
+    """
+    items = []
+    for raw_name in raw_ingredients:
+        zh_name, role_type, plain_description = lookup_ingredient(raw_name)
+        items.append(
+            {
+                "raw_name": raw_name,
+                "zh_name": zh_name,
+                "role_type": role_type,
+                "plain_description": plain_description,
+                "source_type": source_type,
+            }
+        )
+    return items
 
 
 def generate_ingredient_report(pipeline_result: dict) -> dict:
@@ -1431,15 +1535,53 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
             f"使用者提及成分：{'、'.join(user_mentioned_ingredients[:5])}（尚未經資料來源確認）"
         )
 
-    # active_ingredients（「主要成分」區塊）只能來自資料庫實際查到的產品資料，
-    # 不可以在 retrieval 查無資料時，把 entities／label_information 這類使用者
-    # 輸入萃取出來的成分詞彙當作已驗證的主要成分顯示；查無資料時這些詞彙只能
-    # 出現在 user_mentioned_ingredients（見上方「使用者提及成分」提示）。
+    # active_ingredients（既有欄位，維持原本語意與行為不變）：只能來自資料庫
+    # 實際查到的產品資料，不可以在 retrieval 查無資料時，把 entities／
+    # label_information 這類使用者輸入萃取出來的成分詞彙當作已驗證的主要成分。
     active_ingredients = (
         _dedupe_list(label_info.get("active_or_key_ingredients"))
         if product_stage.get("status") == "found"
         else []
     )
+
+    # ingredient_items／主要營養機能成分／其他配方成分：顯示層專用結構，把
+    # verified_ingredients 這種原始英文原料名稱轉成中文為主、英文為輔的呈現，
+    # 並依受控對照表的角色分類分區，不得把賦形劑／膠囊外殼成分當成主要成分。
+    ingredient_items = _build_ingredient_items(verified_ingredients, source_type="product_record")
+    primary_nutrient_items = [item for item in ingredient_items if item["role_type"] in ("active", "nutrient")]
+    other_formulation_items = [item for item in ingredient_items if item["role_type"] == "other"]
+    unclassified_ingredient_items = [item for item in ingredient_items if item["role_type"] == "unknown"]
+    primary_nutrient_display = [
+        item["zh_name"] or f"{item['raw_name']}（中文名稱待確認）" for item in primary_nutrient_items
+    ]
+
+    # 官方核准保健功效：只能來自精確產品紀錄本身的官方核可功效類別
+    # （found_product.category，即健康食品許可資料上的核准功效項目），不得由
+    # 成分或宣稱推測；查無資料時保持空清單，交由畫面隱藏整個區塊。
+    approved_health_claims = _dedupe_list([found_product.get("category")]) if found_product.get("category") else []
+
+    # 成分的一般作用：只能來自受控成分對照表（ingredient_glossary.py）的
+    # plain_description，沒有可信說明的成分不會出現在這份清單裡。
+    ingredient_general_descriptions = _dedupe_list(
+        [
+            f"{item['zh_name'] or item['raw_name']}：{item['plain_description']}"
+            for item in ingredient_items
+            if item["plain_description"]
+        ]
+    )
+
+    # 健康食品許可證字號：只接受「衛部健食字……號」／「衛署健食字……號」格式，
+    # 一般登錄號、資料表流水號、stable_id 都不可以冒充健康食品許可證。
+    health_food_permit_number = _extract_health_food_permit_number(found_product.get("license_no"))
+
+    # 成分名稱不得被誤植進「宣稱功效」：比對已驗證成分（含中文譯名）與使用者
+    # 提及成分，命中的 claimed_effect 視為誤判，直接排除。
+    _ingredient_name_variants = {_normalize_dedupe_text(name) for name in verified_ingredients}
+    _ingredient_name_variants |= {_normalize_dedupe_text(name) for name in user_mentioned_ingredients}
+    _ingredient_name_variants |= {
+        _normalize_dedupe_text(item["zh_name"]) for item in ingredient_items if item["zh_name"]
+    }
+    _ingredient_name_variants.discard("")
 
     effect_descriptions = []
     for claim in claims:
@@ -1449,11 +1591,21 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         claimed_effect = str(claimed_effect)
         if _is_user_intent_claim(claim, claimed_effect):
             continue
+        if _normalize_dedupe_text(claimed_effect) in _ingredient_name_variants:
+            continue
         effect_descriptions.append(claimed_effect)
     effect_descriptions = _dedupe_list(effect_descriptions)
 
     usage = label_info.get("usage") or ""
     warnings = _dedupe_list(label_info.get("warnings"))
+
+    # 是否辨識到商品（品牌或品名）跟「資料庫有沒有收錄」是兩件事，訊息不能混在一起講；
+    # confirmation_required 分支也需要這個值（見下方 candidate_products 的
+    # product_identified 用途），因此提到分支判斷之前先算好，避免重複計算。
+    product_identified = bool(
+        found_product.get("product_name") or label_info.get("product_name")
+        or found_product.get("brand_name") or label_info.get("brand_name")
+    )
 
     # 同品牌近似產品候選（confirmation_required）：只有在既有嚴格查詢
     # （product_retrieval_stage）查無資料時，才看呼叫端是否額外執行了同品牌
@@ -1470,7 +1622,13 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
 
     if is_confirmation_required:
         match_status = "confirmation_required"
-        candidate_products = candidates_stage.get("candidates") or []
+        # 候選去重：相同健康食品許可證字號、或相同「正規化品名＋正規化申請商」
+        # 視為同一筆，避免同一產品因不同資料表／來源而重複出現在候選卡。
+        candidate_products = _dedupe_candidate_products(candidates_stage.get("candidates") or [])
+        for candidate in candidate_products:
+            candidate["health_food_permit_number"] = _extract_health_food_permit_number(
+                _stable_id_identifier(candidate.get("stable_id") or "")
+            )
         conclusion_emoji, conclusion_text = "🟡", "找到可能相符的產品，請確認是否為您詢問的商品。"
         ai_summary = (
             "找到可能相符的產品，但尚未經您確認是否為同一項商品，暫不提供成分、功效或用法等資訊，"
@@ -1482,45 +1640,54 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
             "請確認完整品名或提供包裝照片，以便查詢正確資料。",
         ]
         recommendations = ["請點選候選產品確認，或提供更完整的品名／包裝照片。"]
-    elif ingredients or active_ingredients:
-        conclusion_emoji, conclusion_text = "🟢", "已為您整理出成分與功效資訊。"
-        ai_summary = f"根據您提供的內容，這項產品的主要成分包含{'、'.join((active_ingredients or ingredients)[:2])}"
-        if effect_descriptions:
-            ai_summary += f"，訴求功效為{_limit_text_local(effect_descriptions[0], 30)}"
-        ai_summary += "，實際效果因人而異，建議依照標示的使用方式食用。"
-        key_points = [
-            f"主要成分：{'、'.join((active_ingredients or ingredients)[:3])}",
-            f"功效：{_limit_text_local(effect_descriptions[0], 40)}" if effect_descriptions else "本次未能辨識出明確的功效宣稱。",
-        ]
-        if usage:
-            key_points.append(f"使用方式：{_limit_text_local(usage, 40)}")
-        recommendations = ["建議依照產品標示的使用方式與建議攝取量食用，如有疑慮請諮詢藥師。"]
-    elif effect_descriptions:
-        conclusion_emoji, conclusion_text = "🟡", "僅辨識出部分功效宣稱，成分資訊仍不完整。"
-        ai_summary = f"這項產品標示的功效宣稱為{_limit_text_local(effect_descriptions[0], 30)}，但本次未能辨識出明確的成分內容，建議提供更清楚的包裝照片。"
-        key_points = [
-            "本次未能辨識出明確的成分。",
-            f"功效：{_limit_text_local(effect_descriptions[0], 40)}",
-        ]
-        if usage:
-            key_points.append(f"使用方式：{_limit_text_local(usage, 40)}")
-        recommendations = ["建議依照產品標示的使用方式與建議攝取量食用，如有疑慮請諮詢藥師。"]
     else:
-        conclusion_emoji, conclusion_text = "⚪", "本次未能辨識出明確的成分或功效資訊。"
-        ai_summary = "這次提供的資訊還不足以辨識出明確的成分或功效內容，建議提供更清楚的照片或描述。"
-        key_points = [
-            "本次未能辨識出明確的成分。",
-            "本次未能辨識出明確的功效宣稱。",
-        ]
+        has_verified_ingredients = bool(verified_ingredients)
+        has_approved_claims = bool(approved_health_claims)
+
+        # 狀態文字依「有沒有已驗證成分」「有沒有官方核准保健功效」動態決定，
+        # 不再由使用者自己的宣稱文字（effect_descriptions）驅動，避免在沒有
+        # 官方核准功效資料時仍宣稱「已整理出成分與功效資訊」。
+        if has_verified_ingredients and has_approved_claims:
+            conclusion_emoji, conclusion_text = "🟢", "已為您整理出產品成分與官方核准保健功效。"
+        elif has_verified_ingredients and not has_approved_claims:
+            conclusion_emoji, conclusion_text = "🟢", "已找到產品成分資料；目前未取得官方核准保健功效資料。"
+        elif not has_verified_ingredients and product_identified:
+            conclusion_emoji, conclusion_text = "🟡", "已辨識產品，但目前未取得可驗證的成分資料。"
+        else:
+            conclusion_emoji, conclusion_text = "⚪", "目前查不到這項產品的可驗證成分資料。"
+
+        summary_parts = []
+        if primary_nutrient_display:
+            summary_parts.append(f"這項產品的主要營養／機能成分包含{'、'.join(primary_nutrient_display[:2])}")
+        elif has_verified_ingredients:
+            summary_parts.append("這項產品已查到成分資料，但主要營養／機能成分仍待確認")
+        if has_approved_claims:
+            summary_parts.append(f"官方核准的保健功效為{approved_health_claims[0]}")
+        if not summary_parts:
+            summary_parts.append("這次提供的資訊還不足以辨識出明確的成分或功效內容，建議提供更清楚的照片或描述")
+        ai_summary = "，".join(summary_parts) + "。"
+        if has_verified_ingredients:
+            ai_summary += "實際效果因人而異，建議依照標示的使用方式食用。"
+
+        key_points = []
+        if primary_nutrient_display:
+            key_points.append(f"主要營養／機能成分：{'、'.join(primary_nutrient_display[:3])}")
+        elif has_verified_ingredients:
+            key_points.append("已找到成分資料，主要營養／機能成分仍待確認。")
+        else:
+            key_points.append("本次未能辨識出明確的成分。")
+        key_points.append(
+            f"官方核准保健功效：{approved_health_claims[0]}" if has_approved_claims else "目前未取得官方核准保健功效資料。"
+        )
         if usage:
             key_points.append(f"使用方式：{_limit_text_local(usage, 40)}")
-        recommendations = ["建議依照產品標示的使用方式與建議攝取量食用，如有疑慮請諮詢藥師。"]
 
-    # 是否辨識到商品（品牌或品名）跟「資料庫有沒有收錄」是兩件事，訊息不能混在一起講。
-    product_identified = bool(
-        found_product.get("product_name") or label_info.get("product_name")
-        or found_product.get("brand_name") or label_info.get("brand_name")
-    )
+        recommendations = (
+            ["建議依照產品標示的使用方式與建議攝取量食用，如有疑慮請諮詢藥師。"]
+            if has_verified_ingredients
+            else ["請拍攝包裝背面的原料／成分欄位，以便更準確查詢。"]
+        )
+
     database_incomplete_note = None
     if product_identified and product_stage.get("status") != "found":
         database_incomplete_note = "已辨識出產品名稱，但目前資料庫尚未收錄，已改查官方資料（詳見下方「資料來源」說明）。"
@@ -1551,6 +1718,14 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         "user_mentioned_ingredients_note": user_mentioned_ingredients_note,
         "match_status": match_status,
         "candidate_products": candidate_products,
+        "product_retrieval_status": product_stage.get("status"),
+        "ingredient_items": ingredient_items,
+        "primary_nutrient_items": primary_nutrient_items,
+        "other_formulation_items": other_formulation_items,
+        "unclassified_ingredient_items": unclassified_ingredient_items,
+        "approved_health_claims": approved_health_claims,
+        "ingredient_general_descriptions": ingredient_general_descriptions,
+        "health_food_permit_number": health_food_permit_number,
     }
 
 

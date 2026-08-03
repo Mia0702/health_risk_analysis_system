@@ -46,6 +46,22 @@ def _limited_items(items: list[str], limit: int, default: str) -> list[str]:
     return visible_items or [default]
 
 
+def _ingredient_item_lines(items: list[dict], limit: int = 6) -> list[str]:
+    """把 ingredient_items（見 report_agent.py）轉成顯示文字：中文名稱在前、
+    英文原文在後；查無受控中文對照時顯示原文並標註「中文名稱待確認」，
+    不可以只顯示未翻譯的全大寫英文原料。
+    """
+    lines = []
+    for item in items[:limit]:
+        raw_name = str(item.get("raw_name") or "").strip()
+        zh_name = item.get("zh_name")
+        if zh_name:
+            lines.append(_limit_text(f"{zh_name}（{raw_name}）" if raw_name else zh_name, 120))
+        else:
+            lines.append(_limit_text(f"{raw_name}（中文名稱待確認）" if raw_name else "中文名稱待確認", 120))
+    return lines or ["尚無資料"]
+
+
 def _section(title: str, items: list[str], color: str, item_size: str = "md", title_size: str = "md") -> dict:
     """條列式段落。item_size/title_size 預設從 sm 提高為 md，讓長輩用戶更容易閱讀。"""
     contents = [
@@ -652,7 +668,7 @@ def build_registration_flex(report: dict) -> dict:
 
     return _build_bubble(
         header_title="健康食品許可證查詢",
-        header_subtitle="官方登記資料查詢摘要（非官方驗證）",
+        header_subtitle="TFDA 等公開資料查詢結果｜本系統非政府官方服務",
         header_color=status_color,
         body_contents=body_contents,
     )
@@ -686,6 +702,19 @@ def _build_candidate_confirmation_ingredient_flex(report: dict) -> dict:
         source = candidate.get("source")
         stable_id = candidate.get("stable_id") or ""
         source_label = CANDIDATE_SOURCE_LABELS.get(source, source or "未知來源")
+        permit_number = candidate.get("health_food_permit_number")
+
+        candidate_texts = [
+            {"type": "text", "text": _limit_text(name, 60), "size": "md", "weight": "bold", "color": "#202124", "wrap": True},
+            {"type": "text", "text": f"申請商：{_limit_text(brand_or_applicant, 60)}", "size": "sm", "color": "#5F6368", "wrap": True},
+        ]
+        if permit_number:
+            # 只有這一筆候選本身確實帶有健康食品許可證字號時才顯示，不可以套用
+            # 其他候選的字號。
+            candidate_texts.append(
+                {"type": "text", "text": f"健康食品許可證：{permit_number}", "size": "sm", "color": "#5F6368", "wrap": True}
+            )
+        candidate_texts.append({"type": "text", "text": f"資料來源：{source_label}", "size": "xs", "color": "#5F6368"})
 
         body_contents.append(
             {
@@ -695,11 +724,7 @@ def _build_candidate_confirmation_ingredient_flex(report: dict) -> dict:
                 "cornerRadius": "8px",
                 "backgroundColor": "#F1F3F4",
                 "spacing": "xs",
-                "contents": [
-                    {"type": "text", "text": _limit_text(name, 60), "size": "md", "weight": "bold", "color": "#202124", "wrap": True},
-                    {"type": "text", "text": f"申請商：{_limit_text(brand_or_applicant, 60)}", "size": "sm", "color": "#5F6368", "wrap": True},
-                    {"type": "text", "text": f"資料來源：{source_label}", "size": "xs", "color": "#5F6368"},
-                ],
+                "contents": candidate_texts,
             }
         )
         if stable_id:
@@ -752,18 +777,29 @@ def build_ingredient_flex(report: dict) -> dict:
 
     product_name = report.get("product_name") or "本次未能辨識出明確的產品名稱"
     brand_name = report.get("brand_name") or "本次未能辨識出明確的品牌名稱"
-    ingredients = _limited_items(
-        report.get("ingredients", []), 8, INGREDIENT_QUERY_NO_VERIFIED_INGREDIENTS_MESSAGE
+    # 只有精確查到的產品（product_retrieval_status == "found"）才算官方已驗證
+    # 商品；其餘情況（查無、只是使用者輸入／AI 辨識猜測）都必須明確標示是
+    # 「您輸入的產品名稱」，不可以呈現成官方已驗證產品。
+    is_verified_match = report.get("product_retrieval_status") == "found"
+    product_label = "產品" if is_verified_match else "您輸入的產品名稱"
+
+    primary_nutrient_items = report.get("primary_nutrient_items") or []
+    other_formulation_items = report.get("other_formulation_items") or []
+    unclassified_ingredient_items = report.get("unclassified_ingredient_items") or []
+    has_any_ingredient_item = bool(
+        primary_nutrient_items or other_formulation_items or unclassified_ingredient_items
     )
-    # 主要成分／宣稱功效／警語／使用方式：沒有已驗證資料時，整個區塊隱藏，
-    # 不顯示「本次未能辨識出...」這類預設空值文字（只有「成分列表」保留固定的
-    # 一句提示，見 INGREDIENT_QUERY_NO_VERIFIED_INGREDIENTS_MESSAGE）。
-    raw_active_ingredients = report.get("active_ingredients") or []
+
+    # 宣稱功效／警語／使用方式：沒有已驗證資料時，整個區塊隱藏，不顯示
+    # 「本次未能辨識出...」這類預設空值文字。
     raw_claimed_effects = report.get("claimed_effects") or []
     raw_warnings = report.get("warnings") or []
+    approved_health_claims = report.get("approved_health_claims") or []
+    ingredient_general_descriptions = report.get("ingredient_general_descriptions") or []
     usage = report.get("usage") or ""
     database_incomplete_note = report.get("database_incomplete_note")
     user_mentioned_ingredients_note = report.get("user_mentioned_ingredients_note")
+    health_food_permit_number = report.get("health_food_permit_number")
 
     body_contents = _build_summary_intro(report, "#188038", "#E6F4EA")
     if database_incomplete_note:
@@ -779,18 +815,18 @@ def build_ingredient_flex(report: dict) -> dict:
                 ],
             }
         )
-    body_contents.append(
-        {
-            "type": "box",
-            "layout": "vertical",
-            "spacing": "xs",
-            "contents": [
-                {"type": "text", "text": "產品", "size": "xs", "color": "#5F6368"},
-                {"type": "text", "text": _limit_text(product_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
-                {"type": "text", "text": f"品牌：{_limit_text(brand_name, 60)}", "size": "sm", "color": "#5F6368", "wrap": True},
-            ],
-        }
-    )
+    product_box_contents = [
+        {"type": "text", "text": product_label, "size": "xs", "color": "#5F6368"},
+        {"type": "text", "text": _limit_text(product_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
+        {"type": "text", "text": f"品牌：{_limit_text(brand_name, 60)}", "size": "sm", "color": "#5F6368", "wrap": True},
+    ]
+    if is_verified_match:
+        # 健康食品許可證字號：只有精確查到的產品才顯示，且只接受
+        # 「衛部健食字……號」／「衛署健食字……號」格式，避免把一般登錄號、
+        # 資料表流水號冒充成健康食品許可證。
+        permit_text = f"健康食品許可證：{health_food_permit_number}" if health_food_permit_number else "健康食品許可證：未查到"
+        product_box_contents.append({"type": "text", "text": permit_text, "size": "sm", "color": "#5F6368", "wrap": True})
+    body_contents.append({"type": "box", "layout": "vertical", "spacing": "xs", "contents": product_box_contents})
 
     if usage:
         body_contents.append(
@@ -808,12 +844,35 @@ def build_ingredient_flex(report: dict) -> dict:
             }
         )
 
-    body_contents.append({"type": "separator", "color": "#E0E0E0"})
-    body_contents.append(_section("成分列表", ingredients, "#1A73E8"))
+    if has_any_ingredient_item:
+        # 依受控對照表的角色分類分區顯示，中文名稱在前、英文原文在後；
+        # 不得把賦形劑／膠囊外殼成分（other）與尚未分類成分（unknown）當成
+        # 主要營養／機能成分。
+        if primary_nutrient_items:
+            body_contents.append({"type": "separator", "color": "#E0E0E0"})
+            body_contents.append(
+                _section("主要營養／機能成分", _ingredient_item_lines(primary_nutrient_items), "#188038")
+            )
+        if other_formulation_items:
+            body_contents.append({"type": "separator", "color": "#E0E0E0"})
+            body_contents.append(
+                _section("其他配方成分", _ingredient_item_lines(other_formulation_items), "#5F6368")
+            )
+        if unclassified_ingredient_items:
+            body_contents.append({"type": "separator", "color": "#E0E0E0"})
+            body_contents.append(
+                _section("尚未分類成分", _ingredient_item_lines(unclassified_ingredient_items), "#5F6368")
+            )
+    elif INGREDIENT_QUERY_NO_VERIFIED_INGREDIENTS_MESSAGE not in (report.get("conclusion_text") or ""):
+        # 查無已驗證成分時，只顯示一次固定提示，不顯示空的分類區塊；若結論
+        # 橫幅本身已經是這句話（例如已辨識產品但查無成分的狀態文字），就不用
+        # 再另外用一個區塊重複顯示同一句話。
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_section("成分列表", [INGREDIENT_QUERY_NO_VERIFIED_INGREDIENTS_MESSAGE], "#1A73E8"))
 
     if user_mentioned_ingredients_note:
         # 使用者提及的成分只是從輸入內容萃取，尚未經 Supabase／Neo4j／TFDA
-        # 驗證，不可以混進「成分列表」裡，改用獨立、明確標示未經確認的提示。
+        # 驗證，不可以混進成分區塊裡，改用獨立、明確標示未經確認的提示。
         body_contents.append(
             {
                 "type": "text",
@@ -824,9 +883,29 @@ def build_ingredient_flex(report: dict) -> dict:
             }
         )
 
-    if raw_active_ingredients:
+    if approved_health_claims:
+        # 官方核准保健功效：只能來自精確產品紀錄本身的健康食品許可資料，
+        # 沒有資料時整個區塊隱藏，不得由成分推測。
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
-        body_contents.append(_section("主要成分", _limited_items(raw_active_ingredients, 5, ""), "#188038"))
+        body_contents.append(
+            _section("官方核准保健功效", _limited_items(approved_health_claims, 5, ""), "#188038")
+        )
+
+    if ingredient_general_descriptions:
+        # 成分的一般作用：來自受控成分知識對照，必須加註不代表官方核准功效。
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            _section("成分的一般作用", _limited_items(ingredient_general_descriptions, 5, ""), "#5F6368")
+        )
+        body_contents.append(
+            {
+                "type": "text",
+                "text": "以上為成分一般資訊，不代表本產品已獲官方核准具有該功效。",
+                "wrap": True,
+                "size": "xs",
+                "color": "#8A5A00",
+            }
+        )
 
     if raw_claimed_effects:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
@@ -836,10 +915,13 @@ def build_ingredient_flex(report: dict) -> dict:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(_section("警語", _limited_items(raw_warnings, 4, ""), "#D93025"))
 
-    body_contents.append({"type": "separator", "color": "#E0E0E0"})
-    body_contents.append(
-        {"type": "text", "text": _limit_text(report.get("note", ""), 420), "wrap": True, "size": "xs", "color": "#5F6368"}
-    )
+    if is_verified_match:
+        # 已驗證產品才附上完整的資料來源說明；查無資料時不要放冗長的資料庫
+        # 技術說明，優先提示（拍攝包裝背面）已經在「呷安心建議」顯示過。
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {"type": "text", "text": _limit_text(report.get("note", ""), 420), "wrap": True, "size": "xs", "color": "#5F6368"}
+        )
 
     return _build_bubble(
         header_title="成分／功效查詢",

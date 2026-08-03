@@ -135,7 +135,12 @@ def test_confirmation_required_behavior_is_unchanged():
 
 
 def test_found_case_still_shows_active_ingredients_or_verified_ingredients():
-    """規則 5：found 時仍正常顯示主要成分（沿用資料庫實際查到的成分列表）。"""
+    """規則 5：found 時仍正常顯示主要成分（沿用資料庫實際查到的成分列表）。
+
+    EPA／DHA 屬於受控中英文對照表（ingredient_glossary.py）裡的
+    role_type="active" 項目，因此會歸類到「主要營養／機能成分」區塊，
+    而不是舊版統一的「成分列表」標題。
+    """
     pipeline_result = {
         "combined_semantic_result": {
             "entities": {"ingredients": []},
@@ -164,5 +169,5 @@ def test_found_case_still_shows_active_ingredients_or_verified_ingredients():
     flex = build_ingredient_flex(report)
     flex_text = _flex_text(flex)
     titles = _section_titles(flex)
-    assert "成分列表" in titles
+    assert "主要營養／機能成分" in titles
     assert "EPA" in flex_text and "DHA" in flex_text
