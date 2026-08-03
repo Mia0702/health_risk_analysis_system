@@ -129,9 +129,9 @@ def test_user_mentioned_and_verified_ingredients_are_not_mixed():
 
 def test_flex_does_not_leak_user_mentioned_ingredient_into_ingredient_list_when_not_found():
     """驗收：retrieval 為 not_found 時（狀態 D，即使 AI 從使用者句子抽出品牌或
-    產品名稱也仍屬於狀態 D），「成分列表」只能顯示固定提示訊息，不可以出現
-    使用者輸入的詞彙「魚油」；「魚油」只能出現在獨立、明確標示「尚未經資料
-    來源確認」的提示裡。
+    產品名稱也仍屬於狀態 D），狀態 D 卡片不再顯示「成分列表」區塊（規則見
+    test_ingredient_state_d_and_duplicate_candidates.py 與本次任務指示第三節），
+    「魚油」只能出現在獨立、明確標示「尚未經資料來源確認」的提示裡。
     """
     pipeline_result = _pipeline_result(
         product_stage={
@@ -147,23 +147,23 @@ def test_flex_does_not_leak_user_mentioned_ingredient_into_ingredient_list_when_
     assert report["conclusion_text"] == "目前查不到這項產品的可驗證成分資料。"
     flex = build_ingredient_flex(report)
 
-    ingredient_list_section = next(
-        item
-        for item in flex["body"]["contents"]
-        if item.get("type") == "box"
-        and item.get("contents")
-        and item["contents"][0].get("text") == "成分列表"
-    )
-    section_text = " ".join(
-        content["contents"][1]["text"]
-        for content in ingredient_list_section["contents"][1:]
-    )
-    assert "魚油" not in section_text
+    def _all_strings(value) -> list[str]:
+        collected: list[str] = []
+        if isinstance(value, str):
+            collected.append(value)
+        elif isinstance(value, dict):
+            for item in value.values():
+                collected.extend(_all_strings(item))
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                collected.extend(_all_strings(item))
+        return collected
 
-    flex_text = "\n".join(
-        content.get("text", "")
-        for box in flex["body"]["contents"]
-        for content in ([box] if box.get("type") == "text" else box.get("contents", []))
-        if isinstance(content, dict)
-    )
+    flex_text = "\n".join(_all_strings(flex))
+
+    # 狀態 D 不再有「成分列表」區塊，「魚油」只能以「使用者提及成分」這個
+    # 明確標示尚未驗證的提示形式出現（product_name 本身也含「魚油」二字，
+    # 屬於「您輸入的產品名稱」，不算成分列表洩漏，因此不對出現次數計數，
+    # 只驗證不存在「成分列表」區塊，以及提示文字確實存在）。
+    assert "成分列表" not in flex_text
     assert "使用者提及成分：魚油（尚未經資料來源確認）" in flex_text

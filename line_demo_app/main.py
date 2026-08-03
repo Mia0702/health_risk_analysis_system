@@ -297,7 +297,12 @@ def _attach_registration_tfda_verification(pipeline_result: dict) -> None:
     found_product = found_product if isinstance(found_product, dict) else {}
     permit_number = found_product.get("health_food_permit_number")
     if not permit_number:
-        pipeline_result["registration_tfda_verification_stage"] = {"status": "no_permit_number"}
+        pipeline_result["registration_tfda_verification_stage"] = {
+            "status": "no_permit_number",
+            "tfda_verification_attempted": False,
+            "tfda_verification_status": "not_attempted",
+            "tfda_verification_mode": None,
+        }
         return
 
     try:
@@ -305,13 +310,24 @@ def _attach_registration_tfda_verification(pipeline_result: dict) -> None:
     except Exception as exc:
         print("registration_query TFDA 交叉核對失敗：", exc)
         traceback.print_exc()
-        pipeline_result["registration_tfda_verification_stage"] = {"status": "lookup_failed"}
+        # 核對「失敗」（連線／查詢過程出錯）跟核對「查無」是兩種不同的狀態，
+        # 不得把失敗當成查無資料，畫面必須誠實顯示「核對失敗，暫時無法完成
+        # 確認」，不能顯示成「已核對、未找到相符紀錄」。
+        pipeline_result["registration_tfda_verification_stage"] = {
+            "status": "lookup_failed",
+            "tfda_verification_attempted": True,
+            "tfda_verification_status": "failed",
+            "tfda_verification_mode": "official_cache",
+        }
         return
 
     if not tfda_product:
         pipeline_result["registration_tfda_verification_stage"] = {
             "status": "not_found_in_tfda",
             "permit_number": permit_number,
+            "tfda_verification_attempted": True,
+            "tfda_verification_status": "not_found",
+            "tfda_verification_mode": "official_cache",
         }
         return
 
@@ -319,6 +335,16 @@ def _attach_registration_tfda_verification(pipeline_result: dict) -> None:
         "status": "found",
         "permit_number": permit_number,
         "tfda_product": tfda_product,
+        # 明確記錄「這次真的用本機 TFDA 官方資料快取做過交叉核對」，讓
+        # report_agent.py 的資料來源摘要不再顯示「TFDA：未執行查詢」這種
+        # 與實際查詢動作矛盾的畫面。
+        "tfda_verification_attempted": True,
+        "tfda_verification_status": "found",
+        "tfda_verification_mode": "official_cache",
+        "tfda_cache_updated_at": tfda_product.get("cache_updated_at"),
+        "tfda_matched_product_name": tfda_product.get("matched_product_name") or tfda_product.get("product_name"),
+        "tfda_matched_applicant": tfda_product.get("matched_applicant") or tfda_product.get("brand_name"),
+        "tfda_matched_permit_number": tfda_product.get("health_food_permit_number") or permit_number,
     }
 
 

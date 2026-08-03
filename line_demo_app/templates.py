@@ -768,6 +768,89 @@ def _build_candidate_confirmation_ingredient_flex(report: dict) -> dict:
     )
 
 
+def _build_ingredient_not_found_flex(report: dict) -> dict:
+    """成分／功效查詢卡狀態 D（not_found，product_retrieval_status 不為
+    found、也不是 confirmation_required）：只保留「查詢結果」「您輸入的
+    產品名稱」「使用者提及成分」（有值才顯示）「建議下一步」「資料來源」
+    五個區塊。
+
+    不顯示 AI 分析摘要、本次重點、成分列表、官方核准保健功效、成分的一般
+    作用、其他配方成分、使用方式、警語、健康食品許可證——這些都暗示已經
+    對某個確認過身分的產品整理出資訊，但狀態 D 代表資料來源根本查無這項
+    產品，顯示這些區塊只會製造語意矛盾（例如同時出現「查無可驗證成分」與
+    一份看起來完整的成分清單）。product_name 一律標示為「您輸入的產品
+    名稱」，不得標示為官方已驗證產品。
+    """
+    conclusion_emoji = report.get("conclusion_emoji") or "⚪"
+    conclusion_text = report.get("conclusion_text") or "目前查不到這項產品的可驗證成分資料。"
+    product_name = report.get("product_name") or "本次未能辨識出明確的產品名稱"
+    user_mentioned_ingredients_note = report.get("user_mentioned_ingredients_note")
+    recommendations = report.get("recommendations") or ["請拍攝包裝背面的原料／成分欄位，以便繼續查詢。"]
+    source_note = report.get("note") or ""
+
+    body_contents = [
+        {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "16px",
+            "cornerRadius": "10px",
+            "backgroundColor": "#F1F3F4",
+            "spacing": "sm",
+            "contents": [
+                {"type": "text", "text": "查詢結果", "weight": "bold", "size": "md", "color": "#5F6368"},
+                {
+                    "type": "text",
+                    "text": f"{conclusion_emoji} {conclusion_text}",
+                    "weight": "bold",
+                    "size": "lg",
+                    "wrap": True,
+                    "color": "#202124",
+                },
+            ],
+        },
+        {"type": "separator", "color": "#E0E0E0"},
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "xs",
+            "contents": [
+                {"type": "text", "text": "您輸入的產品名稱", "size": "xs", "color": "#5F6368"},
+                {"type": "text", "text": _limit_text(product_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
+            ],
+        },
+    ]
+
+    if user_mentioned_ingredients_note:
+        # 使用者提及的成分只是從輸入內容萃取，尚未經 Supabase／Neo4j／TFDA
+        # 驗證，不可以混進成分區塊，也不可以進入 verified_ingredients／
+        # active_ingredients／主要營養機能成分／官方核准功效／成分一般作用。
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {
+                "type": "text",
+                "text": _limit_text(user_mentioned_ingredients_note, 200),
+                "wrap": True,
+                "size": "sm",
+                "color": "#8A5A00",
+            }
+        )
+
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(_registration_section("建議下一步", _limit_text(str(recommendations[0]), 200)))
+
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(
+        _registration_section("資料來源", _limit_text(source_note, 300), text_color="#5F6368", text_size="xs")
+    )
+
+    return _build_bubble(
+        header_title="成分／功效查詢",
+        header_subtitle="目前查不到可驗證的產品資料",
+        header_color="#188038",
+        body_contents=body_contents,
+    )
+
+
 def build_ingredient_flex(report: dict) -> dict:
     """成分／功效查詢卡。
 
@@ -778,6 +861,12 @@ def build_ingredient_flex(report: dict) -> dict:
     """
     if report.get("match_status") == "confirmation_required":
         return _build_candidate_confirmation_ingredient_flex(report)
+
+    if report.get("product_retrieval_status") != "found":
+        # 狀態 D：product_retrieval_stage 不為 found，且不是
+        # confirmation_required（已在上面提早回傳），即使 AI 從使用者句子
+        # 抽出品牌或產品名稱，也一律使用專屬的精簡版面。
+        return _build_ingredient_not_found_flex(report)
 
     product_name = report.get("product_name") or "本次未能辨識出明確的產品名稱"
     brand_name = report.get("brand_name") or "本次未能辨識出明確的品牌名稱"

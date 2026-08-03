@@ -150,7 +150,11 @@ def test_empty_usage_hides_usage_section():
 
 
 def test_empty_verified_ingredients_shows_message_exactly_once():
-    """規則 4：verified_ingredients 為空時，只顯示一次固定訊息。"""
+    """規則 4：verified_ingredients 為空時，report 資料欄位仍保留固定訊息一次
+    （供其他呼叫端使用），但狀態 D 卡片本身不再顯示「成分列表」區塊，因此
+    這則訊息不會出現在 Flex 畫面上（見本次任務指示第三節：D 狀態必須隱藏
+    成分列表）。
+    """
     report = generate_ingredient_report(_no_result_no_candidate_pipeline_result())
     assert report["verified_ingredients"] == []
     assert report["ingredients"] == [NO_VERIFIED_INGREDIENTS_MESSAGE]
@@ -158,7 +162,7 @@ def test_empty_verified_ingredients_shows_message_exactly_once():
     flex = build_ingredient_flex(report)
     flex_text_nodes = _all_strings(flex)
     occurrences = sum(1 for text in flex_text_nodes if NO_VERIFIED_INGREDIENTS_MESSAGE in text)
-    assert occurrences == 1
+    assert occurrences == 0
 
 
 def test_empty_active_ingredients_and_warnings_hide_sections_without_placeholder():
@@ -178,9 +182,11 @@ def test_empty_active_ingredients_and_warnings_hide_sections_without_placeholder
 
 
 def test_no_result_no_candidate_only_shows_ingredient_list_section():
-    """整體驗收：無結果、無候選時（狀態 D），結論橫幅是「目前查不到這項產品的
-    可驗證成分資料。」，「成分列表」區塊仍顯示固定提示訊息一次（兩段文字不
-    相同，不算重複），也不出現宣稱功效／使用方式／主要成分／警語。
+    """整體驗收：無結果、無候選時（狀態 D），結論橫幅「目前查不到這項產品的
+    可驗證成分資料。」只出現一次，卡片只保留查詢結果／您輸入的產品名稱／
+    建議下一步／資料來源（本案例無使用者提及成分），不出現「成分列表」／
+    「AI 分析摘要」／「本次重點」／宣稱功效／使用方式／主要成分／警語等
+    區塊（本次任務指示第三節：D 狀態必須簡化為固定五個區塊）。
     """
     report = generate_ingredient_report(_no_result_no_candidate_pipeline_result())
     assert report["conclusion_text"] == "目前查不到這項產品的可驗證成分資料。"
@@ -188,10 +194,13 @@ def test_no_result_no_candidate_only_shows_ingredient_list_section():
     flex = build_ingredient_flex(report)
     titles = _section_titles(flex)
     flex_text_nodes = _all_strings(flex)
-    occurrences = sum(1 for text in flex_text_nodes if NO_VERIFIED_INGREDIENTS_MESSAGE in text)
+    flex_text = "\n".join(flex_text_nodes)
+    occurrences = sum(1 for text in flex_text_nodes if report["conclusion_text"] in text)
 
-    assert "成分列表" in titles
     assert occurrences == 1
+    assert "成分列表" not in titles
+    assert "AI 分析摘要" not in flex_text
+    assert "本次重點" not in flex_text
     assert "主要營養／機能成分" not in titles
     assert "宣稱功效" not in titles
     assert "主要成分" not in titles

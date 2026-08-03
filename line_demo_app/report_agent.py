@@ -246,6 +246,29 @@ def _describe_product_retrieval(product_stage: dict) -> str:
     return "尚未執行產品資料庫查詢。"
 
 
+def _build_ingredient_not_found_source_note(attempted_sources: list) -> str:
+    """ingredient_query 狀態 D（product_retrieval_stage 不為 found，見規則七）
+    專用的簡短資料來源說明：依實際 attempted_sources 逐一列出 Supabase／
+    Neo4j／TFDA 本次的真實查詢狀態，不得寫死、不得誇大。
+
+    規則：
+    1. 未執行的來源不得寫成已查詢（沒被嘗試到時 _source_substatus 回傳
+       None，對應「未執行查詢」）。
+    2. 連線失敗（not_connected）不得寫成未找到，改用「本次查詢未完成」。
+    3. 使用 TFDA 本機官方資料快取時，固定標示「TFDA 官方資料快取」。
+
+    與 _build_source_detail_note()（registration_query 專用）共用同一組
+    REGISTRATION_SUBSTATUS_LABELS／_source_substatus()，只是欄位標籤與整體
+    文字格式因卡片不同而各自獨立維護，不互相複製。
+    """
+    parts = []
+    for label, source_name in (("Supabase", "supabase"), ("Neo4j", "neo4j"), ("TFDA 官方資料快取", "tfda")):
+        substatus = _source_substatus(attempted_sources, source_name)
+        status_label = REGISTRATION_SUBSTATUS_LABELS.get(substatus, "未執行查詢")
+        parts.append(f"{label}：{status_label}")
+    return "；".join(parts) + "。"
+
+
 def _severity_rank(value: str) -> int:
     return {"high": 3, "medium": 2, "low": 1, "unknown": 0}.get(value, 0)
 
@@ -1242,18 +1265,90 @@ def _source_substatus(attempted_sources: list, source_name: str) -> str | None:
     return None
 
 
-def _build_source_detail_note(attempted_sources: list, cache_updated_at: str | None) -> str:
-    """依 attempted_sources 逐一列出 Supabase／Neo4j／TFDA 各自本次的實際查詢
-    狀態（規則 8），文字與 conclusion_text 完全獨立，不可以互相複製。
+# registration_tfda_verification_stage 的原始 status（main.py 的
+# _attach_registration_tfda_verification 產生）對應到統一、明確的交叉核對
+# 顯示狀態。找不到對應時一律視為 not_attempted（例如沒有許可證字號、
+# 或這個 stage 根本沒有被附加）。
+_TFDA_CROSS_CHECK_STATUS_BY_RAW_STATUS = {
+    "found": "found",
+    "not_found_in_tfda": "not_found",
+    "lookup_failed": "failed",
+    "no_permit_number": "not_attempted",
+}
+
+_TFDA_CROSS_CHECK_LABELS = {
+    "found": "已核對，找到相符紀錄",
+    "not_found": "已核對，未找到相符紀錄",
+    "failed": "核對失敗，暫時無法完成確認",
+    "not_attempted": "未執行核對",
+}
+
+
+def _derive_tfda_cross_check_status(tfda_verification_stage: dict | None) -> dict:
+    """把 registration_tfda_verification_stage 轉成統一的交叉核對顯示狀態。
+
+    優先讀取 main.py 直接附加的 tfda_verification_status／
+    tfda_verification_attempted／tfda_verification_mode（新欄位）；
+    沒有這些新欄位時（例如測試自行組出的舊格式 stage dict），改依原始
+    status 推導，確保新舊格式都能得到一致、正確的結果，不需要另外遷移
+    既有測試。
+
+    這裡刻意跟「資料來源摘要」用的 attempted_sources（記錄嚴格查詢鏈本身
+    有沒有查過 TFDA）完全分開來源：交叉核對是另一個獨立的查詢動作
+    （依許可證字號向 TFDA 查詢），不會、也不應該寫進 attempted_sources。
+    """
+    tfda_verification_stage = tfda_verification_stage or {}
+    raw_status = tfda_verification_stage.get("status")
+    status = tfda_verification_stage.get("tfda_verification_status") or _TFDA_CROSS_CHECK_STATUS_BY_RAW_STATUS.get(
+        raw_status, "not_attempted"
+    )
+    attempted = tfda_verification_stage.get("tfda_verification_attempted")
+    if attempted is None:
+        attempted = status != "not_attempted"
+    mode = tfda_verification_stage.get("tfda_verification_mode")
+    if mode is None and attempted:
+        mode = "official_cache"
+    return {
+        "tfda_verification_attempted": bool(attempted),
+        "tfda_verification_status": status,
+        "tfda_verification_mode": mode,
+    }
+
+
+def _build_source_detail_note(
+    attempted_sources: list,
+    cache_updated_at: str | None,
+    tfda_verification_stage: dict | None = None,
+) -> str:
+    """依 attempted_sources 逐一列出 Supabase／Neo4j 本次的實際查詢狀態（規則
+    8），文字與 conclusion_text 完全獨立，不可以互相複製。
+
+    TFDA 這一行特別處理：如果 _attach_registration_tfda_verification() 已經
+    實際對 TFDA 官方資料快取做過交叉核對（不論找到、找不到或核對失敗），
+    必須反映交叉核對本身的結果，不能沿用 attempted_sources（那只記錄嚴格
+    查詢鏈本身有沒有查過 TFDA，found 於 Supabase／Neo4j 時，嚴格查詢鏈根本
+    不會走到 TFDA，跟交叉核對是否執行過是兩件事），避免明明已經核對過，
+    畫面卻仍顯示「TFDA：未執行查詢」這種矛盾結果。
     """
     parts = []
-    for label, source_name in (("Supabase", "supabase"), ("Neo4j", "neo4j"), ("TFDA", "tfda")):
+    for label, source_name in (("Supabase", "supabase"), ("Neo4j", "neo4j")):
         substatus = _source_substatus(attempted_sources, source_name)
         status_label = REGISTRATION_SUBSTATUS_LABELS.get(substatus, "未執行查詢")
         parts.append(f"{label}：{status_label}")
-    note = "；".join(parts) + "。"
+
+    cross_check = _derive_tfda_cross_check_status(tfda_verification_stage)
+    if cross_check["tfda_verification_attempted"]:
+        cross_check_label = _TFDA_CROSS_CHECK_LABELS.get(cross_check["tfda_verification_status"], "未執行核對")
+        parts.append(f"TFDA 官方公開資料快取：{cross_check_label}")
+    else:
+        substatus = _source_substatus(attempted_sources, "tfda")
+        status_label = REGISTRATION_SUBSTATUS_LABELS.get(substatus, "未執行查詢")
+        parts.append(f"TFDA：{status_label}")
+
+    note = "；".join(parts)
     if cache_updated_at:
-        note += f" TFDA 官方資料快取更新日期：{cache_updated_at}。"
+        note += f"；快取更新日期：{cache_updated_at}"
+    note += "。"
     return note
 
 
@@ -1355,12 +1450,24 @@ def _registration_status_from_stage(product_stage: dict, tfda_verification_stage
             )
             result_detail = "\n".join(detail_lines)
 
+        if source == "tfda":
+            # TFDA 直接命中：本來就是向 TFDA 官方資料快取查詢後得到這筆產品，
+            # 不需要另一個獨立的交叉核對 stage，也必須明確標示「已核對、
+            # 找到相符紀錄」，避免 official_confirmed 卻搭配
+            # tfda_verification_status="not_attempted" 這種矛盾結果。
+            cross_check = {
+                "tfda_verification_attempted": True,
+                "tfda_verification_status": "found",
+                "tfda_verification_mode": "official_cache",
+            }
+        else:
+            cross_check = _derive_tfda_cross_check_status(tfda_verification_stage)
         return {
             "conclusion_emoji": conclusion_emoji,
             "conclusion_text": conclusion_text,
             "result_detail": result_detail,
             "next_step_note": _REGISTRATION_NEXT_STEP_BY_VERIFICATION_STATUS.get(verification_status),
-            "source_detail_note": _build_source_detail_note(attempted_sources, cache_updated_at),
+            "source_detail_note": _build_source_detail_note(attempted_sources, cache_updated_at, tfda_verification_stage),
             "verification_available": verification_status == "official_confirmed",
             "tfda_cache_updated_at": cache_updated_at,
             "registration_verification_status": verification_status,
@@ -1368,6 +1475,9 @@ def _registration_status_from_stage(product_stage: dict, tfda_verification_stage
             "matched_applicant": matched_applicant,
             "health_food_permit_number": permit_number,
             "verification_source_label": verification_source_label,
+            "tfda_verification_attempted": cross_check["tfda_verification_attempted"],
+            "tfda_verification_status": cross_check["tfda_verification_status"],
+            "tfda_verification_mode": cross_check["tfda_verification_mode"],
         }
 
     if status == "not_found":
@@ -1631,6 +1741,16 @@ def generate_registration_report(pipeline_result: dict) -> dict:
         "tfda_matched_applicant": (
             tfda_product_for_debug.get("matched_applicant") or tfda_product_for_debug.get("brand_name")
         ),
+        "tfda_matched_permit_number": (
+            tfda_product_for_debug.get("health_food_permit_number") or tfda_verification_stage.get("permit_number")
+        ),
+        # TFDA 交叉核對狀態（規則一）：畫面與測試都必須能明確分辨「已核對、
+        # 找到相符紀錄」「已核對、未找到」「核對失敗」「未執行核對」，不可以
+        # 用 attempted_sources（嚴格查詢鏈本身有沒有查過 TFDA）來推測交叉核對
+        # 有沒有執行過，兩者是不同的查詢動作。
+        "tfda_verification_attempted": status_info.get("tfda_verification_attempted", False),
+        "tfda_verification_status": status_info.get("tfda_verification_status", "not_attempted"),
+        "tfda_verification_mode": status_info.get("tfda_verification_mode"),
     }
 
 
@@ -2035,9 +2155,23 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         usage = ""
         warnings = []
 
+    # 狀態 D（not_found，即使 AI 抽出了品牌或產品名稱也一樣）不得顯示
+    # 「已辨識出產品名稱」「已改查官方資料」「詳見下方『資料來源』說明」這種
+    # 誤導文字——使用者輸入中抽出產品文字，不代表資料來源已確認該產品；
+    # 查無資料也不能證明所有資料庫均未收錄。這個提示框本來就只服務 D 狀態
+    # （E 狀態 confirmation_required 由 templates.py 另一個專屬 builder 產生，
+    # 完全不會讀取這個欄位），因此直接整個拿掉，不需要另外的條件判斷。
     database_incomplete_note = None
-    if product_identified and product_stage.get("status") != "found":
-        database_incomplete_note = "已辨識出產品名稱，但目前資料庫尚未收錄，已改查官方資料（詳見下方「資料來源」說明）。"
+
+    # 狀態 D 的「資料來源」改用簡短、依實際 attempted_sources 逐一列出的說明
+    # （規則七），不可以再用 _describe_product_retrieval() 那種冗長、帶有
+    # 「已辨識出產品名稱」等誤導措辭的段落；A／B／C（is_exact_found）狀態
+    # 維持既有的詳細資料來源說明。
+    note = (
+        _describe_product_retrieval(product_stage)
+        if is_exact_found
+        else _build_ingredient_not_found_source_note(product_stage.get("attempted_sources") or [])
+    )
 
     input_type = _extract_input_type(pipeline_result)
     return {
@@ -2059,7 +2193,7 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         "claimed_effects": effect_descriptions[:5],
         "usage": usage,
         "warnings": warnings[:4],
-        "note": _describe_product_retrieval(product_stage),
+        "note": note,
         "verified_ingredients": verified_ingredients,
         "user_mentioned_ingredients": user_mentioned_ingredients,
         "user_mentioned_ingredients_note": user_mentioned_ingredients_note,
