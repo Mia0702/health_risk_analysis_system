@@ -5,6 +5,11 @@ from src.knowledge_bridge import normalize_semantic_input_for_knowledge
 
 
 def test_include_knowledge_retrieval_false_preserves_old_flow(monkeypatch):
+    """ingredient_query／registration_query 傳入 include_knowledge_retrieval=False
+    時，只能跳過交互作用檢索（knowledge_retrieval_stage），語意抽取
+    （semantic_extraction_stage）與產品查詢（product_retrieval_stage，
+    Supabase→Neo4j→TFDA）必須照常執行，不可以被這個旗標一併關閉。
+    """
     monkeypatch.setitem(
         service.BRIDGE_BY_INPUT_TYPE,
         "text",
@@ -17,8 +22,25 @@ def test_include_knowledge_retrieval_false_preserves_old_flow(monkeypatch):
     monkeypatch.setattr(
         service,
         "run_semantic_extraction",
-        lambda text, source_tool, source_type: {"extracted_information": {"claims": []}},
+        lambda text, source_tool, source_type: {
+            "extracted_information": {
+                "claims": [],
+                "label_information": {"product_name": "product_alpha", "brand_name": "brand_x"},
+            }
+        },
     )
+    product_retrieval_calls = {"count": 0}
+
+    def fake_run_product_retrieval(brand_name, product_name):
+        product_retrieval_calls["count"] += 1
+        return {
+            "status": "found",
+            "source": "supabase",
+            "product": {"product_name": product_name, "brand_name": brand_name},
+            "attempted_sources": ["supabase"],
+        }
+
+    monkeypatch.setattr(service, "run_product_retrieval", fake_run_product_retrieval)
 
     result = service.run_research_pipeline(
         input_type="text",
@@ -32,6 +54,15 @@ def test_include_knowledge_retrieval_false_preserves_old_flow(monkeypatch):
     assert result["knowledge_retrieval_stage"]["enabled"] is False
     assert result["knowledge_retrieval_stage"]["status"] == "disabled"
     assert result["knowledge_retrieval_stage"]["result"] is None
+
+    # 規則：include_knowledge_retrieval=False 只能關閉交互作用檢索，語意抽取
+    # 與產品查詢（Supabase→Neo4j→TFDA）不受影響，仍必須執行且結果要能拿到。
+    assert product_retrieval_calls["count"] == 1
+    assert result["product_retrieval_stage"]["status"] == "found"
+    assert result["product_retrieval_stage"]["product"]["product_name"] == "product_alpha"
+    assert result["semantic_extraction_stage"]["semantic_result"]["extracted_information"]["label_information"][
+        "product_name"
+    ] == "product_alpha"
 
 
 @pytest.mark.parametrize(

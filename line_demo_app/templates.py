@@ -708,16 +708,46 @@ def _build_candidate_confirmation_ingredient_flex(report: dict) -> dict:
         source_label = CANDIDATE_SOURCE_LABELS.get(source, source or "未知來源")
         permit_number = candidate.get("health_food_permit_number")
 
+        # 規則：每筆候選新增簡短資料狀態。
+        #
+        # 健康食品許可證：候選階段從未對 TFDA 做過官方核對（那是確認產品後
+        # 才會發生的事），只要這筆候選本身沒有有效字號，就只能誠實顯示
+        # 「目前未取得」，不可以顯示「未查到」——「未查到」意味著已經實際
+        # 完成官方查詢且確認沒有，候選階段從未做過這個查詢動作。
+        #
+        # 成分資料：candidate_products 目前的資料結構（find_similar_by_brand()
+        # 回傳的輕量候選，只有 name／brand_or_applicant／source／stable_id）
+        # 本來就不攜帶 ingredients，這不代表資料庫沒有成分，只代表候選階段
+        # 還沒有查過。因此固定顯示「確認產品後查詢」，讓使用者知道點擊
+        # 「確認此產品」後才會實際查詢成分；只有候選物件未來真的帶有明確、
+        # 可驗證的 ingredient_availability 欄位時，才可以改顯示「已收錄」／
+        # 「目前未收錄」，不得單純用「有沒有 ingredients 這個 key」推論。
+        ingredient_availability = candidate.get("ingredient_availability")
+        if ingredient_availability is True:
+            ingredient_status_text = "成分資料：已收錄"
+        elif ingredient_availability is False:
+            ingredient_status_text = "成分資料：目前未收錄"
+        else:
+            ingredient_status_text = "成分資料：確認產品後查詢"
+
         candidate_texts = [
             {"type": "text", "text": _limit_text(name, 60), "size": "md", "weight": "bold", "color": "#202124", "wrap": True},
             {"type": "text", "text": f"申請商：{_limit_text(brand_or_applicant, 60)}", "size": "sm", "color": "#5F6368", "wrap": True},
+            {
+                "type": "text",
+                "text": f"健康食品許可證：{permit_number}" if permit_number else "健康食品許可證：目前未取得",
+                "size": "sm",
+                "color": "#5F6368",
+                "wrap": True,
+            },
+            {
+                "type": "text",
+                "text": ingredient_status_text,
+                "size": "sm",
+                "color": "#5F6368",
+                "wrap": True,
+            },
         ]
-        if permit_number:
-            # 只有這一筆候選本身確實帶有健康食品許可證字號時才顯示，不可以套用
-            # 其他候選的字號。
-            candidate_texts.append(
-                {"type": "text", "text": f"健康食品許可證：{permit_number}", "size": "sm", "color": "#5F6368", "wrap": True}
-            )
         candidate_texts.append({"type": "text", "text": f"資料來源：{source_label}", "size": "xs", "color": "#5F6368"})
 
         body_contents.append(
@@ -869,7 +899,11 @@ def build_ingredient_flex(report: dict) -> dict:
         return _build_ingredient_not_found_flex(report)
 
     product_name = report.get("product_name") or "本次未能辨識出明確的產品名稱"
-    brand_name = report.get("brand_name") or "本次未能辨識出明確的品牌名稱"
+    # 品牌／申請商分開處理（不得把 applicant/company 自動當作品牌）：
+    # report_agent.py 已經判斷過可信度，這裡只負責顯示，brand_name／
+    # applicant_name 任一個沒有值就不顯示對應那一行，不使用預設空值文字。
+    brand_name = report.get("brand_name")
+    applicant_name = report.get("applicant_name")
     # 只有精確查到的產品（product_retrieval_status == "found"）才算官方已驗證
     # 商品；其餘情況（查無、只是使用者輸入／AI 辨識猜測）都必須明確標示是
     # 「您輸入的產品名稱」，不可以呈現成官方已驗證產品。
@@ -915,8 +949,18 @@ def build_ingredient_flex(report: dict) -> dict:
     product_box_contents = [
         {"type": "text", "text": product_label, "size": "xs", "color": "#5F6368"},
         {"type": "text", "text": _limit_text(product_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
-        {"type": "text", "text": f"品牌：{_limit_text(brand_name, 60)}", "size": "sm", "color": "#5F6368", "wrap": True},
     ]
+    # 規則一：brand_name 有可信值才顯示「品牌」；applicant_name 有值才顯示
+    # 「申請商」；若只有申請商，僅顯示申請商，不得因為公司名稱存在就推論
+    # 品牌，也不得同一個值同時冒充品牌又冒充申請商。
+    if brand_name:
+        product_box_contents.append(
+            {"type": "text", "text": f"品牌：{_limit_text(brand_name, 60)}", "size": "sm", "color": "#5F6368", "wrap": True}
+        )
+    if applicant_name:
+        product_box_contents.append(
+            {"type": "text", "text": f"申請商：{_limit_text(applicant_name, 60)}", "size": "sm", "color": "#5F6368", "wrap": True}
+        )
     if is_verified_match:
         # 健康食品許可證字號：只有精確查到的產品才顯示，且只接受
         # 「衛部健食字……號」／「衛署健食字……號」格式，避免把一般登錄號、
@@ -960,12 +1004,11 @@ def build_ingredient_flex(report: dict) -> dict:
             body_contents.append(
                 _section("尚未分類成分", _ingredient_item_lines(unclassified_ingredient_items), "#5F6368")
             )
-    elif INGREDIENT_QUERY_NO_VERIFIED_INGREDIENTS_MESSAGE not in (report.get("conclusion_text") or ""):
-        # 查無已驗證成分時，只顯示一次固定提示，不顯示空的分類區塊；若結論
-        # 橫幅本身已經是這句話（例如已辨識產品但查無成分的狀態文字），就不用
-        # 再另外用一個區塊重複顯示同一句話。
-        body_contents.append({"type": "separator", "color": "#E0E0E0"})
-        body_contents.append(_section("成分列表", [INGREDIENT_QUERY_NO_VERIFIED_INGREDIENTS_MESSAGE], "#1A73E8"))
+    # 狀態 C（exact_found_without_ingredients）：已在 report_agent.py 用
+    # conclusion_text／ai_summary／key_points 明確表達「產品身分已確認，但
+    # 這筆紀錄沒有完整成分表」，不再另外顯示「成分列表」區塊重複同一件事
+    # （這個 has_any_ingredient_item 為空的分支，在狀態 D 已被提早導向專屬
+    # 精簡版面之後，目前只會在狀態 C 出現）。
 
     if user_mentioned_ingredients_note:
         # 使用者提及的成分只是從輸入內容萃取，尚未經 Supabase／Neo4j／TFDA

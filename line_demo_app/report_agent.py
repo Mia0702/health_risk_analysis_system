@@ -1907,6 +1907,76 @@ def _dedupe_candidate_products(
     return deduped
 
 
+def _resolve_brand_and_applicant(found_product: dict) -> tuple[str | None, str | None]:
+    """從精確查到的產品紀錄分別解析出「可信的品牌」與「申請商／公司」，不得
+    把 applicant/company 自動當作品牌顯示（規則一）。
+
+    部分資料表（例如 food_registration_records_23／24 這類一般食品登記，
+    本來就沒有獨立的品牌欄位）的 adapter 只能把申請商名稱一併填進
+    brand_name，導致畫面誤把「大研生醫國際股份有限公司」這種申請商全銜
+    標示成「品牌」。規則：只有 brand_name 正規化後與申請商／製造商不同，
+    才視為可信的品牌值，可以顯示「品牌」；如果兩者正規化後相同，視為沒有
+    可信的品牌值，只顯示「申請商」，不得同時顯示成品牌又顯示成申請商。
+    """
+    raw_brand = found_product.get("brand_name")
+    raw_brand = raw_brand.strip() if isinstance(raw_brand, str) else None
+
+    applicant = found_product.get("matched_applicant") or found_product.get("manufacturer")
+    applicant = applicant.strip() if isinstance(applicant, str) else None
+
+    normalized_brand = _normalize_dedupe_text(raw_brand)
+    normalized_applicant = _normalize_dedupe_text(applicant)
+
+    trusted_brand = None
+    if raw_brand and (not normalized_applicant or normalized_brand != normalized_applicant):
+        trusted_brand = raw_brand
+
+    return trusted_brand, (applicant or None)
+
+
+def classify_ingredient_enrichment_match(
+    permit_number: str | None,
+    product_name: str | None,
+    applicant: str | None,
+    retrieval_result: dict,
+) -> dict:
+    """判斷「同一產品身分」補充查詢（規則四）的候選清單裡，有沒有一筆紀錄
+    可以合理視為同一項產品、且帶有可驗證成分，用來補充
+    exact_found_without_ingredients 狀態缺少的成分資料。
+
+    純邏輯函式，不重新查詢；只接受兩種身分匹配基準（依優先序），且候選
+    本身必須帶有非空 ingredients 才算「找到」：
+    1. "permit_number"：健康食品許可證字號完全相同。
+    2. "exact_name_applicant"：normalized product_name 與 normalized
+       申請商／品牌都完全相同。
+    不得使用同品牌、部分相似品名、相似候選排序等寬鬆條件，避免把「日本
+    大研頂級魚油軟膠囊」的成分套給「大研德國極品魚油軟膠囊」。
+    """
+    candidates = retrieval_result.get("candidates") if isinstance(retrieval_result, dict) else None
+    candidates = [c for c in candidates if isinstance(c, dict)] if isinstance(candidates, list) else []
+
+    if permit_number:
+        for candidate in candidates:
+            candidate_permit = candidate.get("health_food_permit_number")
+            if candidate_permit and candidate_permit == permit_number and candidate.get("ingredients"):
+                return {"match_basis": "permit_number", "matched_product": candidate}
+
+    if product_name and applicant:
+        normalized_name = _normalize_dedupe_text(product_name)
+        normalized_applicant = _normalize_dedupe_text(applicant)
+        for candidate in candidates:
+            candidate_name = candidate.get("matched_product_name") or candidate.get("product_name")
+            candidate_applicant = candidate.get("matched_applicant") or candidate.get("brand_name")
+            if (
+                _normalize_dedupe_text(candidate_name) == normalized_name
+                and _normalize_dedupe_text(candidate_applicant) == normalized_applicant
+                and candidate.get("ingredients")
+            ):
+                return {"match_basis": "exact_name_applicant", "matched_product": candidate}
+
+    return {"match_basis": None, "matched_product": None}
+
+
 def _build_ingredient_items(raw_ingredients: list[str], source_type: str) -> list[dict]:
     """把資料庫查到的原始成分名稱轉成顯示層用的結構（見 ingredient_glossary.py）。
 
@@ -1947,15 +2017,40 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
 
     found_product = product_stage.get("product") if product_stage.get("status") == "found" else None
     found_product = found_product if isinstance(found_product, dict) else {}
+    # 狀態 C／D 的分野：只有 product_retrieval_stage 精確確認為 "found" 時，
+    # 才可以說「已找到資料庫產品紀錄」；提前算出來，品牌／申請商解析與成分
+    # 補充查詢都需要用到。
+    is_exact_found = product_stage.get("status") == "found"
 
     product_name = found_product.get("product_name") or label_info.get("product_name") or "本次未能辨識出明確的產品名稱"
-    brand_name = found_product.get("brand_name") or label_info.get("brand_name") or "本次未能辨識出明確的品牌名稱"
+
+    # 品牌／申請商語意分離（規則一）：只有精確查到產品時，才套用「不得把
+    # applicant/company 自動當作品牌」的可信度判斷；未精確查到時，
+    # label_info.brand_name 本來就是使用者／GPT 自己講的品牌用詞，不是
+    # adapter 填入的申請商欄位，不需要這層判斷。
+    if is_exact_found:
+        brand_name, applicant_name = _resolve_brand_and_applicant(found_product)
+    else:
+        brand_name = found_product.get("brand_name") or label_info.get("brand_name") or None
+        applicant_name = None
 
     # 只有 product_retrieval_stage 實際查到的產品資料（found_product）才算是
     # verified_ingredients；使用者輸入（entities／label_information）萃取出來的
     # 成分只是「使用者提及」，不能當作已驗證資料放進 verified_ingredients／
     # ingredients（成分列表），兩者不可以混用，也不可以互相 fallback。
-    verified_ingredients = _dedupe_list(found_product.get("ingredients"))
+    #
+    # 同一產品身分補充查詢（規則四，main.py 的 _attach_ingredient_enrichment
+    # 附加）：這筆確認產品本身沒有成分資料時，才允許併入補充查詢找到的
+    # ingredients；不得覆寫 found_product 其他欄位（品名／申請商／許可證仍
+    # 以原始確認結果為準），也不得在找到候選（confirmation_required）階段
+    # 套用任何補充成分。
+    enrichment_stage = pipeline_result.get("ingredient_enrichment_stage") or {}
+    enriched_ingredients = None
+    if enrichment_stage.get("status") == "found":
+        enriched_product = enrichment_stage.get("matched_product") or {}
+        enriched_ingredients = enriched_product.get("ingredients")
+
+    verified_ingredients = _dedupe_list(found_product.get("ingredients") or enriched_ingredients)
     user_mentioned_ingredients = (
         _dedupe_list(entities.get("ingredients"))
         or _dedupe_list(label_info.get("ingredients"))
@@ -2048,7 +2143,7 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
     # 才可以說「已找到資料庫產品紀錄」；即使 AI 從使用者句子抽出品牌或產品
     # 名稱（product_identified 為真），只要 retrieval 不是 found，就仍屬於
     # 狀態 D（not_found），不可以顯示「已辨識產品」這種暗示已確認身分的措辭。
-    is_exact_found = product_stage.get("status") == "found"
+    # （is_exact_found 已於函式開頭算好，這裡不重複賦值。）
 
     # 同品牌近似產品候選（confirmation_required，狀態 E）：只有在既有嚴格
     # 查詢（product_retrieval_stage）查無資料時，才看呼叫端是否額外執行了
@@ -2093,59 +2188,76 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         has_verified_ingredients = bool(verified_ingredients)
         has_approved_claim_categories = bool(approved_health_claim_categories)
         has_approved_claims = has_approved_claim_categories or bool(approved_health_claim_text)
+        # 狀態 C：exact_found_without_ingredients——已透過精確查詢／stable_id
+        # 確認產品身分（found_product 存在），但這筆紀錄本身沒有完整成分表；
+        # 跟狀態 D（連身分都沒確認）明確區分，內容獨立於 A／B／D 共用邏輯。
+        is_exact_found_without_ingredients = is_exact_found and not has_verified_ingredients
 
-        # 狀態文字依「是否精確找到產品」「有沒有已驗證成分」「有沒有官方核准
-        # 保健功效」動態決定，不再由使用者自己的宣稱文字（effect_descriptions）
-        # 驅動，避免在沒有官方核准功效資料時仍宣稱「已整理出成分與功效資訊」。
-        if has_verified_ingredients and has_approved_claims:
-            # 狀態 A：exact_found_with_ingredients_and_claim
-            conclusion_emoji, conclusion_text = "🟢", "已為您整理出產品成分與官方核准保健功效。"
-        elif has_verified_ingredients and not has_approved_claims:
-            # 狀態 B：exact_found_with_ingredients
-            conclusion_emoji, conclusion_text = "🟢", "已找到產品成分資料；目前未取得官方核准保健功效資料。"
-        elif is_exact_found and not has_verified_ingredients:
-            # 狀態 C：exact_found_without_ingredients（只有 found_product
-            # 存在且身分已精確確認時才可以使用這個狀態）
-            conclusion_emoji, conclusion_text = "🟡", "已找到資料庫產品紀錄，但目前未取得可驗證的成分資料。"
+        if is_exact_found_without_ingredients:
+            # 不得使用「本次未能辨識出明確成分」「AI 無法辨識成分」「已找到
+            # 成分與功效」「成分資訊詢問」這類措辭，必須明確表達「產品身分
+            # 已確認，只是這筆紀錄沒有成分資料」。
+            conclusion_emoji, conclusion_text = (
+                "🟡",
+                "已確認此產品，但目前查到的產品紀錄未提供可驗證的完整成分資料。",
+            )
+            ai_summary = (
+                "已確認產品身分與健康食品許可資料，但此筆紀錄未提供完整成分表，"
+                "因此目前無法列出可驗證成分。"
+            )
+            key_points = ["此筆產品紀錄未提供可驗證的完整成分資料。"]
+            # 官方核准保健功效只能作為補充資訊，不得取代成分回答；只有標準化
+            # 欄位（approved_health_claim_categories）確實有值時才顯示。
+            if has_approved_claim_categories:
+                key_points.append(f"官方核准保健功效類別：{'、'.join(approved_health_claim_categories[:3])}")
+            recommendations = ["建議查看包裝背面的原料／成分標示，或拍攝清楚照片繼續查詢。"]
         else:
-            # 狀態 D：not_found（retrieval 不是 found，即使 AI 抽出了品牌或
-            # 產品名稱，也仍屬於這個狀態，不得顯示「已辨識產品」）。
-            conclusion_emoji, conclusion_text = "⚪", "目前查不到這項產品的可驗證成分資料。"
+            # 狀態文字依「是否精確找到產品」「有沒有已驗證成分」「有沒有官方核准
+            # 保健功效」動態決定，不再由使用者自己的宣稱文字（effect_descriptions）
+            # 驅動，避免在沒有官方核准功效資料時仍宣稱「已整理出成分與功效資訊」。
+            if has_verified_ingredients and has_approved_claims:
+                # 狀態 A：exact_found_with_ingredients_and_claim
+                conclusion_emoji, conclusion_text = "🟢", "已為您整理出產品成分與官方核准保健功效。"
+            elif has_verified_ingredients and not has_approved_claims:
+                # 狀態 B：exact_found_with_ingredients
+                conclusion_emoji, conclusion_text = "🟢", "已找到產品成分資料；目前未取得官方核准保健功效資料。"
+            else:
+                # 狀態 D：not_found（retrieval 不是 found，即使 AI 抽出了品牌或
+                # 產品名稱，也仍屬於這個狀態，不得顯示「已辨識產品」）。
+                conclusion_emoji, conclusion_text = "⚪", "目前查不到這項產品的可驗證成分資料。"
 
-        summary_parts = []
-        if primary_nutrient_display:
-            summary_parts.append(f"這項產品的主要營養／機能成分包含{'、'.join(primary_nutrient_display[:2])}")
-        elif has_verified_ingredients:
-            summary_parts.append("這項產品已查到成分資料，但主要營養／機能成分仍待確認")
-        if has_approved_claim_categories:
-            summary_parts.append(f"官方核准的保健功效類別為{'、'.join(approved_health_claim_categories[:2])}")
-        if not summary_parts:
-            summary_parts.append("這次提供的資訊還不足以辨識出明確的成分或功效內容，建議提供更清楚的照片或描述")
-        ai_summary = "，".join(summary_parts) + "。"
-        if has_verified_ingredients:
-            ai_summary += "實際效果因人而異，建議依照標示的使用方式食用。"
+            summary_parts = []
+            if primary_nutrient_display:
+                summary_parts.append(f"這項產品的主要營養／機能成分包含{'、'.join(primary_nutrient_display[:2])}")
+            elif has_verified_ingredients:
+                summary_parts.append("這項產品已查到成分資料，但主要營養／機能成分仍待確認")
+            if has_approved_claim_categories:
+                summary_parts.append(f"官方核准的保健功效類別為{'、'.join(approved_health_claim_categories[:2])}")
+            if not summary_parts:
+                summary_parts.append("這次提供的資訊還不足以辨識出明確的成分或功效內容，建議提供更清楚的照片或描述")
+            ai_summary = "，".join(summary_parts) + "。"
+            if has_verified_ingredients:
+                ai_summary += "實際效果因人而異，建議依照標示的使用方式食用。"
 
-        key_points = []
-        if primary_nutrient_display:
-            key_points.append(f"主要營養／機能成分：{'、'.join(primary_nutrient_display[:3])}")
-        elif has_verified_ingredients:
-            key_points.append("已找到成分資料，主要營養／機能成分仍待確認。")
-        else:
-            key_points.append("本次未能辨識出明確的成分。")
-        key_points.append(
-            f"官方核准保健功效類別：{'、'.join(approved_health_claim_categories[:3])}"
-            if has_approved_claim_categories
-            else "目前未取得官方核准保健功效資料。"
-        )
-        if usage and is_exact_found:
-            key_points.append(f"使用方式：{_limit_text_local(usage, 40)}")
+            key_points = []
+            if primary_nutrient_display:
+                key_points.append(f"主要營養／機能成分：{'、'.join(primary_nutrient_display[:3])}")
+            elif has_verified_ingredients:
+                key_points.append("已找到成分資料，主要營養／機能成分仍待確認。")
+            else:
+                key_points.append("本次未能辨識出明確的成分。")
+            key_points.append(
+                f"官方核准保健功效類別：{'、'.join(approved_health_claim_categories[:3])}"
+                if has_approved_claim_categories
+                else "目前未取得官方核准保健功效資料。"
+            )
+            if usage and is_exact_found:
+                key_points.append(f"使用方式：{_limit_text_local(usage, 40)}")
 
-        if has_verified_ingredients:
-            recommendations = ["建議依照產品標示的使用方式與建議攝取量食用，如有疑慮請諮詢藥師。"]
-        elif is_exact_found:
-            recommendations = ["已找到產品紀錄，但資料庫未收錄詳細成分，建議直接查看包裝上的成分標示，或洽詢廠商確認。"]
-        else:
-            recommendations = ["請拍攝包裝背面的原料／成分欄位，以便繼續查詢。"]
+            if has_verified_ingredients:
+                recommendations = ["建議依照產品標示的使用方式與建議攝取量食用，如有疑慮請諮詢藥師。"]
+            else:
+                recommendations = ["請拍攝包裝背面的原料／成分欄位，以便繼續查詢。"]
 
     # 狀態 D（not_found）不顯示健康食品許可證／官方功效／成分一般作用／使用
     # 方式／警語；這裡統一把 usage／warnings 在非精確確認狀態下清空，讓
@@ -2173,6 +2285,19 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         else _build_ingredient_not_found_source_note(product_stage.get("attempted_sources") or [])
     )
 
+    # 卡片顯示狀態（除錯／測試專用，不必顯示在 Flex）：與既有 A／B／C／D／E
+    # 狀態機定義一致，由同一組已經算好的欄位推導，不重複業務邏輯。
+    if match_status == "confirmation_required":
+        ingredient_display_state = "E"
+    elif not is_exact_found:
+        ingredient_display_state = "D"
+    elif not verified_ingredients:
+        ingredient_display_state = "C"
+    elif approved_health_claim_categories or approved_health_claim_text:
+        ingredient_display_state = "A"
+    else:
+        ingredient_display_state = "B"
+
     input_type = _extract_input_type(pipeline_result)
     return {
         "title": "成分／功效查詢",
@@ -2188,6 +2313,7 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         "database_incomplete_note": database_incomplete_note,
         "product_name": product_name,
         "brand_name": brand_name,
+        "applicant_name": applicant_name,
         "ingredients": ingredients[:8] or [INGREDIENT_QUERY_NO_VERIFIED_INGREDIENTS_MESSAGE],
         "active_ingredients": active_ingredients[:5],
         "claimed_effects": effect_descriptions[:5],
@@ -2208,16 +2334,29 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         "approved_health_claim_text": approved_health_claim_text,
         "ingredient_general_descriptions": ingredient_general_descriptions,
         "health_food_permit_number": health_food_permit_number,
+        "ingredient_display_state": ingredient_display_state,
+        # 除錯／測試專用欄位（規則四），不必顯示在 Flex。
+        "ingredient_enrichment_attempted": bool(enrichment_stage.get("attempted")),
+        "ingredient_enrichment_status": enrichment_stage.get("status", "not_attempted"),
+        "ingredient_enrichment_match_basis": enrichment_stage.get("match_basis"),
+        "ingredient_enrichment_source": enrichment_stage.get("source"),
+        "ingredient_enrichment_stable_id": enrichment_stage.get("stable_id"),
     }
 
 
-def generate_confirmed_ingredient_report(product: dict, input_type: str = "text") -> dict:
+def generate_confirmed_ingredient_report(
+    product: dict, input_type: str = "text", ingredient_enrichment_stage: dict | None = None
+) -> dict:
     """使用者從同品牌近似產品候選中確認某一項後（依 stable_id 精確取得完整
     資料），直接以該產品資料產生已驗證的成分／功效查詢卡，不再是
     confirmation_required 狀態。
 
     product 的欄位形狀跟 product_retrieval_stage.product（find_product 的回傳
     格式）一致：product_name／brand_name／ingredients／...等。
+
+    ingredient_enrichment_stage：main.py 的 _attach_ingredient_enrichment()
+    附加的「同一產品身分補充查詢」結果（規則四），這筆確認產品本身沒有
+    verified_ingredients 時才會有內容；沒有提供時視為未執行補充查詢。
     """
     product = product if isinstance(product, dict) else {}
     pipeline_result = {
@@ -2230,6 +2369,8 @@ def generate_confirmed_ingredient_report(product: dict, input_type: str = "text"
         "original_input": {},
         "pipeline": {"input_type": input_type},
     }
+    if ingredient_enrichment_stage:
+        pipeline_result["ingredient_enrichment_stage"] = ingredient_enrichment_stage
     return generate_ingredient_report(pipeline_result)
 
 

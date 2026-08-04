@@ -59,21 +59,31 @@ def _load_research_pipeline_service():
 ) = _load_research_pipeline_service()
 
 
-def analyze_user_text_or_link(user_input: str) -> dict:
+def analyze_user_text_or_link(user_input: str, include_knowledge_retrieval: bool | None = None) -> dict:
+    """include_knowledge_retrieval：是否執行知識庫交互作用檢索（Contraindication_
+    Drug／Food／Supplement）。預設（None）沿用既有的
+    ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT；呼叫端（main.py）可依已知意圖明確
+    傳入 False，跳過與該意圖無關的交互作用檢索（例如 ingredient_query／
+    registration_query 只需要 run_product_retrieval() 的產品資料，不需要
+    交互作用查詢），不影響 run_product_retrieval() 本身一律會執行。
+    """
+    effective_include_knowledge_retrieval = (
+        ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT if include_knowledge_retrieval is None else include_knowledge_retrieval
+    )
     input_type = detect_text_input_type(user_input)
     if input_type == "link":
         return run_research_pipeline(
             input_type="link",
             url=user_input,
             include_link_images=True,
-            include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
+            include_knowledge_retrieval=effective_include_knowledge_retrieval,
             save_outputs=True,
         )
 
     return run_research_pipeline(
         input_type="text",
         text=user_input,
-        include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
+        include_knowledge_retrieval=effective_include_knowledge_retrieval,
         save_outputs=True,
     )
 

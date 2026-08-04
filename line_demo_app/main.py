@@ -25,6 +25,7 @@ from report_agent import (
     generate_safety_query_report,
     derive_registration_fallback_product_query,
     classify_registration_fallback_match,
+    classify_ingredient_enrichment_match,
     is_pipeline_failed,
     build_failure_notice,
 )
@@ -199,6 +200,83 @@ def _attach_similar_brand_candidates(pipeline_result: dict) -> None:
         traceback.print_exc()
 
 
+def _attach_ingredient_enrichment(pipeline_result: dict) -> None:
+    """ingredient_query 專用：已精確查到產品身分（product_retrieval_stage
+    found），但這筆紀錄本身沒有 verified_ingredients（狀態
+    exact_found_without_ingredients）時，嘗試對「同一產品身分」做一次補充
+    查詢，看看有沒有另一筆資料紀錄剛好記載了這項產品的成分。
+
+    只允許以下兩種身分匹配基準之一（見 report_agent.py 的
+    classify_ingredient_enrichment_match()）：
+    1. 健康食品許可證字號完全相同；
+    2. normalized product_name 與 normalized 申請商／品牌都完全相同。
+    不得使用同品牌、部分相似品名、相似候選排序等寬鬆條件，避免把「日本
+    大研頂級魚油軟膠囊」的成分套給「大研德國極品魚油軟膠囊」。
+
+    重複使用既有的 run_product_retrieval()（brand_name 固定為 None，避免
+    硬性排除），不新增資料來源，也不改變 Supabase→Neo4j→TFDA 查詢順序。
+    """
+    product_stage = pipeline_result.get("product_retrieval_stage") or {}
+    if product_stage.get("status") != "found":
+        return
+
+    found_product = product_stage.get("product")
+    found_product = found_product if isinstance(found_product, dict) else {}
+    if found_product.get("ingredients"):
+        return  # 這筆紀錄本身已經有成分資料，不需要補充查詢。
+
+    permit_number = found_product.get("health_food_permit_number")
+    product_name = found_product.get("matched_product_name") or found_product.get("product_name")
+    applicant = found_product.get("matched_applicant") or found_product.get("brand_name")
+
+    if not permit_number and not (product_name and applicant):
+        pipeline_result["ingredient_enrichment_stage"] = {
+            "attempted": False,
+            "status": "not_attempted",
+            "match_basis": None,
+        }
+        return
+
+    try:
+        retrieval_result = run_product_retrieval(brand_name=None, product_name=product_name)
+    except Exception as exc:
+        print("ingredient_query 同一產品身分補充查詢失敗：", exc)
+        traceback.print_exc()
+        pipeline_result["ingredient_enrichment_stage"] = {
+            "attempted": True,
+            "status": "failed",
+            "match_basis": None,
+        }
+        return
+
+    match_info = classify_ingredient_enrichment_match(
+        permit_number=permit_number,
+        product_name=product_name,
+        applicant=applicant,
+        retrieval_result=retrieval_result,
+    )
+    matched_product = match_info.get("matched_product")
+
+    if not matched_product:
+        pipeline_result["ingredient_enrichment_stage"] = {
+            "attempted": True,
+            "status": "not_found",
+            "match_basis": None,
+        }
+        return
+
+    matched_permit = matched_product.get("health_food_permit_number")
+    matched_source = matched_product.get("record_source")
+    pipeline_result["ingredient_enrichment_stage"] = {
+        "attempted": True,
+        "status": "found",
+        "match_basis": match_info.get("match_basis"),
+        "source": matched_source,
+        "stable_id": f"{matched_source}:{matched_permit}" if matched_source and matched_permit else None,
+        "matched_product": matched_product,
+    }
+
+
 def _attach_registration_fallback_retrieval(pipeline_result: dict) -> None:
     """registration_query 專用：既有嚴格結構化查詢（strict structured search，
     使用語意萃取的 brand_name／product_name）沒有結果時（status 為 skipped，
@@ -360,6 +438,7 @@ def _build_outgoing_message(pipeline_result: dict, intent: str) -> tuple:
 
     if intent == "ingredient_query":
         _attach_similar_brand_candidates(pipeline_result)
+        _attach_ingredient_enrichment(pipeline_result)
     elif intent == "registration_query":
         _attach_registration_fallback_retrieval(pipeline_result)
         _attach_registration_tfda_verification(pipeline_result)
@@ -466,10 +545,21 @@ def _run_link_analysis_and_push(user_id: str | None, user_text: str) -> None:
             push_text(user_id, ERROR_REPLY_TEXT)
 
 
+# 這些意圖只需要 run_product_retrieval()（Supabase→Neo4j→TFDA 產品資料查詢，
+# 一律會執行，不受此設定影響），不需要交互作用檢索（Contraindication_Drug／
+# Food／Supplement），跳過可避免 Log 出現與意圖無關的交互作用查詢，也省下
+# 不必要的知識庫檢索時間。interaction_query／safety_query 維持既有行為
+# （執行交互作用檢索），不在這份清單內。
+INTENTS_WITHOUT_INTERACTION_CHECK = {"ingredient_query", "registration_query"}
+
+
 def _run_text_analysis_and_push(user_id: str | None, user_text: str, intent: str) -> None:
     """背景工作：純文字訊息依判斷出的意圖跑分析流程，最後推播結果。"""
     try:
-        pipeline_result = analyze_user_text_or_link(user_text)
+        include_knowledge_retrieval = intent not in INTENTS_WITHOUT_INTERACTION_CHECK
+        pipeline_result = analyze_user_text_or_link(
+            user_text, include_knowledge_retrieval=include_knowledge_retrieval
+        )
         _push_pipeline_report_with_intent(user_id, pipeline_result, intent)
     except Exception as exc:
         print('文字分析時發生錯誤：', exc)
@@ -501,7 +591,22 @@ def _run_confirmed_ingredient_lookup_and_push(user_id: str | None, stable_id: st
                     "很抱歉，目前無法確認這項產品的詳細資料，請重新查詢或提供更清楚的品名／包裝照片。",
                 )
             return
-        report = generate_confirmed_ingredient_report(product)
+        # 確認產品後這筆紀錄本身沒有成分資料時，嘗試「同一產品身分」補充查詢
+        # （規則四）；沿用 _attach_ingredient_enrichment() 同一套嚴格匹配邏輯，
+        # 不額外重寫一次判斷條件。
+        enrichment_pipeline_result = {
+            "product_retrieval_stage": {
+                "status": "found",
+                "source": None,
+                "product": product,
+                "attempted_sources": [],
+            }
+        }
+        _attach_ingredient_enrichment(enrichment_pipeline_result)
+        report = generate_confirmed_ingredient_report(
+            product,
+            ingredient_enrichment_stage=enrichment_pipeline_result.get("ingredient_enrichment_stage"),
+        )
         flex_content = build_ingredient_flex(report)
         if user_id:
             push_flex(user_id, "成分／功效查詢", flex_content)
