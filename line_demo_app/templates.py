@@ -815,7 +815,12 @@ def _build_ingredient_not_found_flex(report: dict) -> dict:
     conclusion_text = report.get("conclusion_text") or "目前查不到這項產品的可驗證成分資料。"
     product_name = report.get("product_name") or "本次未能辨識出明確的產品名稱"
     user_mentioned_ingredients_note = report.get("user_mentioned_ingredients_note")
-    recommendations = report.get("recommendations") or ["請拍攝包裝背面的原料／成分欄位，以便繼續查詢。"]
+    # 規則十五／十六：下一步建議依輸入情境判斷，可能有多個選項（例如純文字
+    # 情境同時提供品名／許可證字號／資料來源／選擇性照片），不得只取第一項
+    # 而遺漏其他選項，也不得只剩「請拍攝包裝背面」這個預設文字。
+    recommendations = report.get("recommendations") or [
+        "您可以提供更完整的產品名稱、許可證字號或產品資料來源，讓系統進一步確認。"
+    ]
     source_note = report.get("note") or ""
 
     body_contents = [
@@ -866,7 +871,8 @@ def _build_ingredient_not_found_flex(report: dict) -> dict:
         )
 
     body_contents.append({"type": "separator", "color": "#E0E0E0"})
-    body_contents.append(_registration_section("建議下一步", _limit_text(str(recommendations[0]), 200)))
+    next_step_text = "\n".join(_limit_text(str(item), 200) for item in recommendations)
+    body_contents.append(_registration_section("建議下一步", next_step_text))
 
     body_contents.append({"type": "separator", "color": "#E0E0E0"})
     body_contents.append(
@@ -927,6 +933,11 @@ def build_ingredient_flex(report: dict) -> dict:
     approved_health_claim_categories = report.get("approved_health_claim_categories") or []
     approved_health_claim_text = report.get("approved_health_claim_text") or ""
     ingredient_general_descriptions = report.get("ingredient_general_descriptions") or []
+    # 狀態 F（exact_found_with_official_related_components）：TFDA／Neo4j
+    # 精確身分成分補查找到的官方保健功效相關成分，跟一般成分列表
+    # （ingredient_items）是不同概念，不得混在同一個區塊，也不得稱為
+    # 「完整成分」「完整原料表」「完整配方」「全部成分」。
+    official_component_items = report.get("official_component_items") or []
     usage = report.get("usage") or ""
     database_incomplete_note = report.get("database_incomplete_note")
     user_mentioned_ingredients_note = report.get("user_mentioned_ingredients_note")
@@ -1008,7 +1019,43 @@ def build_ingredient_flex(report: dict) -> dict:
     # conclusion_text／ai_summary／key_points 明確表達「產品身分已確認，但
     # 這筆紀錄沒有完整成分表」，不再另外顯示「成分列表」區塊重複同一件事
     # （這個 has_any_ingredient_item 為空的分支，在狀態 D 已被提早導向專屬
-    # 精簡版面之後，目前只會在狀態 C 出現）。
+    # 精簡版面之後，只會在狀態 C／F 出現）。
+    if official_component_items:
+        # 狀態 F：官方可確認的保健功效相關成分（規則十四）。每個成分固定
+        # 顯示「顯示名稱」「含量」「簡單說明」，說明文字一律來自受控字典
+        # （elder_friendly_description），不得由 LLM 即時產生或擴寫。
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        component_section_contents = [
+            {"type": "text", "text": "官方可確認的保健功效相關成分", "weight": "bold", "size": "md", "color": "#202124"}
+        ]
+        for item in official_component_items:
+            component_section_contents.append(
+                {
+                    "type": "text",
+                    "text": item.get("display_name") or item.get("code") or "",
+                    "wrap": True,
+                    "size": "lg",
+                    "weight": "bold",
+                    "color": "#188038",
+                }
+            )
+            display_amount = item.get("display_amount")
+            if display_amount:
+                component_section_contents.append(
+                    {"type": "text", "text": f"含量：{display_amount}", "wrap": True, "size": "sm", "color": "#3C4043"}
+                )
+            elder_friendly_description = item.get("elder_friendly_description")
+            if elder_friendly_description:
+                component_section_contents.append(
+                    {
+                        "type": "text",
+                        "text": f"簡單說明：{elder_friendly_description}",
+                        "wrap": True,
+                        "size": "sm",
+                        "color": "#5F6368",
+                    }
+                )
+        body_contents.append({"type": "box", "layout": "vertical", "spacing": "sm", "contents": component_section_contents})
 
     if user_mentioned_ingredients_note:
         # 使用者提及的成分只是從輸入內容萃取，尚未經 Supabase／Neo4j／TFDA
@@ -1038,6 +1085,21 @@ def build_ingredient_flex(report: dict) -> dict:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(
             _section("官方核准宣稱", [_limit_text(approved_health_claim_text, 300)], "#188038")
+        )
+
+    if official_component_items:
+        # 規則十四：固定的三則重要提醒，不得省略，也不得由 LLM 改寫。
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            _section(
+                "重要提醒",
+                [
+                    "以上為 TFDA 許可資料中的保健功效相關成分，不等於產品的完整原料或完整配方。",
+                    "上述數值是每公克中的含量，不代表每顆膠囊的含量。",
+                    "成分的一般說明不代表單一成分可以治療疾病。",
+                ],
+                "#D93025",
+            )
         )
 
     if ingredient_general_descriptions:

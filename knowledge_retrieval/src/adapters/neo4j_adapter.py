@@ -257,3 +257,73 @@ class Neo4jAdapter:
             result = session.run(query, license_no=opaque_id)
             rows = [record["p"] for record in result]
         return self._build_product_dict(rows[0]) if rows else None
+
+    # -----------------------------------------------------------------
+    # 精確產品成分補查專用（ingredient_query 的
+    # retrieve_exact_product_ingredient_enrichment()）：只有在身分已經嚴格
+    # 比對通過（健康食品許可證字號完全相同，或品名＋申請商都完全相同）時
+    # 才會呼叫這裡，回傳這個 Product 節點透過
+    # (Product)-[:CONTAINS]->(Ingredient) 關係找到的成分名稱。
+    #
+    # find_product()／find_similar_by_brand()／_build_product_dict() 完全不
+    # 受影響，仍然固定回傳 ingredients=[]：一般的相似／子字串搜尋結果身分
+    # 不夠確定，不應該對每一筆候選都額外做關係查詢；只有這個精確查詢方法
+    # 才會真的讀取 CONTAINS 關係。
+    # -----------------------------------------------------------------
+
+    def get_exact_product_with_ingredients(
+        self,
+        license_no: str | None = None,
+        product_name: str | None = None,
+        applicant: str | None = None,
+    ) -> dict | None:
+        if not self.available:
+            raise ConnectionError("Neo4j 未連線")
+        if not license_no and not (product_name and applicant):
+            return None
+
+        if license_no:
+            query = """
+            MATCH (p:Product)
+            WHERE p.license_no = $license_no
+            OPTIONAL MATCH (p)-[:CONTAINS]->(i:Ingredient)
+            RETURN p AS product, collect(DISTINCT i.name) AS ingredient_names
+            LIMIT 1
+            """
+            params = {"license_no": license_no}
+        else:
+            query = """
+            MATCH (p:Product)
+            WHERE p.name = $product_name AND p.applicant = $applicant
+            OPTIONAL MATCH (p)-[:CONTAINS]->(i:Ingredient)
+            RETURN p AS product, collect(DISTINCT i.name) AS ingredient_names
+            LIMIT 1
+            """
+            params = {"product_name": product_name, "applicant": applicant}
+
+        with self.driver.session() as session:
+            result = session.run(query, **params)
+            rows = list(result)
+
+        if not rows:
+            return None
+
+        record = rows[0]
+        product_node = record["product"]
+        ingredient_names = [name for name in (record["ingredient_names"] or []) if name]
+
+        name = product_node.get("name")
+        applicant_value = product_node.get("applicant")
+        license_value = product_node.get("license_no")
+        return {
+            "product_name": name,
+            "matched_product_name": name,
+            "matched_applicant": applicant_value,
+            "brand_name": applicant_value,
+            "license_no": license_value,
+            "health_food_permit_number": _extract_health_food_permit_number(license_value),
+            "ingredients": ingredient_names,
+            "source_url": product_node.get("url"),
+            "record_source": "neo4j",
+            "ingredient_data_scope": "knowledge_graph_related_ingredients",
+        }

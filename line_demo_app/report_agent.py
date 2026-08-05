@@ -6,9 +6,9 @@ import unicodedata
 from typing import Any
 
 try:
-    from ingredient_glossary import lookup_ingredient
+    from ingredient_glossary import lookup_ingredient, lookup_official_component
 except ImportError:
-    from .ingredient_glossary import lookup_ingredient
+    from .ingredient_glossary import lookup_ingredient, lookup_official_component
 
 # 高風險關鍵字：中英文皆比對，因為使用者輸入（拍照/語音/文字）多為中文包裝或口語內容。
 HIGH_KEYWORDS = [
@@ -1977,6 +1977,156 @@ def classify_ingredient_enrichment_match(
     return {"match_basis": None, "matched_product": None}
 
 
+_OFFICIAL_COMPONENT_AMOUNT_PATTERN = re.compile(r"^([A-Za-z]+)\s+([\d.]+)\s*~\s*([\d.]+)\s*(\S+)$")
+_OFFICIAL_COMPONENT_LEADING_CODE_PATTERN = re.compile(r"^([A-Za-z]+)\b")
+_OFFICIAL_COMPONENT_NAME_PORTION_PATTERN = re.compile(r"^(.*?)(?=\d)")
+
+_OFFICIAL_COMPONENT_UNKNOWN_DESCRIPTION = "目前系統尚未收錄此成分的中文白話說明。"
+
+
+def _parse_official_component_amount(raw_text: str) -> dict | None:
+    """解析 TFDA「保健功效相關成分」欄位裡單一原始文字（例如「EPA 391 ~ 529
+    mg/g」），拆出成分代碼與含量範圍。只支援「代碼 數字 ~ 數字 mg/g」這種
+    固定格式（截止時間接近，本輪不擴大支援範圍，見規則六），格式不符就
+    回傳 None，呼叫端改用原始文字 raw fallback，不自行猜測或硬套格式。
+    """
+    if not raw_text:
+        return None
+    match = _OFFICIAL_COMPONENT_AMOUNT_PATTERN.match(str(raw_text).strip())
+    if not match:
+        return None
+    code, amount_min_text, amount_max_text, unit = match.groups()
+
+    def _to_number(text: str):
+        return float(text) if "." in text else int(text)
+
+    return {
+        "code": code.upper(),
+        "raw_amount_text": f"{amount_min_text} ~ {amount_max_text} {unit}",
+        "amount_min": _to_number(amount_min_text),
+        "amount_max": _to_number(amount_max_text),
+        "amount_unit": unit,
+    }
+
+
+def _format_official_component_display_amount(amount_min, amount_max, amount_unit: str) -> str:
+    """把「每公克含量」轉成長輩看得懂的中文敘述。規則六／十：不得把 mg/g
+    轉換成「每顆」「每粒」「每份」「每日建議量」，因為原始資料本來就是
+    「每公克」為單位，不是每顆膠囊或每份的含量，轉換成那些單位會是捏造
+    換算；除了「數字範圍 + mg/g」以外的格式一律用 raw fallback，不擴大
+    支援範圍。
+    """
+    def _fmt(value) -> str:
+        return str(int(value)) if float(value).is_integer() else str(value)
+
+    unit_label = "毫克" if amount_unit == "mg/g" else amount_unit
+    return f"每公克約含 {_fmt(amount_min)}～{_fmt(amount_max)} {unit_label}"
+
+
+def _extract_official_component_leading_code(raw_text: str) -> str | None:
+    """從原始文字開頭擷取可能的成分代碼（例如「EPA 不少於 391 mg/g」→
+    "EPA"），只用來嘗試查表，不代表這就是「正確答案」；查無受控對照時
+    完全不影響是否顯示這筆官方成分（規則二：glossary 只能提供額外的中文
+    名稱／英文全名／長輩友善說明，不能決定該官方成分是否存在）。
+    """
+    if not raw_text:
+        return None
+    match = _OFFICIAL_COMPONENT_LEADING_CODE_PATTERN.match(str(raw_text).strip())
+    return match.group(1).upper() if match else None
+
+
+def _extract_official_component_name_portion(raw_text: str) -> str:
+    """glossary 查無對照時，嘗試從原始文字裡取出「數字含量之前」的名稱片段
+    當作顯示名稱（例如「未知官方成分 X 20 mg」→「未知官方成分 X」）；找不到
+    數字就整段原始文字都當作名稱，不得因此漏掉官方原始內容。
+    """
+    text = str(raw_text or "").strip()
+    if not text:
+        return text
+    match = _OFFICIAL_COMPONENT_NAME_PORTION_PATTERN.match(text)
+    portion = match.group(1).strip() if match else ""
+    return portion or text
+
+
+def build_official_component_items(
+    raw_component_texts: list[str], source: str, source_url: str | None
+) -> list[dict]:
+    """把 TFDA「保健功效相關成分」原始文字（例如 ["EPA 391 ~ 529 mg/g",
+    "DHA 259 ~ 351 mg/g"]）轉成 official_component_items。
+
+    核心規則（P0 修正）：只要 TFDA 精確命中的同一產品紀錄中，「保健功效
+    相關成分」存在非空內容，就必須保留並顯示，不得因為 glossary 查無對照、
+    含量格式解析失敗、單位不認識、不是範圍數值、中文說明尚未收錄而刪除
+    整筆官方成分——glossary 只能提供額外的中文名稱／英文全名／長輩友善
+    說明，不能決定該官方成分是否存在。
+
+    三層顯示策略：
+    1. 已知成分（glossary 命中）且含量格式可解析：顯示長輩友善名稱＋
+       「每公克約含...」含量敘述＋glossary 說明。
+    2. 已知成分但含量格式無法標準化：顯示長輩友善名稱＋
+       「官方資料：{原始文字}」＋glossary 說明，不自行換算、不丟棄原始內容。
+    3. 完全查無 glossary 對照：顯示（盡力擷取的）原始名稱片段＋
+       「官方資料：{原始文字}」＋「目前系統尚未收錄此成分的中文白話說明。」，
+       不得由 LLM 自動生成說明、不得猜測中文名稱或用途。
+    """
+    items = []
+    for raw_text in raw_component_texts or []:
+        raw_component_text = str(raw_text).strip() if raw_text else ""
+        if not raw_component_text:
+            continue
+
+        parsed = _parse_official_component_amount(raw_component_text)
+        code = parsed["code"] if parsed else _extract_official_component_leading_code(raw_component_text)
+        glossary_entry = lookup_official_component(code) if code else None
+
+        if glossary_entry:
+            zh_name = glossary_entry["zh_name"]
+            english_name = glossary_entry["english_name"]
+            display_name = glossary_entry["display_name"]
+            plain_description = glossary_entry["plain_description"]
+            elder_friendly_description = glossary_entry["elder_friendly_description"]
+            description_status = "controlled_glossary"
+        else:
+            zh_name = None
+            english_name = None
+            display_name = _extract_official_component_name_portion(raw_component_text)
+            plain_description = ""
+            elder_friendly_description = _OFFICIAL_COMPONENT_UNKNOWN_DESCRIPTION
+            description_status = "not_available"
+
+        if parsed:
+            raw_amount_text = parsed["raw_amount_text"]
+            display_amount = _format_official_component_display_amount(
+                parsed["amount_min"], parsed["amount_max"], parsed["amount_unit"]
+            )
+            amount_parse_status = "parsed"
+        else:
+            raw_amount_text = None
+            display_amount = f"官方資料：{raw_component_text}"
+            amount_parse_status = "raw_fallback"
+
+        items.append(
+            {
+                "code": code,
+                "zh_name": zh_name,
+                "english_name": english_name,
+                "display_name": display_name,
+                "raw_component_text": raw_component_text,
+                "raw_component_name": code,
+                "raw_amount_text": raw_amount_text,
+                "display_amount": display_amount,
+                "plain_description": plain_description,
+                "elder_friendly_description": elder_friendly_description,
+                "description_status": description_status,
+                "amount_parse_status": amount_parse_status,
+                "source": source,
+                "source_url": source_url,
+                "data_scope": "health_effect_related_components",
+            }
+        )
+    return items
+
+
 def _build_ingredient_items(raw_ingredients: list[str], source_type: str) -> list[dict]:
     """把資料庫查到的原始成分名稱轉成顯示層用的結構（見 ingredient_glossary.py）。
 
@@ -1996,6 +2146,47 @@ def _build_ingredient_items(raw_ingredients: list[str], source_type: str) -> lis
             }
         )
     return items
+
+
+def _derive_context_aware_insufficient_data_guidance(
+    input_type: str, has_ocr_ingredient_hint: bool
+) -> dict:
+    """規則十五／十六：確認產品但查無任何可確認成分（含 TFDA／Neo4j 補查後
+    仍然沒有）、或完全查無產品時的「下一步」建議，必須依輸入情境判斷，不得
+    固定要求拍攝包裝背面，不得假設使用者手邊有實體產品，照片只能是選擇性
+    補充方式之一。
+
+    - 圖片輸入、且既有 OCR／Vision 已辨識出成分標示內容（情境 C）：不得再次
+      要求拍攝成分表，改提示已使用既有辨識結果，如需進一步確認可提供官方
+      識別資訊。
+    - 圖片輸入、但只看得到正面（沒有成分標示內容，情境 B）：這裡才可以
+      自然建議補拍背面，但仍要同時保留其他輸入方式，不能只有這一個選項。
+    - 純文字（或語音／連結等非圖片輸入，情境 A）：不得假設使用者手邊有
+      實體產品，不得直接命令拍照；改提供完整品名、許可證字號、資料來源等
+      多種替代方式，照片只能是其中「若之後手邊有產品」的順帶選項。
+    """
+    if input_type == "image" and has_ocr_ingredient_hint:
+        return {
+            "scenario": "image_with_label",
+            "recommendations": [
+                "已使用包裝標示辨識結果供您參考，如需進一步確認，可提供完整品名或健康食品許可證字號。",
+            ],
+        }
+    if input_type == "image":
+        return {
+            "scenario": "image_front_only",
+            "recommendations": [
+                "目前從這張照片與可查詢資料中，還無法確認完整成分。若方便，可再提供包裝背面的原料或成分標示。",
+                "也可以提供完整品名或健康食品許可證字號，讓系統進一步確認。",
+            ],
+        }
+    return {
+        "scenario": "text_only",
+        "recommendations": [
+            "您可以提供更完整的產品名稱、許可證字號或產品資料來源，讓系統進一步確認。"
+            "若之後手邊有產品，也可以傳送包裝上的成分標示照片。",
+        ],
+    }
 
 
 def generate_ingredient_report(pipeline_result: dict) -> dict:
@@ -2021,6 +2212,10 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
     # 才可以說「已找到資料庫產品紀錄」；提前算出來，品牌／申請商解析與成分
     # 補充查詢都需要用到。
     is_exact_found = product_stage.get("status") == "found"
+    # 規則十五：「資料不足」下一步建議必須依輸入情境判斷，沿用既有
+    # input_type 欄位（text／image／speech／link／unknown），不得另外建立
+    # 功能重複的平行欄位；提前算出來供狀態機使用。
+    input_type = _extract_input_type(pipeline_result)
 
     product_name = found_product.get("product_name") or label_info.get("product_name") or "本次未能辨識出明確的產品名稱"
 
@@ -2038,19 +2233,36 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
     # verified_ingredients；使用者輸入（entities／label_information）萃取出來的
     # 成分只是「使用者提及」，不能當作已驗證資料放進 verified_ingredients／
     # ingredients（成分列表），兩者不可以混用，也不可以互相 fallback。
-    #
-    # 同一產品身分補充查詢（規則四，main.py 的 _attach_ingredient_enrichment
-    # 附加）：這筆確認產品本身沒有成分資料時，才允許併入補充查詢找到的
-    # ingredients；不得覆寫 found_product 其他欄位（品名／申請商／許可證仍
-    # 以原始確認結果為準），也不得在找到候選（confirmation_required）階段
-    # 套用任何補充成分。
-    enrichment_stage = pipeline_result.get("ingredient_enrichment_stage") or {}
-    enriched_ingredients = None
-    if enrichment_stage.get("status") == "found":
-        enriched_product = enrichment_stage.get("matched_product") or {}
-        enriched_ingredients = enriched_product.get("ingredients")
+    verified_ingredients = _dedupe_list(found_product.get("ingredients"))
 
-    verified_ingredients = _dedupe_list(found_product.get("ingredients") or enriched_ingredients)
+    # 同一產品身分補充查詢（規則四／六／七／八，main.py 的
+    # _attach_ingredient_enrichment 附加）：這筆確認產品本身沒有成分資料時，
+    # 才會嘗試對 TFDA／Neo4j 做精確身分成分補查。TFDA 的 ingredients 來自
+    # 「保健功效相關成分」，Neo4j 的 ingredients 來自 CONTAINS 關係，兩者都
+    # 不是完整原料表，不得直接併入 verified_ingredients／主要營養機能成分
+    # 這種暗示「完整成分」的欄位，必須用獨立的 official_component_items
+    # （data_scope 明確標示）分開呈現。兩來源都找到同一產品時，優先顯示
+    # TFDA（官方公開資料，含量範圍更完整），Neo4j 視為補充佐證，不直接疊加
+    # 進使用者看到的成分清單，避免 DHA／DHA（二十二碳六烯酸）重複顯示。
+    enrichment_stage = pipeline_result.get("ingredient_enrichment_stage") or {}
+    enrichment_attempted = bool(enrichment_stage.get("attempted"))
+    enrichment_status = enrichment_stage.get("status", "not_attempted")
+    enrichment_match_basis = enrichment_stage.get("match_basis")
+    enrichment_selected_source = enrichment_stage.get("selected_source")
+    enrichment_sources_attempted = enrichment_stage.get("sources_attempted") or []
+    enrichment_source_results = enrichment_stage.get("source_results") or {}
+    enrichment_matched_product = enrichment_stage.get("matched_product") or {}
+
+    official_component_items: list[dict] = []
+    ingredient_data_scope = None
+    if enrichment_status == "found" and enrichment_selected_source:
+        official_component_items = build_official_component_items(
+            enrichment_matched_product.get("ingredients"),
+            source=enrichment_selected_source.upper() if enrichment_selected_source == "tfda" else "Neo4j",
+            source_url=enrichment_matched_product.get("source_url"),
+        )
+        if official_component_items:
+            ingredient_data_scope = official_component_items[0]["data_scope"]
     user_mentioned_ingredients = (
         _dedupe_list(entities.get("ingredients"))
         or _dedupe_list(label_info.get("ingredients"))
@@ -2188,29 +2400,68 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         has_verified_ingredients = bool(verified_ingredients)
         has_approved_claim_categories = bool(approved_health_claim_categories)
         has_approved_claims = has_approved_claim_categories or bool(approved_health_claim_text)
-        # 狀態 C：exact_found_without_ingredients——已透過精確查詢／stable_id
-        # 確認產品身分（found_product 存在），但這筆紀錄本身沒有完整成分表；
-        # 跟狀態 D（連身分都沒確認）明確區分，內容獨立於 A／B／D 共用邏輯。
+        has_official_related_components = bool(official_component_items)
+        # 狀態 C／F：exact_found_without_ingredients／
+        # exact_found_with_official_related_components——已透過精確查詢／
+        # stable_id 確認產品身分（found_product 存在），但這筆紀錄本身沒有
+        # 完整成分表；跟狀態 D（連身分都沒確認）明確區分，內容獨立於
+        # A／B／D 共用邏輯。
         is_exact_found_without_ingredients = is_exact_found and not has_verified_ingredients
 
-        if is_exact_found_without_ingredients:
-            # 不得使用「本次未能辨識出明確成分」「AI 無法辨識成分」「已找到
-            # 成分與功效」「成分資訊詢問」這類措辭，必須明確表達「產品身分
-            # 已確認，只是這筆紀錄沒有成分資料」。
+        if is_exact_found_without_ingredients and has_official_related_components:
+            # 狀態 F：exact_found_with_official_related_components——TFDA／
+            # Neo4j 精確身分成分補查（規則四／六／七／八）找到官方保健功效
+            # 相關成分。不得把這個狀態當成「取得完整原料」，也不得再顯示
+            # 狀態 C 的「產品紀錄未提供可驗證成分」文字（矛盾）。
             conclusion_emoji, conclusion_text = (
-                "🟡",
-                "已確認此產品，但目前查到的產品紀錄未提供可驗證的完整成分資料。",
+                "🟢",
+                "已確認此產品，並在 TFDA 官方資料中查到保健功效相關成分。",
             )
+            component_names = "、".join(item["display_name"] for item in official_component_items)
             ai_summary = (
-                "已確認產品身分與健康食品許可資料，但此筆紀錄未提供完整成分表，"
-                "因此目前無法列出可驗證成分。"
+                f"已確認產品身分與健康食品許可資料，並在 TFDA 官方資料中查到保健功效相關成分（{component_names}）。"
+                "以上為保健功效相關成分，不等於完整原料或配方。"
             )
-            key_points = ["此筆產品紀錄未提供可驗證的完整成分資料。"]
-            # 官方核准保健功效只能作為補充資訊，不得取代成分回答；只有標準化
-            # 欄位（approved_health_claim_categories）確實有值時才顯示。
+            key_points = [f"官方可確認的保健功效相關成分：{component_names}。"]
             if has_approved_claim_categories:
                 key_points.append(f"官方核准保健功效類別：{'、'.join(approved_health_claim_categories[:3])}")
-            recommendations = ["建議查看包裝背面的原料／成分標示，或拍攝清楚照片繼續查詢。"]
+            recommendations = [
+                "以上為 TFDA 許可資料中的保健功效相關成分，不等於產品的完整原料或完整配方；"
+                "如需完整成分表，建議直接查看包裝標示或洽詢廠商確認。"
+            ]
+        elif is_exact_found_without_ingredients:
+            # 不得使用「本次未能辨識出明確成分」「AI 無法辨識成分」「已找到
+            # 成分與功效」「成分資訊詢問」這類措辭，必須明確表達「產品身分
+            # 已確認，只是這筆紀錄與 TFDA／Neo4j 補查都沒有成分資料」。
+            if enrichment_status == "failed":
+                conclusion_emoji, conclusion_text = (
+                    "⚪",
+                    "已確認此產品，但本次查詢 TFDA／Neo4j 官方資料時發生問題，暫時無法確認成分內容。",
+                )
+                ai_summary = (
+                    "已確認產品身分與健康食品許可資料，但本次無法完成 TFDA／Neo4j 的成分補充查詢，"
+                    "建議稍後再試。"
+                )
+                key_points = ["本次 TFDA／Neo4j 成分補充查詢未能完成，非查無資料。"]
+                recommendations = ["建議稍後再試一次，或直接洽詢廠商確認成分資料。"]
+            else:
+                conclusion_emoji, conclusion_text = (
+                    "🟡",
+                    "已找到這項產品，但目前可查詢的資料未提供可確認的成分內容。",
+                )
+                ai_summary = (
+                    "已確認產品身分與健康食品許可資料，但這筆紀錄、TFDA 與 Neo4j 官方資料"
+                    "都未提供可確認的成分內容，因此目前無法列出可驗證成分。"
+                )
+                key_points = ["目前可查詢的資料未提供可確認的成分內容。"]
+                # 官方核准保健功效只能作為補充資訊，不得取代成分回答；只有標準化
+                # 欄位（approved_health_claim_categories）確實有值時才顯示。
+                if has_approved_claim_categories:
+                    key_points.append(f"官方核准保健功效類別：{'、'.join(approved_health_claim_categories[:3])}")
+                guidance = _derive_context_aware_insufficient_data_guidance(
+                    input_type, bool(user_mentioned_ingredients)
+                )
+                recommendations = guidance["recommendations"]
         else:
             # 狀態文字依「是否精確找到產品」「有沒有已驗證成分」「有沒有官方核准
             # 保健功效」動態決定，不再由使用者自己的宣稱文字（effect_descriptions）
@@ -2257,7 +2508,12 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
             if has_verified_ingredients:
                 recommendations = ["建議依照產品標示的使用方式與建議攝取量食用，如有疑慮請諮詢藥師。"]
             else:
-                recommendations = ["請拍攝包裝背面的原料／成分欄位，以便繼續查詢。"]
+                # 狀態 D：not_found，下一步建議依輸入情境判斷（規則十五），
+                # 不得固定要求拍攝包裝背面、不得假設使用者手邊有實體產品。
+                guidance = _derive_context_aware_insufficient_data_guidance(
+                    input_type, bool(user_mentioned_ingredients)
+                )
+                recommendations = guidance["recommendations"]
 
     # 狀態 D（not_found）不顯示健康食品許可證／官方功效／成分一般作用／使用
     # 方式／警語；這裡統一把 usage／warnings 在非精確確認狀態下清空，讓
@@ -2284,6 +2540,20 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         if is_exact_found
         else _build_ingredient_not_found_source_note(product_stage.get("attempted_sources") or [])
     )
+    # 狀態 F（exact_found_with_official_related_components）的資料來源改用
+    # 官方成分補查實際命中的來源，顯示官方來源網址與實際快取更新日期
+    # （規則十四），不得沿用 _describe_product_retrieval() 描述的「確認產品
+    # 本身」查詢來源（那可能是 Supabase，不是保健功效相關成分的真正來源）。
+    if official_component_items:
+        source_label = "TFDA 官方公開資料快取" if enrichment_selected_source == "tfda" else "Neo4j 產品知識圖譜"
+        note_parts = [f"資料來源：{source_label}"]
+        source_url = enrichment_matched_product.get("source_url")
+        if source_url:
+            note_parts.append(f"官方來源網址：{source_url}")
+        cache_updated_at = enrichment_matched_product.get("cache_updated_at")
+        if cache_updated_at:
+            note_parts.append(f"快取更新日期：{cache_updated_at}")
+        note = "；".join(note_parts) + "。"
 
     # 卡片顯示狀態（除錯／測試專用，不必顯示在 Flex）：與既有 A／B／C／D／E
     # 狀態機定義一致，由同一組已經算好的欄位推導，不重複業務邏輯。
@@ -2292,13 +2562,12 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
     elif not is_exact_found:
         ingredient_display_state = "D"
     elif not verified_ingredients:
-        ingredient_display_state = "C"
+        ingredient_display_state = "F" if official_component_items else "C"
     elif approved_health_claim_categories or approved_health_claim_text:
         ingredient_display_state = "A"
     else:
         ingredient_display_state = "B"
 
-    input_type = _extract_input_type(pipeline_result)
     return {
         "title": "成分／功效查詢",
         "input_type": input_type,
@@ -2335,12 +2604,26 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         "ingredient_general_descriptions": ingredient_general_descriptions,
         "health_food_permit_number": health_food_permit_number,
         "ingredient_display_state": ingredient_display_state,
-        # 除錯／測試專用欄位（規則四），不必顯示在 Flex。
-        "ingredient_enrichment_attempted": bool(enrichment_stage.get("attempted")),
-        "ingredient_enrichment_status": enrichment_stage.get("status", "not_attempted"),
-        "ingredient_enrichment_match_basis": enrichment_stage.get("match_basis"),
-        "ingredient_enrichment_source": enrichment_stage.get("source"),
-        "ingredient_enrichment_stable_id": enrichment_stage.get("stable_id"),
+        # 除錯／測試專用欄位（規則十二），不必全部顯示在 Flex。
+        "ingredient_enrichment_attempted": enrichment_attempted,
+        "ingredient_enrichment_status": enrichment_status,
+        "ingredient_enrichment_match_basis": enrichment_match_basis,
+        "ingredient_enrichment_selected_source": enrichment_selected_source,
+        "ingredient_enrichment_sources_attempted": enrichment_sources_attempted,
+        "ingredient_enrichment_source_results": enrichment_source_results,
+        "ingredient_enrichment_evidence": [
+            {
+                "source": source_name,
+                "matched_product_name": (result.get("product") or {}).get("matched_product_name")
+                or (result.get("product") or {}).get("product_name"),
+                "matched_permit_number": (result.get("product") or {}).get("health_food_permit_number"),
+                "ingredient_count": len((result.get("product") or {}).get("ingredients") or []),
+            }
+            for source_name, result in enrichment_source_results.items()
+            if result.get("status") == "found"
+        ],
+        "ingredient_data_scope": ingredient_data_scope,
+        "official_component_items": official_component_items,
     }
 
 

@@ -74,3 +74,23 @@ def run_product_lookup_by_stable_id(stable_id: str | None) -> dict | None:
     module = load_tool_module("knowledge_retrieval")
     find_product_by_stable_id = getattr(module, "find_product_by_stable_id")
     return find_product_by_stable_id(stable_id=stable_id)
+
+
+def run_exact_product_ingredient_enrichment(
+    permit_number: str | None, product_name: str, applicant: str | None
+) -> dict:
+    """ingredient_query 專用：已透過 stable_id 精確確認產品身分，但該筆紀錄
+    自己沒有 verified_ingredients 時，對「同一產品身分」分別、獨立查詢 TFDA
+    與 Neo4j（不透過 run_product_retrieval() 的 Supabase→Neo4j→TFDA
+    「第一個找到就停止」鏈路，避免 Supabase 找到但沒有成分時，TFDA／Neo4j
+    永遠沒有機會被查詢）。
+    """
+    module = load_tool_module("knowledge_retrieval")
+    retrieve_exact_product_ingredient_enrichment = getattr(
+        module, "retrieve_exact_product_ingredient_enrichment"
+    )
+    return retrieve_exact_product_ingredient_enrichment(
+        permit_number=permit_number,
+        product_name=product_name,
+        applicant=applicant,
+    )

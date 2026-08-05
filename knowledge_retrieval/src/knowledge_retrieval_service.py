@@ -286,6 +286,180 @@ def find_similar_brand_candidates(
     return {"status": "not_found", "source": None, "candidates": []}
 
 
+# ---------------------------------------------------------------------------
+# ingredient_query 專用：已透過 stable_id 精確確認產品身分、但該筆紀錄自己
+# 沒有 verified_ingredients 時的「同一產品身分」成分補充查詢。
+#
+# 不得呼叫 retrieve_product_info()／run_product_retrieval()：那條鏈路是
+# Supabase → Neo4j → TFDA「第一個找到就停止、不跨來源合併」，Supabase 的
+# info_health_food 表本來就沒有 ingredients 欄位，一旦 Supabase 先找到（即使
+# 沒有成分），Neo4j／TFDA 就永遠沒有機會被查詢，即使它們確實握有這項產品的
+# 成分關聯資料（見唯讀根因稽核：TFDA 保健功效相關成分、Neo4j CONTAINS
+# Ingredient 關係）。這裡改成分別、獨立查詢 TFDA 與 Neo4j，兩者都會被嘗試，
+# 不會因為某一個來源「找到但沒有成分」就跳過另一個來源。
+# ---------------------------------------------------------------------------
+
+
+def _normalize_identity_text(value) -> str:
+    """身分比對專用的正規化：只用於嚴格比對（完全相同才算符合），不是模糊
+    比對。跟 line_demo_app/report_agent.py 的 _normalize_dedupe_text() 邏輯
+    一致（NFKC、去除常見標點、收攏空白、轉小寫），但 adapter／service 層
+    之間不互相 import，是既有慣例，因此在這裡獨立實作一份。
+    """
+    import re
+    import unicodedata
+
+    if not value:
+        return ""
+    text = unicodedata.normalize("NFKC", str(value))
+    text = text.replace("\r\n", " ").replace("\n", " ").replace("\t", " ")
+    text = re.sub(r"[®™©·・、，,。.\-_/\\|()（）\[\]【】\"'　]+", "", text)
+    text = re.sub(r"\s+", "", text)
+    return text.strip().lower()
+
+
+def _tfda_exact_lookup(
+    permit_number: str | None, product_name: str | None, applicant: str | None, debug: bool
+) -> dict:
+    """獨立查詢 TFDA 官方資料快取，嚴格身分比對：優先用許可證字號完全相同
+    （直接用既有 get_by_stable_id()，字號本身就是唯一鍵，不需要另外比對品名
+    ／申請商）；沒有許可證字號時，才允許用「品名＋申請商都完全相同」比對，
+    不得只比對品名或只比對申請商。
+    """
+    try:
+        adapter = TfdaAdapter()
+    except Exception as exc:
+        return {"status": "failed", "product": None, "match_basis": None, "error": str(exc)}
+
+    if not adapter.available:
+        return {"status": "not_connected", "product": None, "match_basis": None}
+
+    try:
+        if permit_number:
+            product = adapter.get_by_stable_id(permit_number)
+            if product:
+                return {"status": "found", "product": product, "match_basis": "permit_number"}
+
+        if product_name and applicant:
+            normalized_name = _normalize_identity_text(product_name)
+            normalized_applicant = _normalize_identity_text(applicant)
+            candidates = adapter.find_product(
+                brand_name=applicant, product_name=product_name, max_results=10, debug=debug
+            )
+            for candidate in candidates:
+                candidate_name = candidate.get("matched_product_name") or candidate.get("product_name")
+                candidate_applicant = candidate.get("matched_applicant") or candidate.get("brand_name")
+                if (
+                    _normalize_identity_text(candidate_name) == normalized_name
+                    and _normalize_identity_text(candidate_applicant) == normalized_applicant
+                ):
+                    return {"status": "found", "product": candidate, "match_basis": "exact_name_applicant"}
+
+        return {"status": "not_found", "product": None, "match_basis": None}
+    except Exception as exc:
+        return {"status": "failed", "product": None, "match_basis": None, "error": str(exc)}
+
+
+def _neo4j_exact_lookup(
+    permit_number: str | None, product_name: str | None, applicant: str | None
+) -> dict:
+    """獨立查詢 Neo4j 產品知識圖譜，嚴格身分比對規則與 TFDA 相同（許可證字號
+    優先，其次品名＋申請商都完全相同）。只有身分嚴格比對通過的 Product
+    節點，才可以使用它 CONTAINS 的 Ingredient 節點（見
+    Neo4jAdapter.get_exact_product_with_ingredients()）。
+    """
+    try:
+        adapter = Neo4jAdapter()
+    except Exception as exc:
+        return {"status": "failed", "product": None, "match_basis": None, "error": str(exc)}
+
+    if not adapter.available:
+        return {"status": "not_connected", "product": None, "match_basis": None}
+
+    try:
+        product = None
+        match_basis = None
+        if permit_number:
+            product = adapter.get_exact_product_with_ingredients(license_no=permit_number)
+            if product:
+                match_basis = "permit_number"
+        if product is None and product_name and applicant:
+            product = adapter.get_exact_product_with_ingredients(
+                product_name=product_name, applicant=applicant
+            )
+            if product:
+                match_basis = "exact_name_applicant"
+
+        if product:
+            return {"status": "found", "product": product, "match_basis": match_basis}
+        return {"status": "not_found", "product": None, "match_basis": None}
+    except Exception as exc:
+        return {"status": "failed", "product": None, "match_basis": None, "error": str(exc)}
+
+
+def retrieve_exact_product_ingredient_enrichment(
+    permit_number: str | None,
+    product_name: str,
+    applicant: str | None,
+    debug: bool = False,
+) -> dict:
+    """已透過 stable_id 精確確認產品身分、但該筆紀錄自己沒有 verified_
+    ingredients 時的「同一產品身分」成分補充查詢（規則見呼叫端
+    main.py 的 _attach_ingredient_enrichment()）。
+
+    - 不呼叫 retrieve_product_info()／run_product_retrieval()。
+    - 不是「第一個找到就停止」：TFDA 與 Neo4j 一定都會被嘗試，各自的查詢
+      結果都會保留在 source_results，不會因為某一個來源「找到但沒有成分」
+      就跳過另一個來源。
+    - 身分比對嚴格：許可證字號完全相同優先；沒有許可證字號時，才允許用
+      「品名＋申請商都完全相同」；不得使用同申請商但品名不同、同品牌、
+      部分相似等寬鬆條件。
+    - 兩個來源都找到同一產品時，優先顯示 TFDA（官方公開資料，含量範圍更
+      完整），Neo4j 視為補充佐證，不直接把 Neo4j 的成分名稱疊加進使用者
+      看到的成分清單，避免 DHA／DHA（二十二碳六烯酸）這種重複顯示。
+    """
+    sources_attempted: list[str] = []
+
+    sources_attempted.append("tfda")
+    tfda_result = _tfda_exact_lookup(permit_number, product_name, applicant, debug)
+
+    sources_attempted.append("neo4j")
+    neo4j_result = _neo4j_exact_lookup(permit_number, product_name, applicant)
+
+    source_results = {"tfda": tfda_result, "neo4j": neo4j_result}
+
+    if tfda_result["status"] == "found":
+        selected_source = "tfda"
+        selected_product = tfda_result["product"]
+        match_basis = tfda_result["match_basis"]
+        status = "found"
+    elif neo4j_result["status"] == "found":
+        selected_source = "neo4j"
+        selected_product = neo4j_result["product"]
+        match_basis = neo4j_result["match_basis"]
+        status = "found"
+    else:
+        selected_source = None
+        selected_product = None
+        match_basis = None
+        # 「查無資料」跟「查詢失敗」是兩種不同狀態：任一來源真的因為連線／
+        # 執行錯誤而失敗，且沒有任何來源找到資料，就必須誠實回報失敗，
+        # 不能算成查無資料。
+        if any(result["status"] == "failed" for result in source_results.values()):
+            status = "failed"
+        else:
+            status = "not_found"
+
+    return {
+        "status": status,
+        "selected_source": selected_source,
+        "match_basis": match_basis,
+        "product": selected_product,
+        "sources_attempted": sources_attempted,
+        "source_results": source_results,
+    }
+
+
 def find_product_by_stable_id(stable_id: str | None, debug: bool = False) -> dict | None:
     """使用者從候選清單確認某一項產品後，依 stable_id（find_similar_brand_candidates
     產生）精確取得該產品的完整資料，用來產生成分報告。stable_id 格式固定為

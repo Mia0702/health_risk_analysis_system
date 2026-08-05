@@ -22,8 +22,8 @@ import re
 _INGREDIENT_GLOSSARY: dict[str, tuple[str, str, str]] = {
     "FISH OIL": ("魚油", "active", "萃取自魚類的油脂，是常見的 Omega-3 脂肪酸來源。"),
     "DHA ALGAL OIL": ("DHA 藻油", "active", "由藻類萃取，是 DHA（Omega-3 脂肪酸的一種）的來源。"),
-    "EPA": ("EPA", "active", "Omega-3 脂肪酸的一種，常見於魚油產品中。"),
-    "DHA": ("DHA", "active", "Omega-3 脂肪酸的一種，常見於魚油或藻油產品中。"),
+    "EPA": ("二十碳五烯酸", "active", "魚油中常見的 Omega-3 脂肪酸之一。"),
+    "DHA": ("二十二碳六烯酸", "active", "魚油中常見的 Omega-3 脂肪酸之一，也是人體內可找到的脂肪酸成分。"),
     "TOCOPHEROLS CONCENTRATE, MIXED": (
         "混合濃縮生育醇（維生素E）",
         "other",
@@ -68,3 +68,48 @@ def lookup_ingredient(raw_name: str) -> tuple[str | None, str, str]:
         return None, "unknown", ""
     zh_name, role_type, plain_description = entry
     return zh_name, role_type, plain_description
+
+
+# ---------------------------------------------------------------------------
+# 官方成分補充查詢（TFDA「保健功效相關成分」／Neo4j CONTAINS Ingredient）
+# 專用的長輩友善受控字典。跟上面 _INGREDIENT_GLOSSARY（一般成分列表用）是
+# 兩個不同用途的對照表，不合併使用：這裡多了 code／英文全名／顯示用格式
+# ／長輩友善白話說明，且說明文字明確加註「這是成分名稱，不代表可以單獨
+# 治療疾病」，避免使用者把成分名稱誤認為療效保證。不得由 LLM 或其他方式
+# 即時產生或擴寫這裡的文字，也不得加入疾病治療、預防或效果保證的字眼。
+# ---------------------------------------------------------------------------
+_OFFICIAL_COMPONENT_GLOSSARY: dict[str, dict[str, str]] = {
+    "EPA": {
+        "code": "EPA",
+        "zh_name": "二十碳五烯酸",
+        "english_name": "Eicosapentaenoic Acid",
+        "display_name": "EPA（二十碳五烯酸）",
+        "plain_description": "魚油中常見的 Omega-3 脂肪酸之一。",
+        "elder_friendly_description": (
+            "EPA 是魚油中常見的 Omega-3 脂肪酸。這是成分名稱，不代表可以單獨治療疾病。"
+        ),
+    },
+    "DHA": {
+        "code": "DHA",
+        "zh_name": "二十二碳六烯酸",
+        "english_name": "Docosahexaenoic Acid",
+        "display_name": "DHA（二十二碳六烯酸）",
+        "plain_description": "魚油中常見的 Omega-3 脂肪酸之一，也是人體內可找到的脂肪酸成分。",
+        "elder_friendly_description": (
+            "DHA 是魚油中常見的 Omega-3 脂肪酸，也是人體內可找到的脂肪酸成分之一。"
+        ),
+    },
+}
+
+
+def lookup_official_component(code: str) -> dict | None:
+    """官方成分補充查詢專用：依受控字典查出 code（例如 "EPA"／"DHA"）對應的
+    中文名稱、英文全名、顯示格式與長輩友善白話說明。
+
+    查無受控對照時回傳 None，呼叫端必須自行決定如何處理（例如整筆略過，
+    不得由 LLM 或其他方式自行猜測翻譯或說明）。
+    """
+    if not code:
+        return None
+    entry = _OFFICIAL_COMPONENT_GLOSSARY.get(str(code).strip().upper())
+    return dict(entry) if entry else None

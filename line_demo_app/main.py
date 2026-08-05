@@ -25,7 +25,6 @@ from report_agent import (
     generate_safety_query_report,
     derive_registration_fallback_product_query,
     classify_registration_fallback_match,
-    classify_ingredient_enrichment_match,
     is_pipeline_failed,
     build_failure_notice,
 )
@@ -55,6 +54,7 @@ try:
         find_similar_brand_candidates,
         find_product_by_stable_id,
         run_product_retrieval,
+        run_exact_product_ingredient_enrichment,
     )
 except ImportError:
     from .app_config import LINE_DEMO_INPUT_DIR
@@ -73,6 +73,7 @@ except ImportError:
         find_similar_brand_candidates,
         find_product_by_stable_id,
         run_product_retrieval,
+        run_exact_product_ingredient_enrichment,
     )
 
 app = FastAPI()
@@ -201,20 +202,23 @@ def _attach_similar_brand_candidates(pipeline_result: dict) -> None:
 
 
 def _attach_ingredient_enrichment(pipeline_result: dict) -> None:
-    """ingredient_query 專用：已精確查到產品身分（product_retrieval_stage
-    found），但這筆紀錄本身沒有 verified_ingredients（狀態
-    exact_found_without_ingredients）時，嘗試對「同一產品身分」做一次補充
-    查詢，看看有沒有另一筆資料紀錄剛好記載了這項產品的成分。
+    """ingredient_query 專用：已透過 stable_id／精確查詢確認產品身分
+    （product_retrieval_stage found），但這筆紀錄本身沒有 verified_
+    ingredients 時，對「同一產品身分」分別、獨立查詢 TFDA 與 Neo4j。
 
-    只允許以下兩種身分匹配基準之一（見 report_agent.py 的
-    classify_ingredient_enrichment_match()）：
+    只允許以下兩種身分匹配基準之一（見 knowledge_retrieval_service.py 的
+    retrieve_exact_product_ingredient_enrichment()）：
     1. 健康食品許可證字號完全相同；
     2. normalized product_name 與 normalized 申請商／品牌都完全相同。
     不得使用同品牌、部分相似品名、相似候選排序等寬鬆條件，避免把「日本
     大研頂級魚油軟膠囊」的成分套給「大研德國極品魚油軟膠囊」。
 
-    重複使用既有的 run_product_retrieval()（brand_name 固定為 None，避免
-    硬性排除），不新增資料來源，也不改變 Supabase→Neo4j→TFDA 查詢順序。
+    不得呼叫 run_product_retrieval()（Supabase→Neo4j→TFDA「第一個找到就
+    停止」的一般查詢鏈）：Supabase 的 info_health_food 表結構上沒有
+    ingredients 欄位，若沿用一般查詢鏈，Supabase 對同一品名重新查詢時還是
+    會「找到」同一筆沒有成分的紀錄，導致 Neo4j／TFDA 永遠沒有機會被查詢
+    （見唯讀根因稽核）。改呼叫 run_exact_product_ingredient_enrichment()，
+    TFDA 與 Neo4j 一定都會被獨立嘗試，不會互相阻擋。
     """
     product_stage = pipeline_result.get("product_retrieval_stage") or {}
     if product_stage.get("status") != "found":
@@ -234,46 +238,41 @@ def _attach_ingredient_enrichment(pipeline_result: dict) -> None:
             "attempted": False,
             "status": "not_attempted",
             "match_basis": None,
+            "selected_source": None,
+            "sources_attempted": [],
+            "source_results": {},
+            "matched_product": None,
         }
         return
 
     try:
-        retrieval_result = run_product_retrieval(brand_name=None, product_name=product_name)
+        enrichment_result = run_exact_product_ingredient_enrichment(
+            permit_number=permit_number,
+            product_name=product_name,
+            applicant=applicant,
+        )
     except Exception as exc:
-        print("ingredient_query 同一產品身分補充查詢失敗：", exc)
+        print("ingredient_query 精確產品成分補查失敗：", exc)
         traceback.print_exc()
         pipeline_result["ingredient_enrichment_stage"] = {
             "attempted": True,
             "status": "failed",
             "match_basis": None,
+            "selected_source": None,
+            "sources_attempted": [],
+            "source_results": {},
+            "matched_product": None,
         }
         return
 
-    match_info = classify_ingredient_enrichment_match(
-        permit_number=permit_number,
-        product_name=product_name,
-        applicant=applicant,
-        retrieval_result=retrieval_result,
-    )
-    matched_product = match_info.get("matched_product")
-
-    if not matched_product:
-        pipeline_result["ingredient_enrichment_stage"] = {
-            "attempted": True,
-            "status": "not_found",
-            "match_basis": None,
-        }
-        return
-
-    matched_permit = matched_product.get("health_food_permit_number")
-    matched_source = matched_product.get("record_source")
     pipeline_result["ingredient_enrichment_stage"] = {
         "attempted": True,
-        "status": "found",
-        "match_basis": match_info.get("match_basis"),
-        "source": matched_source,
-        "stable_id": f"{matched_source}:{matched_permit}" if matched_source and matched_permit else None,
-        "matched_product": matched_product,
+        "status": enrichment_result.get("status"),
+        "match_basis": enrichment_result.get("match_basis"),
+        "selected_source": enrichment_result.get("selected_source"),
+        "sources_attempted": enrichment_result.get("sources_attempted") or [],
+        "source_results": enrichment_result.get("source_results") or {},
+        "matched_product": enrichment_result.get("product"),
     }
 
 

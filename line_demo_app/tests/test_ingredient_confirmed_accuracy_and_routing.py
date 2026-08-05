@@ -138,11 +138,25 @@ def _a00458_confirmed_no_ingredients_product() -> dict:
     }
 
 
-def test_exact_found_without_ingredients_uses_required_wording(monkeypatch):
-    def fake_run_product_retrieval(**kwargs):
-        return {"status": "not_found", "source": None, "product": None, "candidates": [], "attempted_sources": []}
+def _fake_enrichment_not_found(**kwargs):
+    return {
+        "status": "not_found",
+        "selected_source": None,
+        "match_basis": None,
+        "product": None,
+        "sources_attempted": ["tfda", "neo4j"],
+        "source_results": {
+            "tfda": {"status": "not_found", "product": None, "match_basis": None},
+            "neo4j": {"status": "not_found", "product": None, "match_basis": None},
+        },
+    }
 
-    monkeypatch.setattr(main, "run_product_retrieval", fake_run_product_retrieval)
+
+def test_exact_found_without_ingredients_uses_required_wording(monkeypatch):
+    """規則十五：確認產品本身沒有成分，且 TFDA／Neo4j 補查也真的查無資料時
+    （狀態 C），必須明確表達「產品身分已確認，但查無可確認成分」。
+    """
+    monkeypatch.setattr(main, "run_exact_product_ingredient_enrichment", _fake_enrichment_not_found)
 
     pipeline_result = {
         "product_retrieval_stage": {
@@ -156,16 +170,9 @@ def test_exact_found_without_ingredients_uses_required_wording(monkeypatch):
     report = generate_ingredient_report(pipeline_result)
 
     assert report["ingredient_display_state"] == "C"
-    assert report["conclusion_text"] == "已確認此產品，但目前查到的產品紀錄未提供可驗證的完整成分資料。"
-    assert report["ai_summary"] == (
-        "已確認產品身分與健康食品許可資料，但此筆紀錄未提供完整成分表，"
-        "因此目前無法列出可驗證成分。"
-    )
-    assert report["key_points"] == [
-        "此筆產品紀錄未提供可驗證的完整成分資料。",
-        "官方核准保健功效類別：調節血脂",
-    ]
-    assert report["recommendations"] == ["建議查看包裝背面的原料／成分標示，或拍攝清楚照片繼續查詢。"]
+    assert report["conclusion_text"] == "已找到這項產品，但目前可查詢的資料未提供可確認的成分內容。"
+    assert report["key_points"][0] == "目前可查詢的資料未提供可確認的成分內容。"
+    assert "官方核准保健功效類別：調節血脂" in report["key_points"]
 
     banned_phrases = [
         "本次未能辨識出明確的成分",
@@ -177,12 +184,15 @@ def test_exact_found_without_ingredients_uses_required_wording(monkeypatch):
         assert phrase not in report["conclusion_text"]
         assert phrase not in report["ai_summary"]
 
+    # 純文字情境（本測試未設定 input_type，預設走文字情境）：不得直接命令
+    # 拍照、不得假設使用者手邊有實體產品，也不得只提供拍照這一個選項。
+    recommendation_text = "".join(report["recommendations"])
+    assert "請拍攝包裝背面" not in recommendation_text
+    assert "許可證字號" in recommendation_text or "產品名稱" in recommendation_text
+
 
 def test_approved_health_claims_do_not_replace_conclusion_and_keep_fixed_title(monkeypatch):
-    def fake_run_product_retrieval(**kwargs):
-        return {"status": "not_found", "source": None, "product": None, "candidates": [], "attempted_sources": []}
-
-    monkeypatch.setattr(main, "run_product_retrieval", fake_run_product_retrieval)
+    monkeypatch.setattr(main, "run_exact_product_ingredient_enrichment", _fake_enrichment_not_found)
 
     pipeline_result = {
         "product_retrieval_stage": {
@@ -218,8 +228,18 @@ def test_approved_health_claims_do_not_replace_conclusion_and_keep_fixed_title(m
     assert "官方核准保健功效類別" in titles
     flex_text = _flex_text(flex)
     assert "調節血脂" in flex_text
-    # 不得改寫為產品可治療、改善或預防疾病。
-    for banned in ("治療", "改善", "預防疾病", "根治"):
+    # 不得改寫為「產品可以治療／改善／預防／根治疾病」這種正面療效宣稱
+    # （明確標示「不代表可以單獨治療疾病」這種否定句是允許、甚至是規則十
+    # 要求的必要提醒，不算違規宣稱，因此檢查完整宣稱片語而不是裸字元）。
+    banned_claims = [
+        "可以治療",
+        "一定能",
+        "可以預防",
+        "可以改善",
+        "根治",
+        "保證有效",
+    ]
+    for banned in banned_claims:
         assert banned not in flex_text
 
 
@@ -281,27 +301,43 @@ def test_enrichment_does_not_apply_different_products_ingredients():
     assert result["matched_product"] is None
 
 
-def test_enrichment_attach_populates_verified_ingredients_via_main(monkeypatch):
+def test_enrichment_attach_populates_official_component_items_via_main(monkeypatch):
+    """規則四／六／七／八／十二：確認產品沒有成分時，改呼叫
+    run_exact_product_ingredient_enrichment()（不是 run_product_retrieval()），
+    TFDA 命中後填入 official_component_items，不直接併入 verified_ingredients
+    （那是完整成分欄位語意，TFDA 的保健功效相關成分不是完整成分表）。
+    """
     captured = {}
 
-    def fake_run_product_retrieval(**kwargs):
-        captured.update(kwargs)
+    def fake_run_exact_product_ingredient_enrichment(permit_number, product_name, applicant):
+        captured["permit_number"] = permit_number
+        captured["product_name"] = product_name
+        captured["applicant"] = applicant
+        tfda_product = {
+            "product_name": "大研德國極品魚油軟膠囊",
+            "matched_product_name": "大研德國極品魚油軟膠囊",
+            "matched_applicant": "大研生醫國際股份有限公司",
+            "health_food_permit_number": "衛部健食字第A00458號",
+            "ingredients": ["EPA 391 ~ 529 mg/g", "DHA 259 ~ 351 mg/g"],
+            "record_source": "tfda",
+            "source_url": "http://consumer.fda.gov.tw/Food/InfoHealthFoodDetail.aspx?nodeID=162&id=1566",
+            "cache_updated_at": "2026-07-31",
+        }
         return {
             "status": "found",
-            "source": "tfda",
-            "candidates": [
-                {
-                    "product_name": "大研德國極品魚油軟膠囊",
-                    "matched_product_name": "大研德國極品魚油軟膠囊",
-                    "matched_applicant": "大研生醫國際股份有限公司",
-                    "health_food_permit_number": "衛部健食字第A00458號",
-                    "ingredients": ["EPA", "DHA"],
-                    "record_source": "tfda",
-                }
-            ],
+            "selected_source": "tfda",
+            "match_basis": "permit_number",
+            "product": tfda_product,
+            "sources_attempted": ["tfda", "neo4j"],
+            "source_results": {
+                "tfda": {"status": "found", "product": tfda_product, "match_basis": "permit_number"},
+                "neo4j": {"status": "not_found", "product": None, "match_basis": None},
+            },
         }
 
-    monkeypatch.setattr(main, "run_product_retrieval", fake_run_product_retrieval)
+    monkeypatch.setattr(
+        main, "run_exact_product_ingredient_enrichment", fake_run_exact_product_ingredient_enrichment
+    )
 
     pipeline_result = {
         "product_retrieval_stage": {
@@ -313,31 +349,36 @@ def test_enrichment_attach_populates_verified_ingredients_via_main(monkeypatch):
     }
     main._attach_ingredient_enrichment(pipeline_result)
 
-    # 補充查詢不得夾帶品牌做硬性排除。
-    assert captured["brand_name"] is None
+    # 補充查詢用確認產品自己的許可證字號／品名／申請商，不夾帶其他寬鬆條件。
+    assert captured["permit_number"] == "衛部健食字第A00458號"
+    assert captured["product_name"] == "大研德國極品魚油軟膠囊"
+    assert captured["applicant"] == "大研生醫國際股份有限公司"
 
     stage = pipeline_result["ingredient_enrichment_stage"]
     assert stage["attempted"] is True
     assert stage["status"] == "found"
     assert stage["match_basis"] == "permit_number"
-    assert stage["stable_id"] == "tfda:衛部健食字第A00458號"
+    assert stage["selected_source"] == "tfda"
+    assert stage["sources_attempted"] == ["tfda", "neo4j"]
 
     report = generate_ingredient_report(pipeline_result)
-    assert report["verified_ingredients"] == ["EPA", "DHA"]
+    # TFDA 的「保健功效相關成分」不是完整成分表，不得併入 verified_ingredients。
+    assert report["verified_ingredients"] == []
+    assert report["ingredient_display_state"] == "F"
     assert report["ingredient_enrichment_attempted"] is True
     assert report["ingredient_enrichment_status"] == "found"
     assert report["ingredient_enrichment_match_basis"] == "permit_number"
-    assert report["ingredient_enrichment_stable_id"] == "tfda:衛部健食字第A00458號"
+    assert report["ingredient_enrichment_selected_source"] == "tfda"
+    assert report["ingredient_data_scope"] == "health_effect_related_components"
+    codes = [item["code"] for item in report["official_component_items"]]
+    assert codes == ["EPA", "DHA"]
     # 原始確認產品的品名／許可證仍以確認結果為準，不被補充查詢覆寫。
     assert report["product_name"] == "大研德國極品魚油軟膠囊"
     assert report["health_food_permit_number"] == "衛部健食字第A00458號"
 
 
 def test_enrichment_not_found_keeps_state_c_and_debug_fields(monkeypatch):
-    def fake_run_product_retrieval(**kwargs):
-        return {"status": "not_found", "source": None, "product": None, "candidates": [], "attempted_sources": []}
-
-    monkeypatch.setattr(main, "run_product_retrieval", fake_run_product_retrieval)
+    monkeypatch.setattr(main, "run_exact_product_ingredient_enrichment", _fake_enrichment_not_found)
 
     pipeline_result = {
         "product_retrieval_stage": {
