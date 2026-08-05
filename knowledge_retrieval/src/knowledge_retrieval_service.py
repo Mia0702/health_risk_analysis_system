@@ -35,6 +35,15 @@ def retrieve_health_interactions(
         result = build_knowledge_result(
             query=result_data["query"],
             interaction_results=result_data["interaction_results"],
+            potential_interactions=result_data.get("potential_interactions"),
+            assessed_interactions=result_data.get("assessed_interactions"),
+            confirmed_interactions=result_data.get("confirmed_interactions"),
+            interaction_context_status=result_data.get("interaction_context_status"),
+            interaction_risk_scope=result_data.get("interaction_risk_scope"),
+            user_mentioned_items=result_data.get("user_mentioned_items"),
+            confirmed_user_items=result_data.get("confirmed_user_items"),
+            negated_user_items=result_data.get("negated_user_items"),
+            requested_pair_items=result_data.get("requested_pair_items"),
         )
 
         if save_outputs:

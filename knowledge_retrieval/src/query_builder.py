@@ -46,7 +46,15 @@ def _get_entity_list(extracted_information: dict, path: list[str]) -> list[str]:
 
 def normalize_semantic_input(source: dict | None) -> dict:
     if not isinstance(source, dict):
-        return {"entities": {}, "label_information": {}}
+        return {"entities": {}, "label_information": {}, "claims": [], "raw_text": ""}
+
+    # claims／raw_text 只是原封不動透傳，不屬於這裡「攤平 entities／
+    # label_information」的正規化邏輯，但呼叫端（retrieve_health_interactions）
+    # 會把這裡的回傳值當成新的 extracted_information 繼續往下傳給
+    # build_knowledge_query()，若在這裡遺失就會導致 claim_text／raw_text
+    # 掃描永遠拿到空字串，讓 objects／interaction context 判定失真。
+    passthrough_claims = source.get("claims") if isinstance(source.get("claims"), list) else []
+    passthrough_raw_text = source.get("raw_text") if isinstance(source.get("raw_text"), str) else ""
 
     if "combined_entities" in source or "combined_label_information" in source:
         entities = source.get("combined_entities") or {}
@@ -79,11 +87,15 @@ def normalize_semantic_input(source: dict | None) -> dict:
                 "active_or_key_ingredients": active_or_key,
                 "ingredients": ingredients,
             },
+            "claims": passthrough_claims,
+            "raw_text": passthrough_raw_text,
         }
 
     return {
         "entities": source.get("entities") or {},
         "label_information": source.get("label_information") or {},
+        "claims": passthrough_claims,
+        "raw_text": passthrough_raw_text,
     }
 
 
@@ -114,6 +126,18 @@ def _extract_claim_texts(extracted_information: dict) -> list[str]:
             if isinstance(value, str) and value.strip():
                 texts.append(value)
     return texts
+
+
+def _extract_raw_text(extracted_information: dict) -> str:
+    """取出這次輸入的原始文字（文字訊息原文／OCR 辨識文字／語音逐字稿），
+    供 interaction context 判定使用。三種輸入共用同一個欄位（raw_text），
+    由 knowledge_bridge.normalize_semantic_input_for_knowledge() 從既有的
+    semantic_result.raw_content.text 帶過來，這裡不重新建立平行欄位。
+    """
+    if not isinstance(extracted_information, dict):
+        return ""
+    value = extracted_information.get("raw_text")
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _find_object_terms_in_texts(texts: list[str], exclude: set[str]) -> list[str]:
@@ -158,15 +182,25 @@ def build_knowledge_query(extracted_information: dict) -> dict:
     # 這裡再從宣稱文字比對既有的藥物／食物／保健品類別詞彙表，確保使用者實際
     # 提到的藥物（例如「抗凝血藥」）有機會被當成查詢的 object，讓交互作用比對
     # 不會因為 objects 永遠是空的，而退化成只憑成分（subjects）就宣稱有交互作用。
+    #
+    # 除了宣稱文字，也一併掃描這次輸入的原始文字（raw_text）：使用者的問句
+    # （例如「魚油和紅麴可以一起吃嗎」）通常不會被語意萃取判斷成一句「宣稱」，
+    # claim_texts 會是空的，若只看 claim_texts，objects 會漏掉使用者實際提到
+    # 的藥物／食物／保健品類別。
+    raw_text = _extract_raw_text(extracted_information)
     claim_texts = _extract_claim_texts(extracted_information)
-    if claim_texts:
-        for term in _find_object_terms_in_texts(claim_texts, exclude=set(subjects)):
+    object_scan_texts = list(claim_texts)
+    if raw_text:
+        object_scan_texts.append(raw_text)
+    if object_scan_texts:
+        for term in _find_object_terms_in_texts(object_scan_texts, exclude=set(subjects)):
             if term not in objects:
                 objects.append(term)
 
     return {
         "subjects": subjects,
         "objects": objects,
+        "raw_text": raw_text,
         "predicates": [
             "Contraindication_Drug",
             "Contraindication_Food",

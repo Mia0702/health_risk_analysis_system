@@ -278,11 +278,13 @@ def _max_risk_level(base: str, knowledge: str) -> str:
     return max((base, knowledge), key=lambda value: ranks.get(value, 0))
 
 
-def _build_interaction_warnings(knowledge_stage: dict) -> list[dict]:
-    result = knowledge_stage.get("result") or {}
-    raw = result.get("interaction_results") if isinstance(result, dict) else []
+def _format_interaction_items(raw: list) -> list[dict]:
+    """把交互作用比對結果（不管是 potential／assessed／confirmed 哪一批）轉成
+    報告／Flex 共用的顯示格式。純格式轉換，不做任何「這批資料算不算數」的
+    判斷——那是呼叫端（依 interaction_context_status）要決定的事，見
+    _build_assessed_interaction_warnings() 與 _build_potential_interaction_hints()。
+    """
     warnings = []
-
     if not isinstance(raw, list):
         return []
 
@@ -309,6 +311,163 @@ def _build_interaction_warnings(knowledge_stage: dict) -> list[dict]:
         )
     )
     return warnings[:3]
+
+
+def _build_interaction_warnings(knowledge_stage: dict) -> list[dict]:
+    """舊版相容用途：直接把 interaction_results（未經 context 篩選）轉成顯示
+    格式。目前計分／示警邏輯已改用 _build_assessed_interaction_warnings()，
+    這個函式保留給仍需要「查得到的全部潛在交互作用」的呼叫端使用。
+    """
+    result = knowledge_stage.get("result") or {}
+    raw = result.get("interaction_results") if isinstance(result, dict) else []
+    return _format_interaction_items(raw)
+
+
+def _build_assessed_interaction_warnings(knowledge_stage: dict) -> list[dict]:
+    """核心原則：「查得到可能交互作用」不等於「使用者目前確實正在同時使用」。
+
+    只有經過 interaction context 判定為 pair_query（使用者明確詢問的搭配）
+    或 confirmed_co_use（使用者明確確認同時使用）的項目，才可以進入這裡，
+    用於風險計分與「確定的交互作用」文案。product_only／uncertain 一律不
+    計分，即使資料庫查得到潛在交互作用。
+
+    舊格式相容：若 knowledge_stage.result 沒有 assessed_interactions 欄位
+    （例如測試直接建構 knowledge_retrieval_stage，未經過真正的
+    check_interactions() 分類流程），維持原本「不主動過濾」的行為，避免
+    在缺乏 context 資訊時把既有呼叫端的既有資料誤判掉。
+    """
+    result = knowledge_stage.get("result") or {}
+    if not isinstance(result, dict):
+        return []
+    if "assessed_interactions" in result:
+        return _format_interaction_items(result.get("assessed_interactions") or [])
+    return _format_interaction_items(result.get("interaction_results") or [])
+
+
+def _build_potential_interaction_hints(knowledge_stage: dict) -> list[dict]:
+    """product_only／uncertain 情境下，資料庫查得到的候選交互作用，只能用於
+    一般提醒與追問（假設性語氣），不得當成使用者目前確實存在的交互作用。
+    """
+    result = knowledge_stage.get("result") or {}
+    if not isinstance(result, dict):
+        return []
+    raw = result.get("potential_interactions")
+    if raw is None:
+        raw = result.get("interaction_results") or []
+    return _format_interaction_items(raw)
+
+
+def _extract_interaction_context(knowledge_stage: dict) -> dict:
+    """整理 interaction context 相關欄位供報告使用，並計算
+    interaction_score_contribution（僅在 assessed_interactions 非空時，取其
+    中最高的嚴重程度，否則固定為 0）。
+    """
+    result = knowledge_stage.get("result") or {}
+    if not isinstance(result, dict):
+        result = {}
+
+    assessed_raw = result.get("assessed_interactions")
+    has_context_fields = "interaction_context_status" in result
+    if assessed_raw is None:
+        assessed_raw = result.get("interaction_results") or []
+
+    score_contribution = 0
+    if isinstance(assessed_raw, list):
+        ranks = [
+            _severity_rank(str(item.get("severity") or "unknown").lower())
+            for item in assessed_raw
+            if isinstance(item, dict)
+        ]
+        if ranks:
+            score_contribution = max(ranks)
+
+    return {
+        "interaction_context_status": result.get("interaction_context_status") if has_context_fields else None,
+        "interaction_risk_scope": result.get("interaction_risk_scope") if has_context_fields else None,
+        "user_mentioned_items": result.get("user_mentioned_items") or [],
+        "confirmed_user_items": result.get("confirmed_user_items") or [],
+        "negated_user_items": result.get("negated_user_items") or [],
+        "requested_pair_items": result.get("requested_pair_items") or [],
+        "potential_interactions": result.get("potential_interactions") or result.get("interaction_results") or [],
+        "assessed_interactions": assessed_raw,
+        "confirmed_interactions": result.get("confirmed_interactions") or [],
+        "interaction_score_contribution": score_contribution,
+    }
+
+
+INTERACTION_SECTION_COPY = {
+    "product_only": {
+        "title": "需要補充使用資訊",
+        "summary": (
+            "目前已辨識到產品資訊，但尚未取得您同時使用的保健品、食品或藥物資訊，"
+            "因此目前無法判定是否存在實際交互作用。"
+        ),
+    },
+    "pair_query": {
+        "title": "搭配風險分析",
+        "summary": "以下分析的是您詢問的兩項產品／成分搭配，不代表您目前一定正在同時使用。",
+    },
+    "confirmed_co_use": {
+        "title": "使用安全提醒",
+        "summary": "您已表示目前同時使用以下項目，系統依已確認的搭配進行分析。",
+    },
+    "uncertain": {
+        "title": "需要進一步確認",
+        "summary": "目前無法確定您是否正在同時使用相關產品或藥物，請先確認後再進行風險判斷。",
+    },
+}
+
+
+def _build_interaction_section(
+    interaction_context_status: str | None,
+    potential_hints: list[dict],
+    assessed_warnings: list[dict],
+) -> dict | None:
+    """依 interaction_context_status 組出「可能需要確認的搭配／搭配風險分析／
+    使用安全提醒／需要進一步確認」區塊內容，四種情境共用同一份規則（依需求
+    規格書第十一點），不分別在圖片／語音／文字各自加臨時例外。
+    """
+    if interaction_context_status not in INTERACTION_SECTION_COPY:
+        return None
+
+    copy = INTERACTION_SECTION_COPY[interaction_context_status]
+    title = copy["title"]
+    summary = copy["summary"]
+    items: list[str] = []
+
+    if interaction_context_status == "product_only":
+        object_names = _dedupe([item.get("object", "") for item in potential_hints if item.get("object")])[:3]
+        if object_names:
+            summary = f"這項產品若與{'、'.join(object_names)}同時使用，可能需要進一步確認。"
+        for item in potential_hints[:3]:
+            object_name = item.get("object", "")
+            if not object_name:
+                continue
+            items.append(f"若同時使用「{object_name}」，可能需要注意：{item.get('description') or '可能產生交互作用'}。")
+    elif interaction_context_status == "pair_query":
+        for item in assessed_warnings[:3]:
+            subject = item.get("subject", "")
+            object_name = item.get("object", "")
+            items.append(
+                f"「{subject}」與「{object_name}」同時使用時，搭配風險嚴重程度：{_severity_label_local(item.get('severity'))}。"
+                f"{item.get('description') or ''}"
+            )
+        if not items:
+            items.append("此搭配目前查無已知的交互作用資料，不代表一定沒有風險。")
+    elif interaction_context_status == "confirmed_co_use":
+        for item in assessed_warnings[:3]:
+            subject = item.get("subject", "")
+            object_name = item.get("object", "")
+            items.append(
+                f"您同時使用「{subject}」與「{object_name}」時，嚴重程度：{_severity_label_local(item.get('severity'))}。"
+                f"{item.get('description') or ''}建議先諮詢醫師或藥師。"
+            )
+        if not items:
+            items.append("目前資料庫查無您已確認同時使用項目的交互作用資料，不代表一定沒有風險。")
+    elif interaction_context_status == "uncertain":
+        items = []
+
+    return {"title": title, "summary": summary, "items": items}
 
 
 def _build_knowledge_status_description(knowledge_status: str) -> str:
@@ -528,7 +687,17 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         )
 
     knowledge_stage = _extract_knowledge_stage(pipeline_result)
-    interaction_warnings = _build_interaction_warnings(knowledge_stage)
+    # 核心原則：「查得到可能交互作用」不等於「使用者目前確實正在同時使用」。
+    # interaction_warnings（用於風險計分、AI 摘要、重點、建議等既有欄位）只能
+    # 來自已經過 interaction context 判定為 pair_query／confirmed_co_use 的
+    # assessed_interactions；product_only／uncertain 情境下查到的候選交互作用
+    # 只能放進 potential_interaction_hints，以假設性語氣顯示，不計分。
+    interaction_warnings = _build_assessed_interaction_warnings(knowledge_stage)
+    potential_interaction_hints = _build_potential_interaction_hints(knowledge_stage)
+    interaction_context = _extract_interaction_context(knowledge_stage)
+    interaction_section = _build_interaction_section(
+        interaction_context["interaction_context_status"], potential_interaction_hints, interaction_warnings
+    )
     knowledge_status = knowledge_stage.get("status", "disabled")
     knowledge_disclaimer = _build_knowledge_status_description(knowledge_status)
 
@@ -887,6 +1056,21 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         "interaction_warnings": interaction_warnings,
         "knowledge_status": knowledge_status,
         "knowledge_disclaimer": knowledge_disclaimer,
+        # interaction context（規格書第十三點）：圖片／語音／文字共用同一套判定，
+        # 可追蹤「查得到的潛在交互作用」與「真正計入風險分數的交互作用」分別是誰。
+        "interaction_context_status": interaction_context["interaction_context_status"],
+        "interaction_risk_scope": interaction_context["interaction_risk_scope"],
+        "observed_products": [product_name] if product_name else [],
+        "user_mentioned_items": interaction_context["user_mentioned_items"],
+        "confirmed_user_items": interaction_context["confirmed_user_items"],
+        "negated_user_items": interaction_context["negated_user_items"],
+        "requested_pair_items": interaction_context["requested_pair_items"],
+        "potential_interactions": interaction_context["potential_interactions"],
+        "assessed_interactions": interaction_context["assessed_interactions"],
+        "confirmed_interactions": interaction_context["confirmed_interactions"],
+        "interaction_score_contribution": interaction_context["interaction_score_contribution"],
+        "potential_interaction_hints": potential_interaction_hints,
+        "interaction_section": interaction_section,
     }
 
     _debug_log_risk_analysis_output(report)
@@ -2674,7 +2858,6 @@ def generate_interaction_report(pipeline_result: dict) -> dict:
     抗凝血藥一起吃嗎」不可以扯到跟「抗凝血藥」完全無關的「紅麴」）。
     """
     knowledge_stage = _extract_knowledge_stage(pipeline_result)
-    interaction_warnings = _build_interaction_warnings(knowledge_stage)
     knowledge_status = knowledge_stage.get("status", "disabled")
 
     knowledge_result = knowledge_stage.get("result") or {}
@@ -2682,10 +2865,18 @@ def generate_interaction_report(pipeline_result: dict) -> dict:
     evidence_ingredient_terms = knowledge_query.get("subjects") or []
     evidence_drug_terms = knowledge_query.get("objects") or []
 
-    # 沒有辨識出任何藥物／食物／保健品類別（objects 是空的）時，代表沒有可以
-    # 雙重比對的另一方，不可以把資料庫裡「只比對到成分」的結果當成交互作用證據。
-    if not evidence_drug_terms:
-        interaction_warnings = []
+    if "assessed_interactions" in knowledge_result:
+        # 真正經過 check_interactions() 的 interaction context 判定（pair_query／
+        # confirmed_co_use 才計分，product_only／uncertain 一律不計分）。
+        interaction_warnings = _build_assessed_interaction_warnings(knowledge_stage)
+    else:
+        # 舊格式相容（呼叫端未經過新版 check_interactions()，例如測試直接
+        # 建構 knowledge_retrieval_stage）：沒有辨識出任何藥物／食物／保健品
+        # 類別（objects 是空的）時，代表沒有可以雙重比對的另一方，不可以把
+        # 資料庫裡「只比對到成分」的結果當成交互作用證據。
+        interaction_warnings = _build_interaction_warnings(knowledge_stage)
+        if not evidence_drug_terms:
+            interaction_warnings = []
 
     _debug_section(
         "Interaction Query Evidence",
@@ -2720,6 +2911,8 @@ def generate_interaction_report(pipeline_result: dict) -> dict:
     key_points.append("如有疑慮，請諮詢醫師或藥師，不要僅依本結果自行判斷。")
     recommendations = ["如有疑慮，請諮詢醫師或藥師，不要僅依本結果自行判斷是否可一併使用。"]
 
+    interaction_context = _extract_interaction_context(knowledge_stage)
+
     input_type = _extract_input_type(pipeline_result)
     return {
         "title": "交互作用查詢",
@@ -2736,6 +2929,11 @@ def generate_interaction_report(pipeline_result: dict) -> dict:
         "has_warnings": bool(interaction_warnings),
         "evidence_ingredient_terms": evidence_ingredient_terms,
         "evidence_drug_terms": evidence_drug_terms,
+        "interaction_context_status": interaction_context["interaction_context_status"],
+        "interaction_risk_scope": interaction_context["interaction_risk_scope"],
+        "confirmed_user_items": interaction_context["confirmed_user_items"],
+        "requested_pair_items": interaction_context["requested_pair_items"],
+        "negated_user_items": interaction_context["negated_user_items"],
     }
 
 

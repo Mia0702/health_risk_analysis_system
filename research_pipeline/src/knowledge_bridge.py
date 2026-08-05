@@ -19,7 +19,18 @@ def normalize_semantic_input_for_knowledge(semantic_result: dict) -> dict:
                 "active_or_key_ingredients": [],
             },
             "claims": [],
+            "raw_text": "",
         }
+
+    # raw_text：這次輸入的原始文字（文字訊息原文／OCR 辨識文字／語音逐字稿），
+    # 沿用既有的 semantic_result.raw_content.text 欄位（語意萃取一定會填），
+    # 供 interaction context 判定使用，不建立新的平行欄位。必須在下面
+    # 覆寫 source 之前先取出，因為 raw_content 是 semantic_result 最上層的
+    # 欄位，跟 extracted_information 平行，覆寫後就讀不到了。
+    raw_content = semantic_result.get("raw_content")
+    raw_text = raw_content.get("text", "") if isinstance(raw_content, dict) else ""
+    if not isinstance(raw_text, str):
+        raw_text = ""
 
     source = semantic_result.get("extracted_information") if "extracted_information" in semantic_result else semantic_result
     if not isinstance(source, dict):
@@ -109,6 +120,7 @@ def normalize_semantic_input_for_knowledge(semantic_result: dict) -> dict:
             ),
         },
         "claims": claims,
+        "raw_text": raw_text,
     }
 
 

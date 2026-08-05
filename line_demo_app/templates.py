@@ -106,6 +106,47 @@ def _build_interaction_section(interactions: list[dict]) -> dict:
     return {"type": "box", "layout": "vertical", "spacing": "md", "contents": contents}
 
 
+_INTERACTION_CONTEXT_COLORS = {
+    "product_only": "#5F6368",
+    "pair_query": "#F29900",
+    "confirmed_co_use": "#D93025",
+    "uncertain": "#5F6368",
+}
+
+
+def _build_interaction_context_box(report: dict) -> dict | None:
+    """依 report_agent.generate_demo_report()／generate_interaction_report()
+    算出的 interaction_context_status（product_only／pair_query／
+    confirmed_co_use／uncertain，圖片／語音／文字共用同一套判定）組出對應的
+    區塊。舊格式（沒有 interaction_context_status，例如舊版測試直接建構的
+    report dict）回傳 None，由呼叫端 fallback 回既有的「交互作用警示」區塊，
+    維持向後相容。
+    """
+    status = report.get("interaction_context_status")
+    section = report.get("interaction_section")
+    if not status or not section:
+        return None
+
+    color = _INTERACTION_CONTEXT_COLORS.get(status, "#5F6368")
+    contents = [
+        {"type": "text", "text": section.get("title", ""), "weight": "bold", "size": "lg", "color": color},
+        {"type": "text", "text": _limit_text(section.get("summary", ""), 200), "wrap": True, "size": "md", "color": "#3C4043"},
+    ]
+    for item in (section.get("items") or [])[:3]:
+        contents.append(
+            {
+                "type": "box",
+                "layout": "baseline",
+                "spacing": "sm",
+                "contents": [
+                    {"type": "text", "text": "•", "size": "md", "color": color, "flex": 0, "weight": "bold"},
+                    {"type": "text", "text": _limit_text(item, 160), "wrap": True, "size": "md", "color": "#3C4043", "flex": 1},
+                ],
+            }
+        )
+    return {"type": "box", "layout": "vertical", "spacing": "md", "contents": contents}
+
+
 def _thick_divider() -> dict:
     """區隔「摘要／重點／建議」與「詳細資訊」等主要段落用的視覺分隔線。"""
     return {"type": "text", "text": "────────────", "size": "xs", "color": "#BDBDBD", "align": "center"}
@@ -405,7 +446,10 @@ def build_risk_report_flex(report: dict) -> dict:
         ]
     )
 
-    if interaction_warnings:
+    interaction_context_box = _build_interaction_context_box(report)
+    if interaction_context_box:
+        body_contents.append(interaction_context_box)
+    elif interaction_warnings:
         body_contents.append(_build_interaction_section(interaction_warnings))
     elif knowledge_disclaimer:
         body_contents.append(
@@ -1159,7 +1203,10 @@ def build_interaction_flex(report: dict) -> dict:
 
     body_contents = _build_summary_intro(report, intro_accent, intro_background)
 
-    if interaction_warnings:
+    interaction_context_box = _build_interaction_context_box(report)
+    if interaction_context_box:
+        body_contents.append(interaction_context_box)
+    elif interaction_warnings:
         body_contents.append(_build_interaction_section(interaction_warnings))
     else:
         message = _build_knowledge_message(knowledge_status) or {
