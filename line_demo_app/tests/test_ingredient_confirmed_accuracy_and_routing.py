@@ -508,11 +508,19 @@ def test_candidate_ranking_still_prioritizes_identity_similarity_not_ingredient_
 
 
 # ---------------------------------------------------------------------------
-# 規則七：ingredient_query／registration_query 跳過交互作用檢索。
+# 規則七：registration_query 跳過交互作用檢索。
+#
+# ingredient_query 本輪起「不再」跳過交互作用檢索（P0 修正：一般保健品／
+# 成分類別查詢，例如「魚油有哪些注意事項」，會被判為 ingredient_query，
+# report_agent.generate_ingredient_report() 的一般成分分支需要依賴知識庫
+# 查到的一般注意事項資料，因此 ingredient_query 現在也要執行交互作用檢索）。
 # ---------------------------------------------------------------------------
 
 
-def test_ingredient_query_does_not_call_interaction_checker(monkeypatch):
+def test_ingredient_query_now_calls_interaction_checker_for_generic_supplement_support(monkeypatch):
+    """P0 迴歸：ingredient_query 不再跳過交互作用檢索，讓一般成分／保健品
+    查詢（沒有具體產品）也能查到知識庫裡的一般注意事項資料。
+    """
     captured = {}
 
     def fake_analyze_user_text_or_link(user_text, include_knowledge_retrieval=None):
@@ -523,9 +531,9 @@ def test_ingredient_query_does_not_call_interaction_checker(monkeypatch):
     monkeypatch.setattr(main, "push_flex", lambda *a, **k: None)
     monkeypatch.setattr(main, "push_text", lambda *a, **k: None)
 
-    main._run_text_analysis_and_push("user-1", "大研生醫德國頂級魚油有哪些成分", "ingredient_query")
+    main._run_text_analysis_and_push("user-1", "魚油有哪些注意事項", "ingredient_query")
 
-    assert captured["include_knowledge_retrieval"] is False
+    assert captured["include_knowledge_retrieval"] is True
 
 
 def test_registration_query_does_not_call_interaction_checker(monkeypatch):

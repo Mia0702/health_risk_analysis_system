@@ -23,6 +23,7 @@ from src.product_retrieval_bridge import (
     run_similar_brand_candidate_search,
     run_product_lookup_by_stable_id,
     run_exact_product_ingredient_enrichment,
+    run_profile_relevant_interaction_lookup,
 )
 from src.semantic_result_merger import merge_link_text_and_image_semantics
 from src.speech_bridge import extract_text_from_speech_tool_result, run_speech_tool

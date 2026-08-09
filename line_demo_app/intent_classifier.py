@@ -7,6 +7,16 @@
 
 from __future__ import annotations
 
+# 詐騙／可疑廣告的明確查證疑問句關鍵字（P0：明確詐騙／可疑廣告詢問被
+# product_query 搶走）。ENTITY ≠ INTENT：句子裡出現產品名稱不代表 primary
+# intent 就是 product_query，只要命中這裡任一關鍵字，代表使用者本次主要
+# 是在問「這是不是詐騙／這廣告可信嗎」，必須讓 claim_analysis_query 勝出。
+# 同時匯出給 report_agent.py 使用（判斷是否要以「詐騙警示卡」呈現），
+# 避免另外維護一份重複的關鍵字清單。
+SCAM_EXPLICIT_QUESTION_KEYWORDS = [
+    "詐騙", "騙人", "真的假的", "真的嗎", "可以相信", "假廣告", "可疑", "被騙",
+]
+
 # 意圖分類與對應關鍵字。
 # 若同一句話同時命中多個分類，採「命中關鍵字數最多」者勝出；
 # 若平手，採下列清單中較前面的分類優先（可依實際需求調整順序）。
@@ -27,8 +37,13 @@ INTENT_KEYWORDS: dict[str, list[str]] = {
     "registration_query": [
         "登記", "核可", "合法", "許可證", "衛福部", "字號", "證況",
     ],
+    # 「注意事項」放在這裡（而不是 safety_query 或 product_query）：使用者問
+    # 「魚油有哪些注意事項」是在問「這個成分／保健品」本身的一般注意事項，
+    # 屬於成分／功效查詢的範疇，不是在問「有哪些產品」（product_query 的
+    # 「有哪些」關鍵字純屬字面巧合，語意上完全是兩回事，見 P0 修正需求：
+    # 一般保健品／成分查詢不得被誤判成需要品牌／產品名稱的產品查詢）。
     "ingredient_query": [
-        "成分", "含有什麼", "成份", "含有哪些成分",
+        "成分", "含有什麼", "成份", "含有哪些成分", "注意事項",
     ],
     # 功效查詢：問「效果／好處」本身，與廣告誇大查證（claim_analysis_query）的
     # 「有效嗎／真的嗎」語氣區分開來，避免兩者關鍵字互相搶分。
@@ -44,6 +59,12 @@ INTENT_KEYWORDS: dict[str, list[str]] = {
     "claim_analysis_query": [
         "誇大", "真嗎", "能治療嗎", "有效嗎", "廣告", "宣稱", "違規",
         "治癒", "根治", "痊癒", "不用吃藥", "不需要吃藥", "免吃藥", "改善",
+        # 詐騙／可疑廣告明確疑問句（見上方 SCAM_EXPLICIT_QUESTION_KEYWORDS 說明）。
+        *SCAM_EXPLICIT_QUESTION_KEYWORDS,
+        # 常見誇大療效／來源背書訊號：單獨出現不代表詐騙，但要能讓
+        # claim_analysis_query 命中，才能把產品名稱只當成查證對象，
+        # 而不是被 product_query 的「推薦」等泛用詞搶走 primary intent。
+        "降血壓", "清血管", "名醫推薦", "醫師保證", "私訊購買",
     ],
     # 詢問用法用量／保存方式：例如「怎麼使用」「一天吃幾顆」。
     "usage_query": [

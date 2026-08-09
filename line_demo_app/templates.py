@@ -147,6 +147,37 @@ def _build_interaction_context_box(report: dict) -> dict | None:
     return {"type": "box", "layout": "vertical", "spacing": "md", "contents": contents}
 
 
+def _build_profile_alert_box(report: dict) -> dict | None:
+    """LINE 個人化安全設定檔 MVP：「依您的設定提醒」獨立區塊。只有
+    report_agent 判定有可顯示內容（profile_alert_section 非 None）時才渲染，
+    固定附上「個人設定資料：由您自行提供」與最後更新時間，不得標示為 TFDA
+    官方資料、醫療紀錄或系統驗證結果。
+    """
+    section = report.get("profile_alert_section")
+    if not section or not section.get("items"):
+        return None
+
+    contents = [
+        {"type": "text", "text": section.get("title", "依您的設定提醒"), "weight": "bold", "size": "lg", "color": "#1A73E8"},
+    ]
+    for item in section["items"][:5]:
+        contents.append(
+            {
+                "type": "box",
+                "layout": "baseline",
+                "spacing": "sm",
+                "contents": [
+                    {"type": "text", "text": "•", "size": "md", "color": "#1A73E8", "flex": 0, "weight": "bold"},
+                    {"type": "text", "text": _limit_text(item, 200), "wrap": True, "size": "md", "color": "#3C4043", "flex": 1},
+                ],
+            }
+        )
+    contents.append(
+        {"type": "text", "text": _limit_text(section.get("source_note", ""), 120), "wrap": True, "size": "xs", "color": "#5F6368"}
+    )
+    return {"type": "box", "layout": "vertical", "spacing": "md", "contents": contents}
+
+
 def _thick_divider() -> dict:
     """區隔「摘要／重點／建議」與「詳細資訊」等主要段落用的視覺分隔線。"""
     return {"type": "text", "text": "────────────", "size": "xs", "color": "#BDBDBD", "align": "center"}
@@ -229,6 +260,115 @@ def _build_knowledge_message(status: str) -> dict | None:
     }
 
 
+def _build_scam_warning_flex(report: dict) -> dict:
+    """詐騙／可疑廣告警示卡（P0：明確詐騙／可疑廣告詢問被 product_query 搶走）。
+
+    primary intent 是「這是不是詐騙／這廣告可信嗎」時使用；句子裡出現的
+    產品名稱只作為 verification target（查證證據之一），不會因為資料庫
+    查無資料就宣稱「已確認為詐騙」，也不會因為辨識到產品名稱就改回產品
+    查詢卡。分五區：風險判斷／可疑宣稱／可疑話術／查證結果／建議。
+    """
+    risk_level = report.get("risk_level", "unknown")
+    style = _risk_style(risk_level)
+    scam_risk_badge = report.get("scam_risk_badge") or "⚪ 資訊不足，建議提供更完整內容以利判斷"
+
+    suspicious_claims = _limited_items(
+        [f"{item.get('text', '')}\n　→ {item.get('note', '')}" for item in report.get("scam_suspicious_claims", [])],
+        6,
+        "本次輸入內容中未偵測到明確的療效／醫療相關宣稱字詞。",
+    )
+    sales_tactics = _limited_items(
+        [f"{item.get('text', '')}\n　→ {item.get('note', '')}" for item in report.get("scam_sales_tactics", [])],
+        6,
+        "本次輸入內容中未偵測到明確的銷售話術字詞。",
+    )
+
+    verification_result = report.get("scam_verification_result") or {}
+    verification_product_name = verification_result.get("product_name") or "本次未辨識出明確的產品名稱"
+    verification_source_details = _limited_items(
+        verification_result.get("source_details", []), 5, "本次未執行產品資料查證。"
+    )
+    verification_message = verification_result.get("message") or "查無資料不代表已確認為詐騙。"
+
+    advice_items = _limited_items(
+        report.get("scam_advice", []), 6, "重要決策請諮詢專業人士，不要僅依廣告內容購買。"
+    )
+
+    body_contents = [
+        {"type": "text", "text": "😟 這則訊息可能需要您多加留意", "weight": "bold", "size": "xl", "wrap": True, "color": "#202124"},
+        {"type": "separator", "color": "#E0E0E0"},
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "sm",
+            "contents": [
+                {"type": "text", "text": "🚨 風險判斷", "weight": "bold", "size": "md", "color": "#202124"},
+                {"type": "text", "text": scam_risk_badge, "wrap": True, "size": "lg", "weight": "bold", "color": style["color"]},
+            ],
+        },
+        _thick_divider(),
+        _section("⚠️ 可疑宣稱", suspicious_claims, "#D93025", item_size="md"),
+        _thick_divider(),
+        _section("📣 可疑話術", sales_tactics, "#F29900", item_size="md"),
+        _thick_divider(),
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "sm",
+            "contents": [
+                {"type": "text", "text": "🔎 查證結果", "weight": "bold", "size": "md", "color": "#202124"},
+                {"type": "text", "text": f"產品：{_limit_text(verification_product_name, 60)}", "wrap": True, "size": "md", "color": "#3C4043"},
+                *[
+                    {"type": "text", "text": line, "wrap": True, "size": "md", "color": "#3C4043"}
+                    for line in verification_source_details
+                ],
+                {"type": "text", "text": _limit_text(verification_message, 260), "wrap": True, "size": "sm", "color": "#5F6368"},
+            ],
+        },
+        _thick_divider(),
+        _section("💡 建議", advice_items, "#188038", item_size="md"),
+    ]
+
+    flex_content = {
+        "type": "bubble",
+        "size": "mega",
+        "header": {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "20px",
+            "spacing": "sm",
+            "backgroundColor": style["color"],
+            "contents": [
+                {"type": "text", "text": "詐騙／可疑廣告警示", "weight": "bold", "size": "xxl", "color": "#FFFFFF", "wrap": True},
+                {"type": "text", "text": "可疑宣稱、詐騙話術與查證結果", "size": "sm", "color": "#FFFFFF"},
+            ],
+        },
+        "body": {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "20px",
+            "spacing": "lg",
+            "contents": body_contents,
+        },
+        "footer": {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "16px",
+            "backgroundColor": "#F8F9FA",
+            "contents": [
+                {
+                    "type": "text",
+                    "text": "本結果僅為 AI 初步篩檢之可疑訊號提示，非官方詐騙認定，僅供參考。",
+                    "wrap": True,
+                    "size": "sm",
+                    "color": "#5F6368",
+                }
+            ],
+        },
+    }
+    return flex_content
+
+
 def build_risk_report_flex(report: dict) -> dict:
     """組出保健食品風險分析報告的 Flex Message。
 
@@ -240,7 +380,14 @@ def build_risk_report_flex(report: dict) -> dict:
     5. 更多分析細節（其他宣稱、宣稱分析、產品宣稱佐證、交互作用等，供想深入了解的使用者參考）
 
     畫面上所有文字一律使用繁體中文，資料不足時要有明確的中文提示，不可只顯示 Unknown。
+
+    P0 修正：primary intent 是「這是不是詐騙／這廣告可信嗎」時（report["is_scam_signal"]
+    為 True，見 report_agent.py 的 _is_scam_signal()），改組成詐騙／可疑廣告警示卡，
+    不使用一般的保健食品風險分析卡版面（避免使用者把「查證疑慮」誤讀成一般產品分析）。
     """
+    if report.get("is_scam_signal"):
+        return _build_scam_warning_flex(report)
+
     risk_level = report.get("risk_level", "unknown")
     style = _risk_style(risk_level)
     input_label = _input_type_label(report.get("input_type", "unknown"))
@@ -455,6 +602,10 @@ def build_risk_report_flex(report: dict) -> dict:
         body_contents.append(
             {"type": "text", "text": _limit_text(knowledge_disclaimer, 200), "wrap": True, "size": "md", "color": "#5F6368"}
         )
+
+    profile_alert_box = _build_profile_alert_box(report)
+    if profile_alert_box:
+        body_contents.append(profile_alert_box)
 
     body_contents.extend(
         [
@@ -842,6 +993,80 @@ def _build_candidate_confirmation_ingredient_flex(report: dict) -> dict:
     )
 
 
+def _build_generic_ingredient_flex(report: dict) -> dict:
+    """成分／功效查詢卡狀態 G／H（一般保健品／成分類別查詢，例如「魚油有
+    哪些注意事項」「葉黃素有什麼作用」）：不要求品牌／產品名稱，顯示
+    「查詢成分：{ingredient_name}」，不得顯示「您輸入的產品名稱」或
+    「本次未能辨識出明確的產品名稱」這類暗示使用者在問特定產品的文字。
+    """
+    conclusion_emoji = report.get("conclusion_emoji") or "⚪"
+    conclusion_text = report.get("conclusion_text") or "目前資料不足。"
+    ingredient_name = report.get("ingredient_name") or "本次查詢的成分"
+    ai_summary = report.get("ai_summary") or ""
+    key_points = _limited_items(report.get("key_points", []), 5, "本次分析未能整理出明確的重點。")
+    recommendations = _limited_items(
+        report.get("recommendations", []), 3, "如有疑慮，建議諮詢醫師或藥師。"
+    )
+    source_note = report.get("note") or ""
+
+    body_contents = [
+        {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "16px",
+            "cornerRadius": "10px",
+            "backgroundColor": "#F1F3F4",
+            "spacing": "sm",
+            "contents": [
+                {"type": "text", "text": "查詢結果", "weight": "bold", "size": "md", "color": "#5F6368"},
+                {
+                    "type": "text",
+                    "text": f"{conclusion_emoji} {conclusion_text}",
+                    "weight": "bold",
+                    "size": "lg",
+                    "wrap": True,
+                    "color": "#202124",
+                },
+            ],
+        },
+        {"type": "separator", "color": "#E0E0E0"},
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "xs",
+            "contents": [
+                {"type": "text", "text": "查詢成分", "size": "xs", "color": "#5F6368"},
+                {"type": "text", "text": _limit_text(ingredient_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
+            ],
+        },
+    ]
+
+    if ai_summary:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {"type": "text", "text": _limit_text(ai_summary, 260), "wrap": True, "size": "md", "color": "#3C4043"}
+        )
+
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(_section("一般注意事項", key_points, "#188038"))
+
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    next_step_text = "\n".join(_limit_text(str(item), 200) for item in recommendations)
+    body_contents.append(_registration_section("建議事項", next_step_text))
+
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(
+        _registration_section("資料來源", _limit_text(source_note, 300), text_color="#5F6368", text_size="xs")
+    )
+
+    return _build_bubble(
+        header_title="成分／功效查詢",
+        header_subtitle=f"一般保健品查詢：{_limit_text(ingredient_name, 20)}",
+        header_color="#188038",
+        body_contents=body_contents,
+    )
+
+
 def _build_ingredient_not_found_flex(report: dict) -> dict:
     """成分／功效查詢卡狀態 D（not_found，product_retrieval_status 不為
     found、也不是 confirmation_required）：只保留「查詢結果」「您輸入的
@@ -941,6 +1166,13 @@ def build_ingredient_flex(report: dict) -> dict:
     """
     if report.get("match_status") == "confirmation_required":
         return _build_candidate_confirmation_ingredient_flex(report)
+
+    if report.get("query_mode") == "generic_ingredient":
+        # P0 修正：一般保健品／成分類別查詢（狀態 G／H），不要求品牌／產品
+        # 名稱，使用專屬版面，不得落入下面「product_retrieval_status != found」
+        # 的產品未找到版面（那個版面固定顯示「您輸入的產品名稱」，語意上
+        # 不適用於「使用者根本沒有在問特定產品」的情況）。
+        return _build_generic_ingredient_flex(report)
 
     if report.get("product_retrieval_status") != "found":
         # 狀態 D：product_retrieval_stage 不為 found，且不是
@@ -1338,3 +1570,192 @@ def _build_bubble(
             ],
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# F. LINE 個人化安全設定檔 MVP
+#
+# 使用者可自願填寫過敏成分、慢性病、目前使用的保健品等，之後查詢產品或成分
+# 時，系統會優先顯示與使用者設定較相關的提醒。本輪只做比賽版 MVP，不建立
+# 複雜的醫療檔案系統，也不會自動診斷或推測疾病。
+#
+# postback data 一律使用 "profile:{action}" 格式（與其餘卡片既有的
+# "key=value&..." 格式不同，這是本功能專用的固定格式），由
+# main.py::_handle_postback_event() 依 "profile:" 前綴優先分派。
+# ---------------------------------------------------------------------------
+
+
+def _profile_postback_button(label: str, action: str, style: str = "primary", display_text: str | None = None) -> dict:
+    return {
+        "type": "button",
+        "style": style,
+        "height": "sm",
+        "action": {
+            "type": "postback",
+            "label": label,
+            "data": f"profile:{action}",
+            "displayText": display_text or label,
+        },
+    }
+
+
+def build_onboarding_intro_flex() -> dict:
+    """加好友後顯示的個人化設定邀請卡：「開始設定」／「先略過」二選一，
+    在使用者尚未同意前，不建立任何完整健康設定內容。
+    """
+    body_contents = [
+        {
+            "type": "text",
+            "text": (
+                "您可以自願填寫目前使用的保健品、過敏成分與健康注意事項。\n"
+                "之後查詢產品時，系統會優先顯示與您較相關的提醒。\n"
+                "此設定為選填，之後可以修改或刪除。"
+            ),
+            "wrap": True,
+            "size": "md",
+            "color": "#3C4043",
+        },
+        _profile_postback_button("開始設定", "start", style="primary"),
+        _profile_postback_button("先略過", "skip", style="secondary"),
+    ]
+    return _build_bubble(
+        header_title="建立個人化安全設定",
+        header_subtitle="選填，可隨時修改或刪除",
+        header_color="#1A73E8",
+        body_contents=body_contents,
+    )
+
+
+_ONBOARDING_STEP_LABELS = {
+    "current_supplements": "目前固定使用的保健品",
+    "chronic_conditions": "健康狀況",
+    "allergies": "過敏或不適合成分",
+    "special_conditions": "特殊生理狀況",
+    "medication_or_diet_notes": "用藥或飲食注意事項",
+}
+
+
+def build_onboarding_confirmation_flex(draft_profile: dict) -> dict:
+    """五步驟填寫完成後的確認畫面：逐項列出剛剛填寫的內容，供使用者確認。"""
+    body_contents = [
+        {"type": "text", "text": "【個人化安全設定確認】", "weight": "bold", "size": "md", "color": "#202124"},
+    ]
+    for step, label in _ONBOARDING_STEP_LABELS.items():
+        values = draft_profile.get(step) or []
+        display_value = "、".join(values) if values else "未填寫"
+        body_contents.append(
+            {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "xs",
+                "contents": [
+                    {"type": "text", "text": label, "size": "xs", "color": "#5F6368"},
+                    {"type": "text", "text": _limit_text(display_value, 120), "size": "md", "color": "#202124", "wrap": True},
+                ],
+            }
+        )
+    body_contents.append(
+        {
+            "type": "text",
+            "text": "以上資料皆為您自願提供，之後可隨時修改或刪除。\n請確認是否儲存個人化安全設定。",
+            "wrap": True,
+            "size": "sm",
+            "color": "#5F6368",
+        }
+    )
+    body_contents.extend(
+        [
+            _profile_postback_button("確認儲存", "confirm", style="primary"),
+            _profile_postback_button("重新填寫", "restart", style="secondary"),
+            _profile_postback_button("取消設定", "cancel", style="secondary"),
+        ]
+    )
+    return _build_bubble(
+        header_title="確認個人化設定",
+        header_subtitle="確認後才會正式儲存",
+        header_color="#1A73E8",
+        body_contents=body_contents,
+    )
+
+
+def build_profile_menu_flex() -> dict:
+    """使用者輸入「個人化設定」或觸發 profile:menu 時顯示的選單。"""
+    body_contents = [
+        {"type": "text", "text": "請選擇要進行的操作：", "wrap": True, "size": "md", "color": "#3C4043"},
+        _profile_postback_button("查看目前設定", "view", style="primary"),
+        _profile_postback_button("修改設定", "edit", style="secondary"),
+        _profile_postback_button("刪除個人化設定", "delete_request", style="secondary"),
+        _profile_postback_button("關閉", "close", style="secondary"),
+    ]
+    return _build_bubble(
+        header_title="個人化設定",
+        header_subtitle="查看／修改／刪除",
+        header_color="#1A73E8",
+        body_contents=body_contents,
+    )
+
+
+def build_profile_view_flex(profile: dict | None) -> dict:
+    """「查看目前設定」：只顯示已完成、已同意套用的正式欄位內容。"""
+    if not profile or profile.get("onboarding_status") != "completed" or not profile.get("consent_personalization"):
+        body_contents = [
+            {
+                "type": "text",
+                "text": "您目前尚未建立個人化設定，輸入「個人化設定」即可開始填寫。",
+                "wrap": True,
+                "size": "md",
+                "color": "#3C4043",
+            }
+        ]
+        return _build_bubble(
+            header_title="目前的個人化設定",
+            header_subtitle="尚未建立",
+            header_color="#5F6368",
+            body_contents=body_contents,
+        )
+
+    body_contents = []
+    for step, label in _ONBOARDING_STEP_LABELS.items():
+        values = profile.get(step) or []
+        display_value = "、".join(values) if values else "（未填寫）"
+        body_contents.append(
+            {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "xs",
+                "contents": [
+                    {"type": "text", "text": label, "size": "xs", "color": "#5F6368"},
+                    {"type": "text", "text": _limit_text(display_value, 120), "size": "md", "color": "#202124", "wrap": True},
+                ],
+            }
+        )
+    last_reviewed = profile.get("last_reviewed_at")
+    source_note = f"個人設定資料：由您自行提供（最後更新：{last_reviewed}）" if last_reviewed else "個人設定資料：由您自行提供"
+    body_contents.append({"type": "text", "text": source_note, "wrap": True, "size": "xs", "color": "#5F6368"})
+    return _build_bubble(
+        header_title="目前的個人化設定",
+        header_subtitle="由您自行提供",
+        header_color="#1A73E8",
+        body_contents=body_contents,
+    )
+
+
+def build_profile_delete_confirm_flex() -> dict:
+    """刪除個人化設定的二次確認畫面。"""
+    body_contents = [
+        {
+            "type": "text",
+            "text": "確定要刪除您的個人化設定嗎？刪除後將不再套用先前的個人化提醒，此動作無法復原。",
+            "wrap": True,
+            "size": "md",
+            "color": "#3C4043",
+        },
+        _profile_postback_button("確定刪除", "delete_confirm", style="primary"),
+        _profile_postback_button("取消", "menu", style="secondary"),
+    ]
+    return _build_bubble(
+        header_title="確認刪除個人化設定",
+        header_subtitle="此動作無法復原",
+        header_color="#D93025",
+        body_contents=body_contents,
+    )

@@ -35,6 +35,11 @@ from templates import (
     build_ingredient_flex,
     build_interaction_flex,
     build_category_recommendation_flex,
+    build_onboarding_intro_flex,
+    build_onboarding_confirmation_flex,
+    build_profile_menu_flex,
+    build_profile_view_flex,
+    build_profile_delete_confirm_flex,
 )
 
 try:
@@ -44,6 +49,7 @@ try:
         create_webhook_handler,
         download_line_message_content,
         reply_text,
+        reply_flex,
         push_text,
         push_flex,
     )
@@ -56,6 +62,9 @@ try:
         run_product_retrieval,
         run_exact_product_ingredient_enrichment,
     )
+    import user_profile_repository as profile_repo
+    from profile_input_parser import parse_profile_list_input
+    from profile_context import build_user_profile_context
 except ImportError:
     from .app_config import LINE_DEMO_INPUT_DIR
     from .input_router import detect_text_input_type
@@ -63,6 +72,7 @@ except ImportError:
         create_webhook_handler,
         download_line_message_content,
         reply_text,
+        reply_flex,
         push_text,
         push_flex,
     )
@@ -75,6 +85,9 @@ except ImportError:
         run_product_retrieval,
         run_exact_product_ingredient_enrichment,
     )
+    from . import user_profile_repository as profile_repo
+    from .profile_input_parser import parse_profile_list_input
+    from .profile_context import build_user_profile_context
 
 app = FastAPI()
 parser = create_webhook_handler()
@@ -116,6 +129,227 @@ WAITING_MESSAGES = {
 # 直接沿用上一次查詢快取的 pipeline_result，答非所問。
 PENDING_DISAMBIGUATION: dict[str, dict] = {}
 DISAMBIGUATION_TTL_SECONDS = 5 * 60
+
+
+# ---------------------------------------------------------------------------
+# LINE 個人化安全設定檔 MVP：五步驟設定流程（進度保存在 Supabase
+# user_safety_profiles.onboarding_status／onboarding_step／draft_profile，
+# 不是記憶體字典——重啟服務也不會遺失使用者填到一半的進度）。
+# ---------------------------------------------------------------------------
+
+ONBOARDING_STEP_QUESTIONS = {
+    "current_supplements": (
+        "1／5：請問您目前固定使用的保健品有哪些？\n\n"
+        "例如：魚油、紅麴、葉黃素。\n"
+        "可用逗號分隔；若沒有或不想填寫，請輸入『無』。"
+    ),
+    "chronic_conditions": (
+        "2／5：請問您是否有需要特別留意的健康狀況？\n\n"
+        "例如：高血壓、糖尿病。\n"
+        "若沒有或不想填寫，請輸入『無』。"
+    ),
+    "allergies": (
+        "3／5：請問您是否有過敏或不適合的成分？\n\n"
+        "例如：魚類、甲殼類、乳製品。\n"
+        "若沒有或不想填寫，請輸入『無』。"
+    ),
+    "special_conditions": (
+        "4／5：請問您目前是否有特殊生理狀況？\n\n"
+        "例如：懷孕、哺乳、準備手術。\n"
+        "若沒有或不想填寫，請輸入『無』。"
+    ),
+    "medication_or_diet_notes": (
+        "5／5：請問您是否有需要留意的用藥類別或飲食習慣？\n\n"
+        "例如：抗凝血藥、低鈉飲食。\n"
+        "請勿提供身分證、病歷或其他敏感資料。\n"
+        "若沒有或不想填寫，請輸入『無』。"
+    ),
+}
+
+PROFILE_MENU_TRIGGER_TEXT = "個人化設定"
+ONBOARDING_CANCEL_COMMANDS = {"取消設定"}
+ONBOARDING_RESTART_COMMANDS = {"重新填寫"}
+
+# Supabase 讀取／寫入個人化設定失敗時的統一降級文案；資料庫失敗時絕對不得
+# 讓文字訊息（例如「無」「高血壓」）誤送進一般 AI 分析流程。
+PROFILE_DB_FAILURE_MESSAGE = "目前暫時無法讀取或儲存個人化設定，\n請稍後再試一次，或輸入『取消設定』回到一般查詢。"
+
+PROFILE_COMPLETION_MESSAGE = (
+    "✅ 個人化安全設定已完成！\n\n"
+    "之後查詢保健品時，我會依您自願提供的設定，\n"
+    "優先提醒可能需要注意的成分或搭配。\n\n"
+    "現在可以開始使用囉～\n\n"
+    "您可以直接：\n"
+    "• 輸入產品名稱或問題\n"
+    "• 傳送產品包裝照片\n"
+    "• 傳送語音進行查詢\n\n"
+    "例如：\n"
+    "• 魚油有哪些成分？\n"
+    "• 這個保健品有什麼注意事項？"
+)
+
+
+def _fetch_user_profile_context(user_id: str | None) -> dict:
+    """查詢個人化安全設定檔並組出共用查詢流程要用的 context。
+
+    資料庫查詢失敗或查無資料都必須安全降級（回傳 profile_available=False），
+    絕不能讓分析流程中斷，也不得印出健康資料或完整 LINE user ID。
+    """
+    if not user_id:
+        return build_user_profile_context(None)
+    try:
+        profile = profile_repo.get_profile(user_id)
+        return build_user_profile_context(profile, fetch_status="ok")
+    except Exception as exc:
+        print("查詢個人化設定檔時發生錯誤：", type(exc).__name__)
+        return build_user_profile_context(None, fetch_status="failed")
+
+
+def _handle_follow_event(event) -> None:
+    """使用者加好友時顯示個人化設定邀請卡：「開始設定」／「先略過」，
+    在使用者尚未同意前不建立任何完整健康設定內容。
+    """
+    reply_token = getattr(event, "reply_token", None)
+    try:
+        if reply_token:
+            reply_flex(reply_token, "建立個人化安全設定", build_onboarding_intro_flex())
+    except Exception as exc:
+        print("處理加好友事件時發生錯誤：", exc)
+        traceback.print_exc()
+
+
+def _is_onboarding_in_progress(profile: dict | None) -> bool:
+    """未進入設定流程的一般文字查詢必須維持原本的 intent 與查詢流程，只有
+    這裡回傳 True 時，才可以攔截文字訊息交給 _handle_onboarding_text_input()。
+    已刪除的設定檔（deleted_at 非空）即使 onboarding_status 剛好還留著
+    "in_progress" 的舊資料，也不得再攔截一般查詢。
+    """
+    return bool(
+        profile
+        and profile.get('deleted_at') is None
+        and profile.get('onboarding_status') == 'in_progress'
+    )
+
+
+def _handle_profile_global_command(user_id: str, user_text: str, reply_token: str) -> bool:
+    """個人化設定全域控制命令：「取消設定」「重新填寫」，onboarding 進行中或
+    未進行中皆優先辨識，一律不得被當成一般查詢送進 AI 分析。
+
+    回傳是否已處理（True 時呼叫端必須立即 continue，不得再往下執行任何
+    其他分支，包括一般 intent／查詢流程）。
+    """
+    text = (user_text or "").strip()
+
+    if text in ONBOARDING_CANCEL_COMMANDS:
+        updated = profile_repo.cancel_onboarding(user_id)
+        if updated is None:
+            reply_text(reply_token, PROFILE_DB_FAILURE_MESSAGE)
+        else:
+            reply_text(reply_token, "已取消本次設定，您仍可以直接使用一般查詢功能。")
+        return True
+
+    if text in ONBOARDING_RESTART_COMMANDS:
+        updated = profile_repo.restart_onboarding(user_id)
+        if updated is None:
+            reply_text(reply_token, PROFILE_DB_FAILURE_MESSAGE)
+        else:
+            reply_text(reply_token, ONBOARDING_STEP_QUESTIONS[profile_repo.ONBOARDING_STEPS[0]])
+        return True
+
+    return False
+
+
+def _handle_onboarding_text_input(user_id: str, user_text: str, profile: dict, reply_token: str) -> None:
+    """使用者目前正在五步驟設定流程中（onboarding_status == "in_progress"）
+    時，攔截這則文字訊息，不進入一般 intent／查詢流程。
+
+    「取消設定」「重新填寫」已經在呼叫端（callback()）更早的
+    _handle_profile_global_command() 處理過，這裡只處理「當前題目的回答」。
+    """
+    text = (user_text or "").strip()
+
+    step = profile.get("onboarding_step")
+    if step not in ONBOARDING_STEP_QUESTIONS:
+        reply_text(reply_token, "請使用上方訊息中的「確認儲存」「重新填寫」或「取消」按鈕。")
+        return
+
+    values = parse_profile_list_input(text)
+    updated = profile_repo.update_draft_step(user_id, step, values)
+    if not updated:
+        reply_text(reply_token, PROFILE_DB_FAILURE_MESSAGE)
+        return
+
+    next_step = updated.get("onboarding_step")
+    if next_step == "confirmation":
+        reply_flex(reply_token, "確認個人化設定", build_onboarding_confirmation_flex(updated.get("draft_profile") or {}))
+    else:
+        reply_text(reply_token, ONBOARDING_STEP_QUESTIONS.get(next_step, "請繼續填寫下一項。"))
+
+
+def _handle_profile_action(action: str, user_id: str | None, reply_token: str | None) -> None:
+    """個人化設定選單／五步驟確認畫面的按鈕（"profile:{action}" postback）。
+
+    每個會寫入 Supabase 的分支都必須檢查回傳值：資料庫寫入失敗時
+    （回傳 None）一律顯示 PROFILE_DB_FAILURE_MESSAGE，不得假裝成功後繼續
+    顯示下一題／確認完成等文字，避免畫面與實際資料庫狀態不一致。
+    """
+    if not user_id or not reply_token:
+        return
+
+    if action == "start":
+        updated = profile_repo.start_onboarding(user_id)
+        if updated is None:
+            reply_text(reply_token, PROFILE_DB_FAILURE_MESSAGE)
+        else:
+            reply_text(reply_token, ONBOARDING_STEP_QUESTIONS[profile_repo.ONBOARDING_STEPS[0]])
+    elif action == "skip":
+        updated = profile_repo.skip_onboarding(user_id)
+        if updated is None:
+            reply_text(reply_token, PROFILE_DB_FAILURE_MESSAGE)
+        else:
+            reply_text(
+                reply_token,
+                "已先略過個人化設定，您現在可以直接開始查詢保健品。\n之後輸入『個人化設定』仍可重新建立。",
+            )
+    elif action == "confirm":
+        updated = profile_repo.complete_profile(user_id)
+        if updated:
+            reply_text(reply_token, PROFILE_COMPLETION_MESSAGE)
+        else:
+            reply_text(reply_token, PROFILE_DB_FAILURE_MESSAGE)
+    elif action == "restart":
+        updated = profile_repo.restart_onboarding(user_id)
+        if updated is None:
+            reply_text(reply_token, PROFILE_DB_FAILURE_MESSAGE)
+        else:
+            reply_text(reply_token, ONBOARDING_STEP_QUESTIONS[profile_repo.ONBOARDING_STEPS[0]])
+    elif action == "cancel":
+        updated = profile_repo.cancel_onboarding(user_id)
+        if updated is None:
+            reply_text(reply_token, PROFILE_DB_FAILURE_MESSAGE)
+        else:
+            reply_text(reply_token, "已取消本次設定，您仍可以直接使用一般查詢功能。")
+    elif action == "menu":
+        reply_flex(reply_token, "個人化設定選單", build_profile_menu_flex())
+    elif action == "view":
+        profile = profile_repo.get_profile(user_id)
+        reply_flex(reply_token, "目前的個人化設定", build_profile_view_flex(profile))
+    elif action == "edit":
+        updated = profile_repo.restart_onboarding(user_id)
+        if updated is None:
+            reply_text(reply_token, PROFILE_DB_FAILURE_MESSAGE)
+        else:
+            reply_text(
+                reply_token,
+                "好的，我們重新為您確認一次設定內容。\n" + ONBOARDING_STEP_QUESTIONS[profile_repo.ONBOARDING_STEPS[0]],
+            )
+    elif action == "delete_request":
+        reply_flex(reply_token, "確認刪除個人化設定", build_profile_delete_confirm_flex())
+    elif action == "delete_confirm":
+        profile_repo.soft_delete_profile(user_id)
+        reply_text(reply_token, "已刪除您的個人化設定，之後查詢將不再套用先前的個人化提醒。")
+    elif action == "close":
+        reply_text(reply_token, "已關閉選單。")
 
 
 def _resolve_disambiguation_choice(user_text: str, candidates: list[str]) -> str | None:
@@ -449,6 +683,12 @@ def _build_outgoing_message(pipeline_result: dict, intent: str) -> tuple:
     if len(candidates) > 1:
         return ("disambiguation", candidates)
 
+    # 詐騙／可疑廣告警示（P0）：這種情況下最終卡片會換成詐騙警示卡
+    # （見 templates.py build_risk_report_flex），推播預覽用的 alt_text
+    # 也要跟著換，避免通知預覽仍顯示「保健食品風險分析」這種不相符的文字。
+    if report.get("is_scam_signal"):
+        alt_text = "詐騙／可疑廣告警示"
+
     flex_content = flex_fn(report)
     return ("flex", alt_text, flex_content)
 
@@ -458,6 +698,9 @@ def _push_pipeline_report_with_intent(user_id: str | None, pipeline_result: dict
     if not user_id:
         print('無法取得 user_id，無法推播分析結果。')
         return
+    # LINE 個人化安全設定檔 MVP：文字、圖片、語音共用同一個匯集點注入
+    # user_profile_context，以獨立欄位傳遞，不改寫 raw_text／OCR／STT 結果。
+    pipeline_result["user_profile_context"] = _fetch_user_profile_context(user_id)
     message = _build_outgoing_message(pipeline_result, intent)
     if message[0] == "text":
         push_text(user_id, message[1])
@@ -549,7 +792,15 @@ def _run_link_analysis_and_push(user_id: str | None, user_text: str) -> None:
 # Food／Supplement），跳過可避免 Log 出現與意圖無關的交互作用查詢，也省下
 # 不必要的知識庫檢索時間。interaction_query／safety_query 維持既有行為
 # （執行交互作用檢索），不在這份清單內。
-INTENTS_WITHOUT_INTERACTION_CHECK = {"ingredient_query", "registration_query"}
+#
+# ingredient_query 本輪移出這份清單：一般保健品／成分類別查詢（例如「魚油
+# 有哪些注意事項」「紅麴有哪些注意事項」）也會被判成 ingredient_query，這類
+# 查詢沒有具體產品，report_agent.generate_ingredient_report() 的一般成分
+# 分支需要依賴知識庫（本地交互作用資料集）查到的一般注意事項／潛在搭配資訊，
+# 因此 ingredient_query 現在也要執行交互作用檢索；針對特定產品的
+# ingredient_query（例如「大研生醫德國頂級魚油有哪些成分」）雖然用不到這份
+# 資料，但多查一次不影響正確性，只是略增查詢時間。
+INTENTS_WITHOUT_INTERACTION_CHECK = {"registration_query"}
 
 
 def _run_text_analysis_and_push(user_id: str | None, user_text: str, intent: str) -> None:
@@ -621,6 +872,18 @@ def _handle_postback_event(event, background_tasks: BackgroundTasks) -> None:
     user_id = getattr(event.source, 'user_id', None) if getattr(event, 'source', None) else None
     postback = getattr(event, 'postback', None)
     data = getattr(postback, 'data', '') if postback else ''
+
+    # LINE 個人化安全設定檔 MVP 專用格式："profile:{action}"（與下方
+    # _parse_postback_data() 的 "key=value&..." 格式不同，優先分派）。
+    if data.startswith('profile:'):
+        action = data.split(':', 1)[1] if ':' in data else ''
+        try:
+            _handle_profile_action(action, user_id, reply_token)
+        except Exception as exc:
+            print('處理個人化設定 postback 時發生錯誤：', exc)
+            traceback.print_exc()
+        return
+
     params = _parse_postback_data(data)
 
     if params.get('action') != 'confirm_ingredient_product' or not params.get('stable_id'):
@@ -650,6 +913,10 @@ async def callback(request: Request, background_tasks: BackgroundTasks):
     for event in events:
         event_type = getattr(event, 'type', None)
 
+        if event_type == 'follow':
+            _handle_follow_event(event)
+            continue
+
         if event_type == 'postback':
             _handle_postback_event(event, background_tasks)
             continue
@@ -666,6 +933,59 @@ async def callback(request: Request, background_tasks: BackgroundTasks):
 
         if message_type == 'text':
             user_text = event.message.text
+
+            # LINE 個人化安全設定檔 MVP：文字訊息固定依序處理——
+            # (1) 全域控制命令（「取消設定」「重新填寫」，onboarding 進行中或
+            #     未進行中皆優先辨識，一律不得進入一般 AI 分析）
+            # (2) 從 Supabase 取得目前的 profile
+            # (3) 若 onboarding_status == "in_progress"（且未刪除），把文字
+            #     當成目前問卷題目的回答，處理後立即 continue，不得往下執行
+            #     一般 intent／查詢流程
+            # (4) 「個人化設定」選單
+            # (5) 才進入既有的一般分析流程（候選確認／連結／文字查詢）
+            #
+            # 任一步驟的 Supabase 操作失敗，都必須安全降級，不得讓 webhook
+            # 崩潰，但也不得因此把「無」「高血壓」這類問卷回答誤送進一般
+            # AI 分析（見 _handle_profile_global_command／
+            # _handle_onboarding_text_input 內部的失敗處理）。
+            if user_id:
+                try:
+                    global_command_handled = _handle_profile_global_command(user_id, user_text, reply_token)
+                except Exception as exc:
+                    print('處理個人化設定全域控制命令時發生錯誤：', exc)
+                    traceback.print_exc()
+                    global_command_handled = False
+                if global_command_handled:
+                    continue
+
+            onboarding_profile = None
+            if user_id:
+                try:
+                    onboarding_profile = profile_repo.get_profile(user_id)
+                except Exception as exc:
+                    print('查詢個人化設定狀態時發生錯誤：', type(exc).__name__)
+                    onboarding_profile = None
+            if _is_onboarding_in_progress(onboarding_profile):
+                try:
+                    _handle_onboarding_text_input(user_id, user_text, onboarding_profile, reply_token)
+                except Exception as exc:
+                    print('處理個人化設定回答時發生錯誤：', exc)
+                    traceback.print_exc()
+                    try:
+                        reply_text(reply_token, PROFILE_DB_FAILURE_MESSAGE)
+                    except Exception:
+                        pass
+                # 無論成功或失敗，只要判定使用者目前在設定流程中，這則文字訊息
+                # 就到此為止，絕不能繼續往下執行一般 intent／查詢流程。
+                continue
+
+            if user_text.strip() == PROFILE_MENU_TRIGGER_TEXT:
+                try:
+                    reply_flex(reply_token, '個人化設定選單', build_profile_menu_flex())
+                except Exception as exc:
+                    print('顯示個人化設定選單時發生錯誤：', exc)
+                    traceback.print_exc()
+                continue
 
             pending = PENDING_DISAMBIGUATION.get(user_id) if user_id else None
             if pending:

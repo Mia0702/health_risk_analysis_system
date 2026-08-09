@@ -203,8 +203,8 @@ def test_candidate_without_valid_permit_shows_not_yet_obtained_not_not_found():
 
 
 def test_ingredient_query_still_runs_product_and_candidate_retrieval(monkeypatch):
-    """測試 9：ingredient_query 仍正常執行產品與候選查詢（include_knowledge_
-    retrieval=False 不得連帶關閉這些）。
+    """測試 9：ingredient_query 仍正常執行產品與候選查詢，且（P0 修正後）
+    include_knowledge_retrieval 現在傳 True，不得因此關閉候選搜尋等既有行為。
     """
     captured = {}
 
@@ -249,8 +249,9 @@ def test_ingredient_query_still_runs_product_and_candidate_retrieval(monkeypatch
 
     main._run_text_analysis_and_push("user-1", "大研生醫德國頂級魚油有哪些成分", "ingredient_query")
 
-    # include_knowledge_retrieval 傳 False（只關閉交互作用檢索）。
-    assert captured["include_knowledge_retrieval"] is False
-    # 但候選搜尋（依賴 pipeline 回傳的 product_retrieval_stage／
+    # P0 修正：ingredient_query 不再跳過交互作用檢索（一般保健品／成分類別
+    # 查詢需要用到），include_knowledge_retrieval 現在傳 True。
+    assert captured["include_knowledge_retrieval"] is True
+    # 候選搜尋（依賴 pipeline 回傳的 product_retrieval_stage／
     # combined_semantic_result）仍正常執行，沒有被一併關閉。
     assert candidate_search_called["count"] == 1

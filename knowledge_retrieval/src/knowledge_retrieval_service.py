@@ -7,11 +7,32 @@ from .adapters.local_csv_adapter import LocalCsvAdapter
 from .adapters.neo4j_adapter import Neo4jAdapter
 from .adapters.supabase_adapter import SupabaseAdapter
 from .adapters.tfda_adapter import TfdaAdapter
-from .interaction_checker import check_interactions
+from .interaction_checker import check_interactions, _severity_for_interaction
 from .query_builder import normalize_semantic_input
 from .result_formatter import build_knowledge_result
 
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def find_profile_relevant_interactions(subjects: list[str], profile_items: list[str]) -> list[dict]:
+    """LINE 個人化安全設定檔專用：查詢「本次查詢的產品／成分」與「使用者先前
+    在個人化設定檔中已確認使用的項目」之間，資料庫中是否存在已知的交互作用。
+
+    這是獨立於本次訊息 interaction context 判定之外的查詢，純粹供個人化提醒
+    使用，不影響、也不取代 interaction_checker.check_interactions() 原本的
+    potential/assessed/confirmed 判定（那是依「本次訊息內容」判定，這裡查的
+    是「本次查詢產品」與「設定檔既有項目」的搭配，兩者資料來源不同）。
+    """
+    if not subjects or not profile_items:
+        return []
+    try:
+        adapter = LocalCsvAdapter()
+        interactions = adapter.find_interactions(subjects=subjects, objects=profile_items)
+        for interaction in interactions:
+            interaction["severity"] = _severity_for_interaction(interaction)
+        return interactions
+    except Exception:
+        return []
 
 
 def _select_adapter(adapter_name: str):

@@ -94,3 +94,11 @@ def run_exact_product_ingredient_enrichment(
         product_name=product_name,
         applicant=applicant,
     )
+
+
+def run_profile_relevant_interaction_lookup(subjects: list[str], profile_items: list[str]) -> list[dict]:
+    """LINE 個人化安全設定檔專用：查詢本次產品／成分與使用者設定檔中既有項目
+    之間的已知交互作用，供個人化提醒使用。"""
+    module = load_tool_module("knowledge_retrieval")
+    find_profile_relevant_interactions = getattr(module, "find_profile_relevant_interactions")
+    return find_profile_relevant_interactions(subjects=subjects, profile_items=profile_items)

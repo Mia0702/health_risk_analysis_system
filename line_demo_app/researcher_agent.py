@@ -47,6 +47,7 @@ def _load_research_pipeline_service():
             module.run_product_lookup_by_stable_id,
             module.run_product_retrieval,
             module.run_exact_product_ingredient_enrichment,
+            module.run_profile_relevant_interaction_lookup,
         )
     finally:
         sys.path = original_sys_path
@@ -58,6 +59,7 @@ def _load_research_pipeline_service():
     find_product_by_stable_id,
     run_product_retrieval,
     run_exact_product_ingredient_enrichment,
+    run_profile_relevant_interaction_lookup,
 ) = _load_research_pipeline_service()
 
 

@@ -10,6 +10,11 @@ try:
 except ImportError:
     from .ingredient_glossary import lookup_ingredient, lookup_official_component
 
+try:
+    from intent_classifier import SCAM_EXPLICIT_QUESTION_KEYWORDS
+except ImportError:
+    from .intent_classifier import SCAM_EXPLICIT_QUESTION_KEYWORDS
+
 # 高風險關鍵字：中英文皆比對，因為使用者輸入（拍照/語音/文字）多為中文包裝或口語內容。
 HIGH_KEYWORDS = [
     "cure",
@@ -87,6 +92,135 @@ CERTAINTY_LEVEL_LABELS = {
     "weak": "保守／不確定",
     "unclear": "肯定程度不明確",
 }
+
+# ---------------------------------------------------------------------------
+# 詐騙／可疑廣告警示（P0：明確詐騙／可疑廣告詢問被 product_query 搶走）
+#
+# 這裡刻意用固定的關鍵字／正則直接掃描使用者「原始輸入文字」，而不是完全
+# 依賴 GPT 抽取出的 claims：GPT 每次把「吃三天就能降血壓、清血管」這種句子
+# 切成幾筆 claim 並不穩定（同一句輸入不同次呼叫，切法可能不同），若完全依賴
+# GPT 結果組可疑訊號清單，會讓同一句話在不同次分析下顯示不同數量的可疑宣稱，
+# 這裡的關鍵字掃描確保訊號抽取本身穩定、可測試。
+# ---------------------------------------------------------------------------
+
+HEALTH_CLAIM_SIGNAL_PATTERNS: list[tuple[str, str]] = [
+    ("降血壓", "血壓相關療效宣稱，需要查證。"),
+    ("清血管", "血管保健療效宣稱，需要查證。"),
+    ("根治", "根治／治癒宣稱，需要查證。"),
+    ("治癒", "根治／治癒宣稱，需要查證。"),
+    ("痊癒", "根治／治癒宣稱，需要查證。"),
+    ("包治百病", "誇大療效宣稱，需要查證。"),
+]
+
+# 「N 天就能…」這種快速療效宣稱，用正則涵蓋常見的天數寫法（三天／3天…）。
+_QUICK_EFFECT_CLAIM_PATTERN = re.compile(
+    r"[一二兩两三四五六七八九十0-9]+\s*天[^，。,.！!？?]{0,12}"
+    r"(降血壓|清血管|治好|治癒|痊癒|見效|改善|根治)"
+)
+
+SALES_TACTIC_SIGNAL_PATTERNS: list[tuple[str, str]] = [
+    ("名醫推薦", "權威背書／來源未確認，尚未提供可驗證的醫師或來源資訊。"),
+    ("醫師保證", "權威背書／來源未確認，尚未提供可驗證的醫師或來源資訊。"),
+    ("今天最後一天", "使用限時急迫性促購話術。"),
+    ("限時優惠", "使用限時急迫性促購話術。"),
+    ("買一送一", "促銷話術，促銷本身不等於詐騙，但與其他可疑訊號同時出現時應提高警覺。"),
+    ("私訊購買", "私訊交易，非正式通路，較難查證來源與售後保障。"),
+    ("LINE群組推薦", "透過LINE群組轉發推薦，非官方通路，來源未確認。"),
+]
+
+SCAM_RISK_BADGES = {
+    "high": "🟠 高度可疑，建議先查證",
+    "medium": "🟡 中度疑慮，建議提高警覺並查證",
+    "low": "🟢 目前風險訊號較少，但仍建議查證來源",
+    "unknown": "⚪ 資訊不足，建議提供更完整內容以利判斷",
+}
+
+# 固定的查證建議事項，對應詐騙警示卡的「建議」區塊。
+SCAM_ADVICE_ITEMS = [
+    "不要因限時促銷急著付款",
+    "確認產品完整品牌與許可／登記資訊",
+    "查核所謂名醫推薦來源",
+    "對疾病治療或快速療效宣稱保持警覺",
+    "優先參考官方資料",
+]
+
+
+# attempted_sources 內的來源代號 → 中文顯示名稱。
+_SCAM_SOURCE_NAME_LABELS = {
+    "supabase": "Supabase",
+    "neo4j": "Neo4j",
+    "tfda": "TFDA",
+}
+
+# attempted_sources 內括號裡的查詢狀態代號 → 中文說明。查無對照時直接顯示
+# 原始狀態代號，不猜測、不隱藏，避免顯示錯誤的查證結果。
+_SCAM_SOURCE_STATUS_LABELS = {
+    "connected_no_match": "查無相符紀錄",
+    "found": "已找到相符紀錄",
+    "not_connected": "本次未能連線查詢",
+    "error": "本次查詢發生錯誤",
+}
+
+
+def _format_verification_sources(attempted_sources: list) -> list[str]:
+    """把 product_retrieval_stage.attempted_sources（例如
+    "supabase(connected_no_match)"）轉成查證結果區塊要顯示的中文說明清單。
+    """
+    lines: list[str] = []
+    for raw in attempted_sources or []:
+        raw_str = str(raw)
+        if "(" in raw_str and raw_str.endswith(")"):
+            source_key, _, status_key = raw_str[:-1].partition("(")
+        else:
+            source_key, status_key = raw_str, ""
+        source_label = _SCAM_SOURCE_NAME_LABELS.get(source_key.strip().lower(), source_key.strip() or "資料來源")
+        status_label = _SCAM_SOURCE_STATUS_LABELS.get(status_key.strip().lower(), status_key.strip() or "狀態不明")
+        lines.append(f"{source_label}：{status_label}")
+    return lines
+
+
+def _is_scam_signal(original_text: str | None) -> bool:
+    """判斷這次輸入是否為「明確詐騙／可疑廣告查證」疑問句（見 intent_classifier.py
+    的 SCAM_EXPLICIT_QUESTION_KEYWORDS）。只有命中這裡的關鍵字才會把最終 Flex
+    切換成詐騙警示卡；不可以只因為句子帶有產品名稱、或只是一般誇大宣稱
+    （例如「這個保健食品可以根治糖尿病」）就切換卡片，避免過度判定。
+    """
+    text = original_text or ""
+    return any(keyword in text for keyword in SCAM_EXPLICIT_QUESTION_KEYWORDS)
+
+
+def _detect_scam_signals(original_text: str | None) -> tuple[list[dict], list[dict]]:
+    """從原始輸入文字掃描出「可疑宣稱」（療效／醫療相關）與「可疑話術」
+    （銷售／背書相關）兩類訊號，供詐騙警示卡顯示。回傳 (suspicious_claims,
+    sales_tactics)，每筆為 {"text": 命中的原文片段, "note": 中文說明}。
+    """
+    text = original_text or ""
+    suspicious_claims: list[dict] = []
+    sales_tactics: list[dict] = []
+    seen_claim_notes: set[str] = set()
+    seen_tactic_notes: set[str] = set()
+
+    quick_effect_match = _QUICK_EFFECT_CLAIM_PATTERN.search(text)
+    if quick_effect_match:
+        note = "快速療效／疾病改善宣稱，需要查證。"
+        suspicious_claims.append({"text": quick_effect_match.group(0), "note": note})
+        seen_claim_notes.add(note)
+
+    for keyword, note in HEALTH_CLAIM_SIGNAL_PATTERNS:
+        if keyword in text and note not in seen_claim_notes:
+            suspicious_claims.append({"text": keyword, "note": note})
+            seen_claim_notes.add(note)
+
+    for keyword, note in SALES_TACTIC_SIGNAL_PATTERNS:
+        # 這裡刻意用「命中關鍵字」去重（而不是用 note 說明文字去重）：
+        # 「今天最後一天」與「限時優惠」共用同一句 note 說明，但兩者是
+        # 訊息裡真的各自出現的獨立促購話術，必須各自顯示一筆，不能因為
+        # note 相同就被誤判成重複而被吃掉。
+        if keyword in text and keyword not in seen_tactic_notes:
+            sales_tactics.append({"text": keyword, "note": note})
+            seen_tactic_notes.add(keyword)
+
+    return suspicious_claims, sales_tactics
 
 # 佐證資料類型（evidence_type）中文對照
 EVIDENCE_TYPE_LABELS = {
@@ -668,6 +802,163 @@ def _build_app_recommendations(
     return recommendations[:3]
 
 
+# ---------------------------------------------------------------------------
+# LINE 個人化安全設定檔 MVP：依使用者自願提供、已同意套用的設定檔內容，
+# 產生「依您的設定提醒」區塊。
+#
+# 核心原則：設定檔裡的既有項目（current_supplements／medication_or_diet_notes）
+# 只是使用者過去自願確認的資訊；本次查詢的產品不代表使用者已經在用。
+# Profile 不得覆蓋 interaction_context_status，只有本次訊息本身已經是
+# confirmed_co_use，或使用者本次明確確認「現在也在用」本次查詢的產品時，
+# 才可以把設定檔項目併入已確認交互作用計分。
+# ---------------------------------------------------------------------------
+
+_PROFILE_SELF_USE_CONFIRMED_PATTERN = re.compile(
+    r"(?:正在|已經在|已在|一直在|一直有|現在有|目前有|同時服用|同時使用|同時吃|"
+    r"有在吃|有在服用|有吃|有服用|有使用|在吃|在服用|在使用)"
+)
+# 與 knowledge_retrieval/src/interaction_context_classifier.py 的假設／問句
+# 判斷邏輯刻意保持一致（該模組不對外曝露這個函式，且專案內 adapters／report
+# 之間本來就不互相 import，是既有慣例）。
+_PROFILE_HYPOTHETICAL_OR_QUESTION_PATTERN = re.compile(
+    r"(?:如果|假如|要是|倘若|嗎|可以.*一起|能不能|能否|可不可以|一起吃|一起用|一起服用|會怎樣|會不會)"
+)
+
+
+def _has_self_use_confirmation_signal(raw_text: str) -> bool:
+    """偵測使用者是否確認自己目前正在使用『本次查詢的產品』本身（不論有沒有
+    在同一句話裡指定搭配對象），供判斷本次查詢產品是否可以與設定檔既有項目
+    形成已確認搭配使用。
+    """
+    text = (raw_text or "").strip()
+    if not text:
+        return False
+    return bool(
+        _PROFILE_SELF_USE_CONFIRMED_PATTERN.search(text)
+        and not _PROFILE_HYPOTHETICAL_OR_QUESTION_PATTERN.search(text)
+    )
+
+
+_ALLERGY_GENERIC_SUFFIXES = ["相關成分", "類過敏", "製品", "過敏", "類"]
+
+
+def _allergy_root(term: str) -> str:
+    """去除「魚類」「海鮮過敏」這類泛用後綴，取出可用於比對已驗證成分的字根
+    （例如「魚類」→「魚」），不做任何醫療推論，純字串處理。
+    """
+    root = (term or "").strip()
+    for suffix in _ALLERGY_GENERIC_SUFFIXES:
+        if root.endswith(suffix) and len(root) > len(suffix):
+            return root[: -len(suffix)]
+    return root
+
+
+def _match_allergy_alerts(allergies: list[str], verified_ingredients: list[str]) -> list[tuple[str, str]]:
+    """只有設定檔過敏項目與『已驗證產品成分』存在直接、可追溯的字串比對時，
+    才視為命中；不自動診斷、不推測疾病、不因慢性病名稱就宣稱產品不能使用。
+    """
+    matches: list[tuple[str, str]] = []
+    for allergy in allergies or []:
+        root = _allergy_root(allergy)
+        if not root:
+            continue
+        for ingredient in verified_ingredients or []:
+            if not ingredient:
+                continue
+            if root in ingredient or ingredient in allergy:
+                matches.append((allergy, ingredient))
+                break
+    return matches
+
+
+def _lookup_profile_relevant_interactions(subjects: list[str], profile_items: list[str]) -> list[dict]:
+    """延遲載入 researcher_agent（會觸發 research_pipeline 的動態載入機制），
+    避免只是匯入 report_agent.py 就連帶觸發整條跨專案動態載入鏈，影響到與
+    個人化功能完全無關的既有測試。查詢本身失敗時安全降級為空清單，不影響
+    主要分析流程。
+    """
+    if not subjects or not profile_items:
+        return []
+    try:
+        try:
+            from researcher_agent import run_profile_relevant_interaction_lookup
+        except ImportError:
+            from .researcher_agent import run_profile_relevant_interaction_lookup
+        return run_profile_relevant_interaction_lookup(subjects, profile_items) or []
+    except Exception:
+        return []
+
+
+def _build_personalized_profile_section(
+    pipeline_result: dict,
+    subjects: list[str],
+    interaction_context_status: str | None,
+    verified_ingredients: list[str],
+) -> dict:
+    profile_context = pipeline_result.get("user_profile_context")
+    empty_result = {
+        "profile_confirmed_items": [],
+        "profile_relevant_interactions": [],
+        "profile_personalization_applied": False,
+        "profile_confirmed_merge": [],
+        "profile_alert_section": None,
+    }
+    if not isinstance(profile_context, dict) or not profile_context.get("profile_available"):
+        return empty_result
+
+    current_supplements = profile_context.get("current_supplements") or []
+    medication_or_diet_notes = profile_context.get("medication_or_diet_notes") or []
+    profile_confirmed_items = _dedupe(list(current_supplements) + list(medication_or_diet_notes))
+
+    profile_relevant_interactions = _lookup_profile_relevant_interactions(subjects, profile_confirmed_items)
+
+    self_use_confirmed = _has_self_use_confirmation_signal(_extract_original_text(pipeline_result))
+    profile_confirmed_merge: list[dict] = []
+    if profile_relevant_interactions and (interaction_context_status == "confirmed_co_use" or self_use_confirmed):
+        profile_confirmed_merge = profile_relevant_interactions
+
+    last_reviewed = profile_context.get("profile_last_reviewed_at")
+    source_note = (
+        f"個人設定資料：由您自行提供（最後更新：{last_reviewed}）"
+        if last_reviewed
+        else "個人設定資料：由您自行提供"
+    )
+
+    items: list[str] = []
+    if profile_confirmed_merge:
+        for item in profile_confirmed_merge[:3]:
+            items.append(
+                f"依您先前設定，您已表示目前同時使用「{item.get('object', '')}」，此次也確認使用"
+                f"「{item.get('subject', '')}」，嚴重程度：{_severity_label_local(item.get('severity'))}，"
+                "建議先諮詢醫師或藥師。"
+            )
+    elif profile_relevant_interactions:
+        for item in profile_relevant_interactions[:3]:
+            items.append(
+                f"依您先前提供的設定，您目前有使用「{item.get('object', '')}」。若您打算使用這款"
+                f"「{item.get('subject', '')}」，此搭配可能需要進一步確認。"
+            )
+
+    allergy_matches = _match_allergy_alerts(profile_context.get("allergies") or [], verified_ingredients)
+    for allergy, ingredient in allergy_matches[:3]:
+        items.append(
+            f"您先前填寫對「{allergy}」相關成分需特別留意，而此產品的已驗證成分包含「{ingredient}」，"
+            "建議使用前諮詢專業人員。"
+        )
+
+    profile_alert_section = None
+    if items:
+        profile_alert_section = {"title": "依您的設定提醒", "items": items, "source_note": source_note}
+
+    return {
+        "profile_confirmed_items": profile_confirmed_items,
+        "profile_relevant_interactions": profile_relevant_interactions,
+        "profile_personalization_applied": bool(profile_relevant_interactions or allergy_matches),
+        "profile_confirmed_merge": profile_confirmed_merge,
+        "profile_alert_section": profile_alert_section,
+    }
+
+
 def generate_demo_report(pipeline_result: dict) -> dict:
     """產生保健食品風險分析報告（拍照／語音／一般文字共用的預設分析流程）。
 
@@ -700,6 +991,36 @@ def generate_demo_report(pipeline_result: dict) -> dict:
     )
     knowledge_status = knowledge_stage.get("status", "disabled")
     knowledge_disclaimer = _build_knowledge_status_description(knowledge_status)
+
+    # LINE 個人化安全設定檔 MVP：依使用者自願提供且已同意套用的設定檔內容，
+    # 產生「依您的設定提醒」區塊。只有本次訊息本身就是 confirmed_co_use，或
+    # 使用者本次明確確認正在使用本次查詢的產品時，才會把設定檔項目併入
+    # 已確認交互作用計分；product_only／pair_query／uncertain 情境下只顯示
+    # 假設語氣的個人化提醒，不影響 interaction_context_status 本身。
+    _profile_query_subjects = (knowledge_stage.get("result") or {}).get("query", {}).get("subjects") or []
+    _profile_product_stage = _extract_product_retrieval_stage(pipeline_result)
+    _profile_product = _profile_product_stage.get("product") if _profile_product_stage.get("status") == "found" else None
+    _profile_verified_ingredients = _dedupe_list(
+        _profile_product.get("ingredients") if isinstance(_profile_product, dict) else []
+    )
+    profile_personalization = _build_personalized_profile_section(
+        pipeline_result,
+        _profile_query_subjects,
+        interaction_context["interaction_context_status"],
+        _profile_verified_ingredients,
+    )
+    if profile_personalization["profile_confirmed_merge"]:
+        # 設定檔已確認項目與本次已確認使用的產品形成 confirmed interaction，
+        # 併入 assessed／confirmed 清單與計分依據，但 interaction_context_status
+        # 本身維持依本次訊息內容判定的原值，不被 profile 覆蓋。
+        merged_raw = profile_personalization["profile_confirmed_merge"]
+        interaction_warnings = interaction_warnings + _format_interaction_items(merged_raw)
+        interaction_context["assessed_interactions"] = interaction_context["assessed_interactions"] + merged_raw
+        interaction_context["confirmed_interactions"] = interaction_context["confirmed_interactions"] + merged_raw
+        interaction_context["interaction_score_contribution"] = max(
+            interaction_context["interaction_score_contribution"],
+            max((_severity_rank(str(item.get("severity") or "unknown").lower()) for item in merged_raw), default=0),
+        )
 
     label_info = _extract_label_information(semantic_source)
     entities = _extract_entities(semantic_source)
@@ -1021,6 +1342,37 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         ),
     )
 
+    # 詐騙／可疑廣告警示（P0 修正）：primary intent 是「這是不是詐騙」時，
+    # 產品名稱只能當成 verification target（查證證據之一），不可以因為
+    # 資料庫查無資料就宣稱「已確認為詐騙」，也不可以因為辨識到產品名稱就
+    # 改用產品查詢卡。這裡的欄位是額外附加的，不影響既有欄位（title／
+    # risk_level／claim_analysis 等既有行為維持不變）。
+    is_scam_signal = _is_scam_signal(original_text)
+    scam_suspicious_claims, scam_sales_tactics = _detect_scam_signals(original_text)
+    if not product_name:
+        scam_verification_message = "本次內容未辨識出明確的產品名稱，暫無法進行產品資料查證。"
+    elif retrieved_product_stage.get("status") == "found":
+        scam_verification_message = f"已在系統串接的產品／官方資料中找到與『{product_name}』相符的紀錄，可作為查證依據之一。"
+    elif retrieved_product_stage.get("status") == "confirmation_required":
+        scam_verification_message = f"系統找到與『{product_name}』相近的候選產品，但尚未確認為完全相符的紀錄。查無完全相符資料不代表已確認為詐騙。"
+    else:
+        scam_verification_message = (
+            f"目前在系統串接的產品／官方資料中，尚未找到與『{product_name}』相符的完整紀錄。"
+            "查無資料不代表已確認為詐騙。"
+        )
+    _scam_attempted_sources = retrieved_product_stage.get("attempted_sources") or ["Supabase", "Neo4j", "TFDA"]
+    scam_verification_result = {
+        "product_name": product_name,
+        "verification_status": retrieved_product_stage.get("status", "not_run"),
+        # 優先使用 product_retrieval_stage 實際回報的每個來源查詢狀態（例如
+        # "supabase(connected_no_match)"），查無此欄位才 fallback 成固定清單，
+        # 避免自行捏造查證來源與真正執行過的查詢不一致。
+        "attempted_sources": _scam_attempted_sources,
+        "source_details": _format_verification_sources(_scam_attempted_sources),
+        "message": scam_verification_message,
+    }
+    scam_risk_badge = SCAM_RISK_BADGES.get(final_risk_level, SCAM_RISK_BADGES["unknown"])
+
     report = {
         "title": "保健食品風險分析報告",
         "input_type": input_type,
@@ -1071,6 +1423,17 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         "interaction_score_contribution": interaction_context["interaction_score_contribution"],
         "potential_interaction_hints": potential_interaction_hints,
         "interaction_section": interaction_section,
+        "profile_confirmed_items": profile_personalization["profile_confirmed_items"],
+        "profile_relevant_interactions": profile_personalization["profile_relevant_interactions"],
+        "profile_personalization_applied": profile_personalization["profile_personalization_applied"],
+        "profile_alert_section": profile_personalization["profile_alert_section"],
+        # 詐騙／可疑廣告警示附加欄位（見上方說明）。
+        "is_scam_signal": is_scam_signal,
+        "scam_suspicious_claims": scam_suspicious_claims,
+        "scam_sales_tactics": scam_sales_tactics,
+        "scam_verification_result": scam_verification_result,
+        "scam_risk_badge": scam_risk_badge,
+        "scam_advice": SCAM_ADVICE_ITEMS,
     }
 
     _debug_log_risk_analysis_output(report)
@@ -1164,6 +1527,24 @@ def _limit_text_local(value: str, limit: int) -> str:
 
 NEEDS_RETAKE_MARKER = "__NEEDS_RETAKE__"
 
+# 與 research_pipeline/src/link_bridge.py 的 LINK_FAILURE_CATEGORY_MARKER
+# 保持同一個字串（該檔案不對外曝露常數給 line_demo_app import，兩專案之間
+# 本來就不互相 import，是既有慣例，見 NEEDS_RETAKE_MARKER 同樣的作法）。
+LINK_FAILURE_CATEGORY_MARKER = "__LINK_FAILURE_CATEGORY__"
+
+# fetch_failed：HTTP 層本身失敗（timeout／連線失敗／403／429／5xx／不支援的
+# content type），代表這個網頁目前真的讀不到。
+# content_extraction_empty：HTTP 已經成功拿到 HTML，只是所有正文萃取層
+# （JSON-LD／trafilatura／DOM／metadata fallback）都沒有取得足夠內容——
+# 這跟「網頁無法開啟」是完全不同的情境，不得使用同一句文案。
+LINK_FAILURE_MESSAGES = {
+    "fetch_failed": "目前無法讀取這個網頁，可能是網站暫時無法連線或限制存取。",
+    "content_extraction_empty": (
+        "已成功讀取網頁，但暫時無法擷取足夠的商品內容。\n"
+        "您也可以提供產品名稱或包裝照片協助查詢。"
+    ),
+}
+
 NEEDS_RETAKE_REASON_LABELS = {
     "glare": "照片有反光，導致部分文字無法辨識",
     "blurry": "照片模糊，導致文字無法辨識",
@@ -1171,6 +1552,24 @@ NEEDS_RETAKE_REASON_LABELS = {
     "cropped": "照片內容被截斷，沒有拍到完整包裝",
     "unknown": "圖片清晰度不足，無法辨識內容",
 }
+
+
+def _build_link_failure_notice(message: str) -> str:
+    """依 link_bridge.py 編碼進錯誤訊息的 failure_category（fetch_failed／
+    content_extraction_empty），組出不會互相混用的中文引導訊息；查無可辨識
+    的分類時，維持原本較保守的通用文案（不確定失敗原因時不誤導使用者）。
+    """
+    if LINK_FAILURE_CATEGORY_MARKER in message:
+        _, _, remainder = message.partition(LINK_FAILURE_CATEGORY_MARKER + ":")
+        failure_category, _, _original_message = remainder.partition(":")
+        failure_category = failure_category.strip()
+        if failure_category in LINK_FAILURE_MESSAGES:
+            return LINK_FAILURE_MESSAGES[failure_category]
+
+    return (
+        "很抱歉，目前無法擷取這個網址的內容，可能是網頁無法開啟或內容不支援解析。\n"
+        "請確認網址正確且可正常開啟，或改用文字描述後再傳送一次。"
+    )
 
 
 def is_pipeline_failed(pipeline_result: dict) -> bool:
@@ -1211,10 +1610,7 @@ def build_failure_notice(pipeline_result: dict) -> str:
             "完成後重新傳送即可。"
         )
     if stage == "link_tool":
-        return (
-            "很抱歉，目前無法擷取這個網址的內容，可能是網頁無法開啟或內容不支援解析。\n"
-            "請確認網址正確且可正常開啟，或改用文字描述後再傳送一次。"
-        )
+        return _build_link_failure_notice(message)
     if stage == "text_tool":
         return "很抱歉，目前無法分析這段文字內容，請確認內容不是空白後再重新傳送一次。"
 
@@ -2553,6 +2949,31 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         product_stage.get("status") != "found" and candidates_stage.get("status") == "found"
     )
 
+    # P0 修正：一般保健品／成分類別查詢（例如「魚油有哪些注意事項」「葉黃素
+    # 有什麼作用」）不得被當成「特定產品查詢」硬性要求品牌／產品名稱。
+    #
+    # 判斷依據：product_retrieval_stage.status == "skipped" 代表語意萃取
+    # 「根本沒有辨識出任何品牌或產品名稱」（不是查過找不到，是連查都沒查，
+    # 見 research_pipeline_service.py 的 extract_brand_and_product()），
+    # 這跟 status == "not_found"（使用者明確在問某個產品，只是查無資料，
+    # 仍應維持既有狀態 D「請補充品牌與產品名稱」的行為）是兩種完全不同的
+    # 情境，不可以混用同一套「資訊不足」文案。
+    # 語意萃取（GPT）對「魚油」這類詞，有時歸類進 entities.ingredients，
+    # 有時歸類進 entities.products（同樣的句型結構，抽取結果不一定穩定）。
+    # product_retrieval_stage.status == "skipped" 已經證明
+    # label_information.product_name／brand_name 兩者皆無，代表這裡的
+    # entities.products 充其量只是一個鬆散辨識出的主題詞，不是可查詢的
+    # 具體商品名稱，因此在判斷「使用者這次提到了哪個成分／保健品概念」時，
+    # 兩個欄位都要考慮，不能只看 entities.ingredients，否則會因為 GPT
+    # 分類不穩定而讓同樣語意的句子有時候被誤判成「沒有提到任何成分」。
+    generic_query_concept_terms = user_mentioned_ingredients or _dedupe_list(entities.get("products"))
+
+    is_generic_ingredient_query = (
+        product_stage.get("status") == "skipped"
+        and not is_confirmation_required
+        and bool(generic_query_concept_terms)
+    )
+
     if is_confirmation_required:
         # 狀態 E：confirmation_required——有多個可能產品，確認前不顯示任何
         # 成分、功效、用法或警語。
@@ -2580,6 +3001,54 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
             "請確認完整品名或提供包裝照片，以便查詢正確資料。",
         ]
         recommendations = ["請點選候選產品確認，或提供更完整的品名／包裝照片。"]
+    elif is_generic_ingredient_query:
+        # 一般保健品／成分類別查詢：不要求品牌／產品名稱，直接以成分本身為
+        # 查詢對象，查詢知識庫（本地交互作用資料集）裡與這個成分相關的
+        # 一般注意事項／潛在搭配資訊。potential_interactions 只能作為「一般
+        # 注意事項」的假設性提醒（例如「若同時使用紅麴……」），不得宣稱
+        # 使用者目前確實存在這項交互作用（沿用既有 interaction context
+        # 「查得到可能交互作用」不等於「使用者目前確實正在同時使用」原則）。
+        ingredient_name = generic_query_concept_terms[0]
+        product_name = None  # 明確不使用「本次未能辨識出明確的產品名稱」這種措辭。
+
+        knowledge_stage = _extract_knowledge_stage(pipeline_result)
+        potential_hints = _build_potential_interaction_hints(knowledge_stage)
+        normalized_ingredient = _normalize_dedupe_text(ingredient_name)
+        relevant_hints = [
+            hint for hint in potential_hints if _normalize_dedupe_text(hint.get("subject", "")) == normalized_ingredient
+        ] or potential_hints
+        has_evidence = bool(relevant_hints)
+
+        if has_evidence:
+            conclusion_emoji, conclusion_text = "🟢", f"已為您整理「{ingredient_name}」相關的一般注意事項。"
+            hint_lines = []
+            for hint in relevant_hints[:3]:
+                object_name = hint.get("object", "")
+                description = hint.get("description", "")
+                if object_name and description:
+                    hint_lines.append(f"若同時使用「{object_name}」，可能需要注意：{description}。")
+                elif object_name:
+                    hint_lines.append(f"若同時使用「{object_name}」，可能需要進一步確認。")
+            ai_summary = (
+                f"「{ingredient_name}」是常見的保健品／成分，以下整理知識庫中與其相關的一般注意事項，"
+                "僅供參考，實際使用仍請依個人健康狀況與用藥情形諮詢專業人員。"
+            )
+            key_points = [f"查詢成分：{ingredient_name}"] + hint_lines
+            recommendations = ["如有特殊健康狀況、正在服藥或有慢性病史，建議使用前諮詢醫師或藥師。"]
+        else:
+            conclusion_emoji, conclusion_text = "⚪", f"目前知識庫中尚未找到足夠的「{ingredient_name}」相關可驗證資料。"
+            ai_summary = (
+                f"目前知識庫中尚無足夠的「{ingredient_name}」相關可驗證資料，無法提供進一步的注意事項或功效說明，"
+                "這不代表這項成分絕對安全或絕對不安全。"
+            )
+            key_points = [f"查詢成分：{ingredient_name}", "目前知識庫尚無足夠的可驗證資料。"]
+            recommendations = ["建議諮詢醫師、藥師或營養師，取得更完整的專業建議。"]
+
+        note = (
+            "本次為一般成分／保健品查詢，未執行產品資料庫（Supabase／Neo4j／TFDA）查詢；"
+            "以上注意事項資料來源：本地交互作用知識庫，僅供參考，不代表官方查證結果。"
+        )
+        generic_ingredient_has_evidence = has_evidence
     else:
         has_verified_ingredients = bool(verified_ingredients)
         has_approved_claim_categories = bool(approved_health_claim_categories)
@@ -2718,12 +3187,14 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
     # 狀態 D 的「資料來源」改用簡短、依實際 attempted_sources 逐一列出的說明
     # （規則七），不可以再用 _describe_product_retrieval() 那種冗長、帶有
     # 「已辨識出產品名稱」等誤導措辭的段落；A／B／C（is_exact_found）狀態
-    # 維持既有的詳細資料來源說明。
-    note = (
-        _describe_product_retrieval(product_stage)
-        if is_exact_found
-        else _build_ingredient_not_found_source_note(product_stage.get("attempted_sources") or [])
-    )
+    # 維持既有的詳細資料來源說明。一般成分／保健品查詢（狀態 G／H）已在上面
+    # 自己組好專屬的 note，這裡不得覆蓋。
+    if not is_generic_ingredient_query:
+        note = (
+            _describe_product_retrieval(product_stage)
+            if is_exact_found
+            else _build_ingredient_not_found_source_note(product_stage.get("attempted_sources") or [])
+        )
     # 狀態 F（exact_found_with_official_related_components）的資料來源改用
     # 官方成分補查實際命中的來源，顯示官方來源網址與實際快取更新日期
     # （規則十四），不得沿用 _describe_product_retrieval() 描述的「確認產品
@@ -2740,9 +3211,15 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         note = "；".join(note_parts) + "。"
 
     # 卡片顯示狀態（除錯／測試專用，不必顯示在 Flex）：與既有 A／B／C／D／E
-    # 狀態機定義一致，由同一組已經算好的欄位推導，不重複業務邏輯。
+    # 狀態機定義一致，由同一組已經算好的欄位推導，不重複業務邏輯。狀態
+    # G／H（一般成分／保健品查詢，有／無可驗證資料）獨立於既有的
+    # is_exact_found 判斷，必須在 confirmation_required 之後、D 之前判斷，
+    # 避免被 "not is_exact_found" 誤歸類成狀態 D（那是「特定產品查無資料」，
+    # 語意上跟「一般成分查詢」完全不同）。
     if match_status == "confirmation_required":
         ingredient_display_state = "E"
+    elif is_generic_ingredient_query:
+        ingredient_display_state = "G" if generic_ingredient_has_evidence else "H"
     elif not is_exact_found:
         ingredient_display_state = "D"
     elif not verified_ingredients:
@@ -2788,6 +3265,12 @@ def generate_ingredient_report(pipeline_result: dict) -> dict:
         "ingredient_general_descriptions": ingredient_general_descriptions,
         "health_food_permit_number": health_food_permit_number,
         "ingredient_display_state": ingredient_display_state,
+        # P0 修正：一般保健品／成分類別查詢（狀態 G／H）專用欄位。
+        # query_mode == "generic_ingredient" 時，templates.py 改用專屬版面，
+        # 顯示「查詢成分：{ingredient_name}」，不得顯示「您輸入的產品名稱」
+        # 或「本次未能辨識出明確的產品名稱」。
+        "query_mode": "generic_ingredient" if is_generic_ingredient_query else "product",
+        "ingredient_name": ingredient_name if is_generic_ingredient_query else None,
         # 除錯／測試專用欄位（規則十二），不必全部顯示在 Flex。
         "ingredient_enrichment_attempted": enrichment_attempted,
         "ingredient_enrichment_status": enrichment_status,
