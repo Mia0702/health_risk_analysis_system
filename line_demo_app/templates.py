@@ -21,6 +21,28 @@ SEVERITY_LABELS = {
     "unknown": "未知",
 }
 
+# ---------------------------------------------------------------------------
+# 字卡重整（Flex Message 視覺整理）用的柔和色盤。
+#
+# 規則：每張卡只用「該次狀態的一種主要提示色」，且只能小範圍使用（header／
+# 狀態文字／icon／左側色條／主要按鈕），不得整張卡大面積填色，也不得同一張
+# 卡同時出現紅黃綠。這裡刻意獨立於既有 RISK_STYLES（沿用給 build_risk_report_flex
+# 等既有卡片使用，避免大規模改動已測試通過的既有卡片配色），只給本輪新增／
+# 調整的卡片（Ingredient Risk／Insufficient／詐騙警示 header）使用。
+# ---------------------------------------------------------------------------
+CARD_ACCENT_COLORS = {
+    "low": "#7FA98B",
+    "medium": "#C79A4A",
+    "high": "#C9786F",
+    "general": "#7189A6",
+    "insufficient": "#8B8580",
+}
+TEXT_PRIMARY_COLOR = "#333333"
+TEXT_SECONDARY_COLOR = "#666666"
+CARD_BACKGROUND_COLOR = "#FFFFFF"
+CARD_SECONDARY_BLOCK_COLOR = "#F6F7F8"
+RISK_LEVEL_LABEL_FALLBACK = {"low": "低風險", "medium": "中度注意", "high": "高風險"}
+
 
 def _risk_style(risk_level: str) -> dict:
     return RISK_STYLES.get(risk_level, RISK_STYLES["unknown"])
@@ -260,6 +282,14 @@ def _build_knowledge_message(status: str) -> dict | None:
     }
 
 
+_SCAM_RISK_ACCENT_COLORS = {
+    "high": CARD_ACCENT_COLORS["high"],
+    "medium": CARD_ACCENT_COLORS["medium"],
+    "low": CARD_ACCENT_COLORS["low"],
+    "unknown": CARD_ACCENT_COLORS["general"],
+}
+
+
 def _build_scam_warning_flex(report: dict) -> dict:
     """詐騙／可疑廣告警示卡（P0：明確詐騙／可疑廣告詢問被 product_query 搶走）。
 
@@ -269,7 +299,11 @@ def _build_scam_warning_flex(report: dict) -> dict:
     查詢卡。分五區：風險判斷／可疑宣稱／可疑話術／查證結果／建議。
     """
     risk_level = report.get("risk_level", "unknown")
-    style = _risk_style(risk_level)
+    # 詐騙警示卡只用「該次風險等級對應的一種主要提示色」，且只在 header／
+    # 風險判斷文字這類小範圍元素使用；high 不得用大面積鮮紅，改用柔和的
+    # 乾燥玫瑰色（見 CARD_ACCENT_COLORS），其餘區塊一律用中性灰階文字，
+    # 不會同一張卡同時出現紅黃綠三色。
+    accent_color = _SCAM_RISK_ACCENT_COLORS.get(risk_level, _SCAM_RISK_ACCENT_COLORS["unknown"])
     scam_risk_badge = report.get("scam_risk_badge") or "⚪ 資訊不足，建議提供更完整內容以利判斷"
 
     suspicious_claims = _limited_items(
@@ -303,13 +337,16 @@ def _build_scam_warning_flex(report: dict) -> dict:
             "spacing": "sm",
             "contents": [
                 {"type": "text", "text": "🚨 風險判斷", "weight": "bold", "size": "md", "color": "#202124"},
-                {"type": "text", "text": scam_risk_badge, "wrap": True, "size": "lg", "weight": "bold", "color": style["color"]},
+                {"type": "text", "text": scam_risk_badge, "wrap": True, "size": "lg", "weight": "bold", "color": accent_color},
             ],
         },
         _thick_divider(),
-        _section("⚠️ 可疑宣稱", suspicious_claims, "#D93025", item_size="md"),
+        # 其餘區塊一律用中性灰階（TEXT_SECONDARY_COLOR）而非各自的紅／橙／綠，
+        # 避免同一張卡同時出現紅黃綠三色；「一種主要提示色」只用在 header／
+        # 風險判斷文字這兩處小範圍元素。
+        _section("⚠️ 可疑宣稱", suspicious_claims, TEXT_SECONDARY_COLOR, item_size="md"),
         _thick_divider(),
-        _section("📣 可疑話術", sales_tactics, "#F29900", item_size="md"),
+        _section("📣 可疑話術", sales_tactics, TEXT_SECONDARY_COLOR, item_size="md"),
         _thick_divider(),
         {
             "type": "box",
@@ -326,7 +363,7 @@ def _build_scam_warning_flex(report: dict) -> dict:
             ],
         },
         _thick_divider(),
-        _section("💡 建議", advice_items, "#188038", item_size="md"),
+        _section("💡 建議", advice_items, TEXT_SECONDARY_COLOR, item_size="md"),
     ]
 
     flex_content = {
@@ -337,7 +374,7 @@ def _build_scam_warning_flex(report: dict) -> dict:
             "layout": "vertical",
             "paddingAll": "20px",
             "spacing": "sm",
-            "backgroundColor": style["color"],
+            "backgroundColor": accent_color,
             "contents": [
                 {"type": "text", "text": "詐騙／可疑廣告警示", "weight": "bold", "size": "xxl", "color": "#FFFFFF", "wrap": True},
                 {"type": "text", "text": "可疑宣稱、詐騙話術與查證結果", "size": "sm", "color": "#FFFFFF"},
@@ -367,6 +404,115 @@ def _build_scam_warning_flex(report: dict) -> dict:
         },
     }
     return flex_content
+
+
+def build_ingredient_risk_flex(risk_view: dict) -> dict:
+    """成分風險摘要卡（Ingredient Risk Flex）：Product Verification 卡片
+    「查看成分風險」postback 之後顯示的延伸查詢結果。
+
+    輸入是 report_agent.py::build_ingredient_risk_view() 已經轉換好的精簡
+    schema（risk_level／risk_label／headline／ingredients_to_watch／reasons／
+    recommendation／sources），這裡純粹只負責排版，不做任何風險判斷；
+    畫面只顯示 low／medium／high 對應的中文字，不出現任何內部數字分數。
+    """
+    risk_level = risk_view.get("risk_level") or "low"
+    risk_label = risk_view.get("risk_label") or RISK_LEVEL_LABEL_FALLBACK.get(risk_level, "低風險")
+    accent_color = CARD_ACCENT_COLORS.get(risk_level, CARD_ACCENT_COLORS["low"])
+
+    headline = risk_view.get("headline") or "已為您整理成分風險摘要。"
+    ingredients_to_watch = _limited_items(
+        risk_view.get("ingredients_to_watch", []), 5, "本次未取得可驗證的成分資料。"
+    )
+    reasons = _limited_items(
+        risk_view.get("reasons", []), 3, "目前資料庫未比對到已知的交互作用紀錄，但這不代表完全沒有風險。"
+    )
+    recommendation = risk_view.get("recommendation") or "如有疑慮，請諮詢醫師或藥師，不要僅依本結果自行判斷。"
+    sources = _limited_items(risk_view.get("sources", []), 4, "產品資料庫")
+
+    body_contents = [
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "xs",
+            "contents": [
+                {"type": "text", "text": risk_label, "weight": "bold", "size": "sm", "color": accent_color},
+                {"type": "text", "text": _limit_text(headline, 80), "wrap": True, "size": "lg", "weight": "bold", "color": TEXT_PRIMARY_COLOR},
+            ],
+        },
+        {"type": "separator", "color": "#E0E0E0"},
+        _section("需注意成分", ingredients_to_watch, accent_color, item_size="md"),
+        {"type": "separator", "color": "#E0E0E0"},
+        _section("原因", reasons, TEXT_SECONDARY_COLOR, item_size="md"),
+        {"type": "separator", "color": "#E0E0E0"},
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "xs",
+            "contents": [
+                {"type": "text", "text": "建議", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
+                {"type": "text", "text": _limit_text(recommendation, 200), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
+            ],
+        },
+        {"type": "separator", "color": "#E0E0E0"},
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "xs",
+            "contents": [
+                {"type": "text", "text": "資料來源", "size": "xs", "color": TEXT_SECONDARY_COLOR},
+                {"type": "text", "text": "、".join(sources), "wrap": True, "size": "xs", "color": TEXT_SECONDARY_COLOR},
+            ],
+        },
+    ]
+
+    return _build_bubble(
+        header_title="成分風險摘要",
+        header_subtitle=risk_label,
+        header_color=accent_color,
+        body_contents=body_contents,
+    )
+
+
+def build_insufficient_info_flex(view: dict) -> dict:
+    """資料不足卡（Insufficient Information Flex）：只在「完成這次主要分析
+    真正必要的資料缺少」時使用（例如延伸成分風險查詢時，前一次分析沒有
+    完整成分資料）。不得顯示 low／medium／high 或任何推測性風險結論。
+    """
+    headline = view.get("headline") or "目前無法完成這項分析"
+    missing_reason = view.get("missing_reason") or "目前提供的資訊還不足以完成這項分析。"
+    how_to_fix = view.get("how_to_fix") or "請提供更完整的資訊或更清楚的照片，我再為您查詢一次。"
+    accent_color = CARD_ACCENT_COLORS["insufficient"]
+
+    body_contents = [
+        {"type": "text", "text": _limit_text(headline, 60), "weight": "bold", "size": "lg", "wrap": True, "color": TEXT_PRIMARY_COLOR},
+        {"type": "separator", "color": "#E0E0E0"},
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "xs",
+            "contents": [
+                {"type": "text", "text": "缺少什麼", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
+                {"type": "text", "text": _limit_text(missing_reason, 200), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
+            ],
+        },
+        {"type": "separator", "color": "#E0E0E0"},
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "xs",
+            "contents": [
+                {"type": "text", "text": "如何補充", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
+                {"type": "text", "text": _limit_text(how_to_fix, 200), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
+            ],
+        },
+    ]
+
+    return _build_bubble(
+        header_title="資料不足，需要您補充",
+        header_subtitle="這項分析目前還無法完成",
+        header_color=accent_color,
+        body_contents=body_contents,
+    )
 
 
 def build_risk_report_flex(report: dict) -> dict:
@@ -569,6 +715,15 @@ def build_risk_report_flex(report: dict) -> dict:
             _section("其他宣稱", other_claims, "#5F6368", item_size="md", title_size="sm"),
             _section("產品宣稱／佐證資料", endorsement_claims, "#1A73E8", item_size="md", title_size="sm"),
             _section("可能風險", risk_signals, style["color"], item_size="md", title_size="sm"),
+        ]
+    )
+
+    # P0 修正（Task D）：is_interaction_driven 為 True 時（這次的風險是交互作用
+    # 資料驅動，使用者根本沒有提供廣告或功效宣稱），不得顯示「宣稱分析」這個
+    # 區塊——即使 claim_analysis_lines 只是 fallback 的「未擷取到明確宣稱」
+    # 文字，區塊標題本身仍會讓人誤以為系統在分析某種宣稱內容。
+    if not report.get("is_interaction_driven"):
+        body_contents.append(
             {
                 "type": "box",
                 "layout": "vertical",
@@ -580,17 +735,19 @@ def build_risk_report_flex(report: dict) -> dict:
                         for line in claim_analysis_lines
                     ],
                 ],
-            },
-            {
-                "type": "box",
-                "layout": "vertical",
-                "spacing": "sm",
-                "contents": [
-                    {"type": "text", "text": "判定原因", "weight": "bold", "size": "sm", "color": "#202124"},
-                    {"type": "text", "text": _limit_text(risk_reason, 260), "wrap": True, "size": "md", "color": "#3C4043"},
-                ],
-            },
-        ]
+            }
+        )
+
+    body_contents.append(
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "sm",
+            "contents": [
+                {"type": "text", "text": "判定原因", "weight": "bold", "size": "sm", "color": "#202124"},
+                {"type": "text", "text": _limit_text(risk_reason, 260), "wrap": True, "size": "md", "color": "#3C4043"},
+            ],
+        }
     )
 
     interaction_context_box = _build_interaction_context_box(report)
@@ -760,6 +917,7 @@ def build_product_query_flex(report: dict) -> dict:
         header_subtitle="AI 產品資訊摘要",
         header_color="#1A73E8",
         body_contents=body_contents,
+        footer_buttons=_extension_query_buttons(report.get("analysis_id")),
     )
 
 
@@ -870,6 +1028,7 @@ def build_registration_flex(report: dict) -> dict:
         header_subtitle="公開資料查詢結果｜非政府官方服務",
         header_color=status_color,
         body_contents=body_contents,
+        footer_buttons=_extension_query_buttons(report.get("analysis_id")),
     )
 
 
@@ -1527,12 +1686,67 @@ def build_category_recommendation_flex(report: dict) -> dict:
 # 這個 helper 只給新的四張卡片共用即可，不用去改動 build_risk_report_flex。
 # ---------------------------------------------------------------------------
 
+def _postback_button(label: str, data: str, style: str = "secondary", display_text: str | None = None) -> dict:
+    """一般延伸查詢用的 postback 按鈕（"key=value&..." 格式，與既有
+    action=confirm_ingredient_product&stable_id=... 的格式一致），
+    與個人化設定專用的 _profile_postback_button()（"profile:{action}" 格式）
+    分開，避免混淆兩種不同的 postback data 格式。
+    """
+    return {
+        "type": "button",
+        "style": style,
+        "height": "sm",
+        "action": {
+            "type": "postback",
+            "label": label,
+            "data": data,
+            "displayText": display_text or label,
+        },
+    }
+
+
+def _extension_query_buttons(analysis_id: str | None) -> list[dict] | None:
+    """Product Verification 卡的延伸查詢按鈕：「查看成分風險」「查看資料來源」。
+
+    只有呼叫端（main.py）真的成功建立 analysis_context 並回傳 analysis_id
+    時才會顯示這兩顆按鈕；analysis_id 只是不透光的 opaque token（見
+    analysis_context.py），不包含產品名稱、品牌、成分、LINE user id 或任何
+    健康資訊本身。
+    """
+    if not analysis_id:
+        return None
+    return [
+        _postback_button(
+            "查看成分風險",
+            f"action=analyze_ingredient_risk&analysis_id={analysis_id}",
+            style="primary",
+        ),
+        _postback_button(
+            "查看資料來源",
+            f"action=view_sources&analysis_id={analysis_id}",
+            style="secondary",
+        ),
+    ]
+
+
 def _build_bubble(
     header_title: str,
     header_subtitle: str,
     header_color: str,
     body_contents: list[dict],
+    footer_buttons: list[dict] | None = None,
 ) -> dict:
+    footer_contents: list[dict] = list(footer_buttons or [])
+    footer_contents.append(
+        {
+            "type": "text",
+            "text": "僅供參考，非醫療建議，重要決策請諮詢專業人士。",
+            "wrap": True,
+            "size": "xs",
+            "color": "#5F6368",
+            "margin": "md" if footer_buttons else "none",
+        }
+    )
     return {
         "type": "bubble",
         "size": "mega",
@@ -1558,16 +1772,9 @@ def _build_bubble(
             "type": "box",
             "layout": "vertical",
             "paddingAll": "14px",
+            "spacing": "sm",
             "backgroundColor": "#F8F9FA",
-            "contents": [
-                {
-                    "type": "text",
-                    "text": "僅供參考，非醫療建議，重要決策請諮詢專業人士。",
-                    "wrap": True,
-                    "size": "xs",
-                    "color": "#5F6368",
-                }
-            ],
+            "contents": footer_contents,
         },
     }
 

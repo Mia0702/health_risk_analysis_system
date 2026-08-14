@@ -176,7 +176,32 @@ def run_research_pipeline(
         print(f"\n{banner}\n【Entity Extraction】\n{banner}\n辨識出的品牌：{brand_name}\n辨識出的產品：{product_name}\n")
         if progress_callback:
             progress_callback("product_retrieval_started", "Product retrieval (Supabase -> Neo4j) started.")
-        product_retrieval_stage = run_product_retrieval(brand_name=brand_name, product_name=product_name)
+        try:
+            product_retrieval_stage = run_product_retrieval(brand_name=brand_name, product_name=product_name)
+        except Exception as exc:
+            # P0（唯讀盤點已確認的單點故障）：單一 Product Retrieval 來源（目前是
+            # Supabase）查詢時發生錯誤（例如資料表不存在，PGRST205）不得讓整條
+            # pipeline crash——語意萃取已經成功，這筆結果必須保留，讓
+            # registration_query 等意圖仍能進入 main.py::_build_outgoing_message()
+            # 及其既有 fallback／TFDA 交叉核對流程（那幾個呼叫點各自已有 try/except，
+            # 足以安全重試，不受這裡影響）。
+            #
+            # 沿用既有 product_retrieval_stage schema 裡本來就有的 "unavailable"
+            # 狀態（見 knowledge_retrieval_service.py::retrieve_product_info() 全部
+            # 來源都無法連線時的既有用法），下游 report_agent.py／templates.py
+            # 已經知道怎麼處理這個狀態，不需要另外修改；額外附上 error_category
+            # 供除錯與未來錯誤分類使用，不得把這類錯誤誤標成 "text_tool" 這種與
+            # 實際失敗環節無關的 pipeline 階段名稱。
+            print(f"[product_retrieval] 產品資料來源查詢發生錯誤，已降級為 unavailable（不中斷 pipeline）：{exc}")
+            product_retrieval_stage = {
+                "status": "unavailable",
+                "source": None,
+                "product": None,
+                "query": {"brand_name": brand_name, "product_name": product_name},
+                "attempted_sources": ["supabase(error)"],
+                "message": "產品資料來源本次發生錯誤，暫時無法查證官方產品資料庫；語意萃取結果不受影響。",
+                "error_category": "product_source_unavailable",
+            }
         if progress_callback:
             progress_callback(
                 "product_retrieval_completed",

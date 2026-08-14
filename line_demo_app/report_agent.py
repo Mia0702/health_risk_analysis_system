@@ -681,8 +681,57 @@ CONCLUSION_BY_RISK_LEVEL = {
     "unknown": ("⚪", "目前資訊不足，暫時無法判斷是否適合食用。"),
 }
 
+# P0 修正（Task D）：risk_level 是由「交互作用資料」推高、而不是真的有誇大／
+# 詐騙宣稱時，不得使用「宣稱」相關字眼（見 _build_ai_summary()／
+# generate_demo_report() 的 is_interaction_driven 判斷）。這裡只覆蓋 high／
+# medium：low／unknown 原本的文案本來就沒有提到「宣稱」，不需要另外處理。
+INTERACTION_DRIVEN_CONCLUSION_BY_RISK_LEVEL = {
+    "high": ("🔴", "建議謹慎評估，目前使用情境中找到需要注意的搭配資訊。"),
+    "medium": ("🟡", "建議斟酌使用，目前使用情境中找到可能需要留意的搭配資訊。"),
+}
 
-def _build_conclusion(risk_level: str) -> tuple[str, str]:
+# P0 修正：「沒有成立風險 ≠ 可以安心食用」。
+#
+# interaction_context_status 是 "product_only"／"uncertain"，或
+# interaction_risk_scope 是 "informational"（代表這次只是單一產品的資訊性
+# 情境，沒有形成需要評估的搭配），且本次完全沒有任何 assessed interaction
+# （含 Profile 併入的部分）時，即使 backend risk_level 算出來是 "low"，也
+# 不代表「已驗證安全」——那只是「本次沒有成立需要評估的搭配情境」，不能
+# 用「安心食用」這類肯定安全的措辭。
+#
+# 對應核心安全原則：
+#   no assessed interaction ≠ safe
+#   low system risk ≠ safe to consume
+#   product_only ≠ personal safety assessment
+#   not found ≠ safe
+#
+# 文字刻意不提及任何特定成分名稱（例如使用者剛否定的品項），保持通用性，
+# 不得只針對否定語句 hardcode——任何 product_only／uncertain／informational
+# 且沒有 assessed interaction 的情境都適用同一套中性文案。
+INTERACTION_CONTEXT_NO_ASSESSMENT_CONCLUSION_EMOJI = "⚪"
+INTERACTION_CONTEXT_NO_ASSESSMENT_CONCLUSION_TEXT = "目前未形成需要評估的搭配情境，因此本次不會以特定併用進行風險判斷。"
+INTERACTION_CONTEXT_NO_ASSESSMENT_SUMMARY = (
+    "依目前提供的資訊，尚未發現需要針對特定搭配進行的風險判斷。"
+    "若要評估這項產品本身是否適合您，仍需依產品成分、攝取量及個人健康狀況進一步確認。"
+)
+INTERACTION_CONTEXT_NO_ASSESSMENT_KEY_POINT = (
+    "是否建議食用：本次未形成需要評估的搭配情境，是否適合您仍需依產品成分、攝取量及個人健康狀況自行留意。"
+)
+
+
+def _has_no_interaction_assessment_context(interaction_context: dict, interaction_warnings: list[dict]) -> bool:
+    return bool(
+        (
+            interaction_context.get("interaction_context_status") in {"product_only", "uncertain"}
+            or interaction_context.get("interaction_risk_scope") == "informational"
+        )
+        and not interaction_warnings
+    )
+
+
+def _build_conclusion(risk_level: str, is_interaction_driven: bool = False) -> tuple[str, str]:
+    if is_interaction_driven and risk_level in INTERACTION_DRIVEN_CONCLUSION_BY_RISK_LEVEL:
+        return INTERACTION_DRIVEN_CONCLUSION_BY_RISK_LEVEL[risk_level]
     return CONCLUSION_BY_RISK_LEVEL.get(risk_level, CONCLUSION_BY_RISK_LEVEL["unknown"])
 
 
@@ -702,20 +751,32 @@ def _build_ai_summary(
     precautions: list[str],
     interaction_warnings: list[dict],
     has_exaggeration: bool,
+    is_interaction_driven: bool = False,
 ) -> str:
     """組出一段像藥師向長輩解說的自然語言摘要（約 50~100 字），不是條列、也不是把下方內容拼接起來。
 
     每個句子對應規格書要求回答的問題：是否可以安心食用、是否有風險、
     哪些人需要注意、是否有違規或誇大宣稱、是否有交互作用。
+
+    P0 修正（Task D）：is_interaction_driven 為 True 時（risk_level 是由交互作用
+    資料推高、沒有真正的誇大／詐騙宣稱訊號），開場句不得使用「宣稱」相關字眼，
+    改用中性的「使用情況／搭配資訊」語意，避免使用者根本沒提供廣告或功效宣稱，
+    畫面卻說「宣稱內容風險偏高」。
     """
     sentences: list[str] = []
     has_product_name = bool(product_name) and product_name != "本次未能辨識出明確的產品名稱"
     subject = f"「{product_name}」" if has_product_name else "這項產品"
 
     if risk_level == "high":
-        sentences.append(f"{subject}的宣稱內容風險偏高，建議先仔細確認後再考慮是否食用")
+        if is_interaction_driven:
+            sentences.append("依目前提供的使用情況，偵測到需要注意的搭配資訊，建議先仔細確認後再考慮如何使用")
+        else:
+            sentences.append(f"{subject}的宣稱內容風險偏高，建議先仔細確認後再考慮是否食用")
     elif risk_level == "medium":
-        sentences.append(f"{subject}的部分宣稱內容有中等程度的風險，建議斟酌使用並多留意相關警語")
+        if is_interaction_driven:
+            sentences.append("依目前提供的使用情況，偵測到可能需要留意的搭配資訊，建議斟酌使用並多留意相關提醒")
+        else:
+            sentences.append(f"{subject}的部分宣稱內容有中等程度的風險，建議斟酌使用並多留意相關警語")
     elif risk_level == "low":
         sentences.append(f"{subject}目前沒有發現明顯的高風險宣稱，依照建議攝取量使用相對安心")
     else:
@@ -894,7 +955,15 @@ def _build_personalized_profile_section(
     subjects: list[str],
     interaction_context_status: str | None,
     verified_ingredients: list[str],
+    negated_user_items: list[str] | None = None,
 ) -> dict:
+    """依使用者自願提供的個人化設定檔，補充本次分析的參考資訊。
+
+    Precedence（見唯讀稽核 Task F）：本次訊息裡明確的否定（negated_user_items，
+    由 interaction_checker.py::check_interactions() 判定）優先於 Profile 裡
+    儲存的既有資料——Profile 只能補充「既有背景資訊」，不得覆蓋當次明確否定，
+    也不得把本次只是假設／詢問的搭配變成已確認同時使用。
+    """
     profile_context = pipeline_result.get("user_profile_context")
     empty_result = {
         "profile_confirmed_items": [],
@@ -911,6 +980,18 @@ def _build_personalized_profile_section(
     profile_confirmed_items = _dedupe(list(current_supplements) + list(medication_or_diet_notes))
 
     profile_relevant_interactions = _lookup_profile_relevant_interactions(subjects, profile_confirmed_items)
+
+    # P0 修正（Task A／F）：本次訊息若已明確否定某個項目（例如「我沒有吃
+    # 紅麴，只吃魚油」的「紅麴」），即使 Profile 裡確實記錄了這個項目，也不得
+    # 用它組出「依您先前設定，您已表示目前同時使用…」這類提醒——那會直接與
+    # 使用者剛剛講的話矛盾。這裡在查到 Profile 相關搭配之後，立刻排除掉這次
+    # 明確否定的項目，讓後面不管是「已確認同時使用」提示還是
+    # profile_confirmed_merge（計分用）都不會再看到它。
+    negated_set = set(negated_user_items or [])
+    if negated_set:
+        profile_relevant_interactions = [
+            item for item in profile_relevant_interactions if item.get("object") not in negated_set
+        ]
 
     self_use_confirmed = _has_self_use_confirmation_signal(_extract_original_text(pipeline_result))
     profile_confirmed_merge: list[dict] = []
@@ -1008,6 +1089,7 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         _profile_query_subjects,
         interaction_context["interaction_context_status"],
         _profile_verified_ingredients,
+        interaction_context["negated_user_items"],
     )
     if profile_personalization["profile_confirmed_merge"]:
         # 設定檔已確認項目與本次已確認使用的產品形成 confirmed interaction，
@@ -1103,6 +1185,25 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         knowledge_max_level = "low"
 
     final_risk_level = _max_risk_level(risk_level, knowledge_max_level)
+
+    # P0 修正（Task D）：「宣稱」相關文案只有在真的有 claim／誇大訊號時才能
+    # 使用；若這次的風險等級是被交互作用資料撐起（或至少同等），且完全沒有
+    # claim 訊號，就必須改用中性的交互作用語意，不得誤用「宣稱分析」「誇大
+    # 宣稱」等與使用者實際輸入（沒有提供任何廣告或功效宣稱）不符的措辭。
+    # 既有 claim_analysis_query／Scam Warning（有真正 claim／詐騙訊號）不受影響。
+    #
+    # 這裡直接重用 has_high_signal／has_medium_signal（而不是自己另外看
+    # claim_categories 是否非空）：語意萃取常常會把使用者自己的問句本身
+    # （例如「如果以後想吃紅麴跟魚油呢？」）誤判成一筆 claim_category=
+    # "general_promotion" 的宣稱，這種良性、無風險特徵的分類不代表使用者
+    # 真的提供了廣告或功效宣稱內容，不能算進「有意義的 claim 訊號」，
+    # 否則這裡永遠判不出 is_interaction_driven。
+    has_meaningful_claim_signal = bool(has_high_signal or has_medium_signal)
+    is_interaction_driven = bool(
+        interaction_warnings
+        and not has_meaningful_claim_signal
+        and _severity_rank(knowledge_max_level) >= _severity_rank(risk_level)
+    )
 
     if "disease_treatment" in claim_categories:
         risk_signals.append("內容中出現疑似「疾病治療」相關宣稱，一般食品不得宣稱醫療效能。")
@@ -1248,7 +1349,11 @@ def generate_demo_report(pipeline_result: dict) -> dict:
     ]
     if interaction_warnings:
         suggestion_parts.append("系統偵測到可能的交互作用，建議先諮詢藥師，確認是否可與您目前服用的藥物或食品一併使用。")
-    if final_risk_level in {"high", "medium"}:
+    # P0 修正（Task D）：這句話是在提醒「不要只依廣告宣稱做決定」，只有在
+    # 真的有 claim 訊號時才有意義；is_interaction_driven 為 True 時（沒有
+    # 真正的宣稱內容，risk_level 純粹是交互作用資料撐起來的），不得出現
+    # 「廣告宣稱」字眼。
+    if final_risk_level in {"high", "medium"} and not is_interaction_driven:
         suggestion_parts.append("建議先查證產品的正式核可字號與相關證明文件，避免僅依廣告宣稱做出購買或使用決定。")
     suggestion = " ".join(suggestion_parts)
 
@@ -1305,7 +1410,7 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         database_incomplete_note = "已辨識出產品名稱，但目前資料庫尚未收錄，已改查官方資料（詳見下方「資料來源」說明）。"
 
     greeting = GREETING_BY_INPUT_TYPE.get(input_type, GREETING_BY_INPUT_TYPE["default"])
-    conclusion_emoji, conclusion_text = _build_conclusion(final_risk_level)
+    conclusion_emoji, conclusion_text = _build_conclusion(final_risk_level, is_interaction_driven)
     has_exaggeration = _has_exaggeration_signal(claim_categories, matched_high_keywords, all_flags)
     ai_summary = _build_ai_summary(
         risk_level=final_risk_level,
@@ -1315,6 +1420,7 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         precautions=precautions,
         interaction_warnings=interaction_warnings,
         has_exaggeration=has_exaggeration,
+        is_interaction_driven=is_interaction_driven,
     )
     key_points = _build_key_points(
         risk_level=final_risk_level,
@@ -1328,6 +1434,21 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         interaction_warnings=interaction_warnings,
         has_exaggeration=has_exaggeration,
     )
+
+    # P0 修正：「沒有成立風險 ≠ 可以安心食用」（見上方
+    # INTERACTION_CONTEXT_NO_ASSESSMENT_* 常數說明）。只在 final_risk_level
+    # 剛好是 "low"、且本次是 product_only／uncertain／informational 情境、
+    # 且完全沒有 assessed interaction（含 Profile 併入的部分，interaction_warnings
+    # 在這裡已經是合併後的最終值）時才覆蓋；pair_query／confirmed_co_use
+    # 有 assessed interaction 的情況、high／medium 風險、以及有實際 claim
+    # 訊號支撐的一般誇大宣稱情境，皆不受影響。
+    no_assessment_context = _has_no_interaction_assessment_context(interaction_context, interaction_warnings)
+    if final_risk_level == "low" and no_assessment_context:
+        conclusion_emoji = INTERACTION_CONTEXT_NO_ASSESSMENT_CONCLUSION_EMOJI
+        conclusion_text = INTERACTION_CONTEXT_NO_ASSESSMENT_CONCLUSION_TEXT
+        ai_summary = INTERACTION_CONTEXT_NO_ASSESSMENT_SUMMARY
+        if key_points:
+            key_points = [INTERACTION_CONTEXT_NO_ASSESSMENT_KEY_POINT, *key_points[1:]]
 
     _debug_section(
         "final_summary_input",
@@ -1399,6 +1520,10 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         "claim_analysis": claim_analysis_lines[:5],
         "endorsement_claims": endorsement_claims,
         "risk_signals": risk_signals[:6],
+        # P0 修正（Task D）：risk_level 是否由交互作用資料驅動（沒有真正的
+        # claim／誇大訊號）。templates.py 用這個欄位判斷要不要顯示「宣稱分析」
+        # 區塊，避免使用者根本沒提供宣稱內容，畫面卻出現宣稱相關文案。
+        "is_interaction_driven": is_interaction_driven,
         "risk_level": final_risk_level,
         "risk_reason": risk_reason,
         "regulation_notice": regulation_notice,
@@ -3541,3 +3666,87 @@ def generate_category_recommendation_report(pipeline_result: dict) -> dict:
         "professional_reminder": CATEGORY_RECOMMENDATION_PROFESSIONAL_REMINDER,
     }
     return report
+
+
+# ---------------------------------------------------------------------------
+# Flex 字卡重整／延伸查詢：Ingredient Risk Flex 的呈現轉換（adapter）
+#
+# Product Verification 卡（product_query／registration_query）上的「查看成分
+# 風險」postback 需要沿用「當時那次分析已經算好的資料」，而不是重新設計一套
+# 風險引擎。main.py 在建立 analysis_context 時，risk_level／interaction_warnings
+# 都是直接沿用既有 generate_demo_report()（claims＋知識庫交互作用比對的既有
+# 計分邏輯，pair_query／confirmed_co_use 才計分、product_only／uncertain 不計分
+# 的規則完全不變）算出來的既有欄位；這裡的函式純粹只是「把既有欄位轉成使用者
+# 端精簡 schema」的呈現層轉換，不重新計分、不新增規則、不建立新的風險引擎。
+# ---------------------------------------------------------------------------
+
+RISK_LEVEL_LABELS = {"low": "低風險", "medium": "中度注意", "high": "高風險"}
+
+
+def has_sufficient_ingredient_data(context: dict) -> bool:
+    """context 是否有「完整成分」，可以建立 Ingredient Risk Flex。
+
+    沒有任何已驗證成分時（例如查證卡本身就是 not_found／資料庫未收錄），
+    延伸查詢必須改顯示 Insufficient Information Flex，不得硬湊出一張看起來
+    像有分析結果、但其實沒有實際成分依據的風險卡。
+    """
+    return bool((context or {}).get("verified_ingredients"))
+
+
+def build_ingredient_risk_view(context: dict) -> dict:
+    """把 analysis_context 裡既有的 risk_level／interaction_warnings／
+    verified_ingredients 轉成 Ingredient Risk Flex 要顯示的精簡 schema：
+
+    {risk_level, risk_label, headline, ingredients_to_watch, reasons,
+     recommendation, sources}
+
+    畫面只顯示 low／medium／high 與對應中文字，不顯示任何內部數字分數。
+    """
+    context = context or {}
+    raw_risk_level = context.get("risk_level")
+    risk_level = raw_risk_level if raw_risk_level in {"low", "medium", "high"} else "low"
+    risk_label = RISK_LEVEL_LABELS[risk_level]
+
+    product_name = context.get("product_name") or "本次查詢的產品"
+    interaction_warnings = context.get("interaction_warnings") or []
+    verified_ingredients = _dedupe_list(context.get("verified_ingredients"))
+
+    if interaction_warnings:
+        top = interaction_warnings[0]
+        headline = f"「{product_name}」與「{top.get('object', '')}」需要留意可能的交互作用。"
+    elif verified_ingredients:
+        headline = f"目前查到「{product_name}」的成分資料，暫未比對到已知的交互作用紀錄。"
+    else:
+        headline = f"「{product_name}」目前沒有足夠的成分資料可供風險比對。"
+
+    ingredients_to_watch = verified_ingredients[:5] or ["本次未取得可驗證的成分資料。"]
+
+    reasons = []
+    for item in interaction_warnings[:3]:
+        subject = item.get("subject", "")
+        obj = item.get("object", "")
+        mechanism = str(item.get("reason_mechanism") or "").strip()
+        if subject and obj:
+            reasons.append(f"「{subject}」與「{obj}」同時使用時，{mechanism or '可能產生交互作用'}。")
+        elif mechanism:
+            reasons.append(mechanism)
+    if not reasons:
+        reasons = ["目前資料庫未比對到已知的交互作用紀錄，但這不代表完全沒有風險。"]
+
+    recommendation = (
+        "建議先諮詢醫師或藥師，確認是否可與您目前使用的其他產品或藥物一併使用。"
+        if interaction_warnings
+        else "建議仍留意產品標示的每日建議攝取量，如有疑慮請諮詢醫師或藥師。"
+    )
+
+    sources = context.get("source_summary") or ["產品資料庫", "知識圖譜"]
+
+    return {
+        "risk_level": risk_level,
+        "risk_label": risk_label,
+        "headline": headline,
+        "ingredients_to_watch": ingredients_to_watch,
+        "reasons": reasons[:3],
+        "recommendation": recommendation,
+        "sources": sources,
+    }

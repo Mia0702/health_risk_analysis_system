@@ -232,6 +232,64 @@ def test_unavailable_profile_does_not_affect_risk():
     assert report["risk_level"] not in {"high", "medium"}
 
 
+# ---------------------------------------------------------------------------
+# P0 迴歸測試（Task A／F）：Current-message explicit negation 優先於
+# stored Profile。真實案例：Profile.current_supplements = ["紅麴"]，本次
+# 訊息「我沒有吃紅麴，只吃魚油」明確否定紅麴，即使這句話同時包含
+# 「有吃」這個字串巧合會誤觸發既有的自我使用確認規則（_has_self_use_
+# confirmation_signal 對整句文字比對，沒有排除掉「沒有吃」裡的「有吃」），
+# 也不得因此把 Profile 裡的紅麴併入 confirmed interaction。
+# ---------------------------------------------------------------------------
+
+
+def test_negation_excludes_profile_item_from_confirmed_merge():
+    pipeline_result = _pipeline_result(
+        raw_text="我沒有吃紅麴，只吃魚油",
+        subjects=["魚油"],
+        interaction_context_status="product_only",
+        profile_context=_profile_context(current_supplements=["紅麴"]),
+    )
+    # 模擬 interaction_checker.py（P0 修正後）正確判定出的 negated_user_items，
+    # 這裡沿用既有測試檔案「直接建構 knowledge_retrieval_stage.result」的慣例。
+    pipeline_result["knowledge_retrieval_stage"]["result"]["negated_user_items"] = ["紅麴"]
+
+    report = generate_demo_report(pipeline_result)
+
+    # Profile 本身資料不受影響（仍保留在 profile_confirmed_items），只是本次
+    # 分析不採用它組成 confirmed interaction。
+    assert report["profile_confirmed_items"] == ["紅麴"]
+    assert report["confirmed_interactions"] == []
+    assert report["interaction_score_contribution"] == 0
+    assert report["risk_level"] not in {"high", "medium"}
+
+    section = report["profile_alert_section"]
+    if section is not None:
+        joined = "".join(section["items"])
+        assert "您已表示目前同時使用" not in joined
+        assert "此次也確認使用" not in joined
+        assert "紅麴" not in joined
+
+
+def test_negation_still_excludes_profile_item_even_with_explicit_self_use_wording():
+    """更嚴格的對照：即使本次訊息明確用「有吃」等自我使用確認語句（觸發
+    _has_self_use_confirmation_signal），只要當次已明確否定該項目，仍不得
+    把它併入 confirmed interaction——explicit negation 優先於「本次自我
+    使用確認」，兩者都優先於 stored Profile。
+    """
+    pipeline_result = _pipeline_result(
+        raw_text="我沒有吃紅麴，我現在只有吃魚油",
+        subjects=["魚油"],
+        interaction_context_status="product_only",
+        profile_context=_profile_context(current_supplements=["紅麴"]),
+    )
+    pipeline_result["knowledge_retrieval_stage"]["result"]["negated_user_items"] = ["紅麴"]
+
+    report = generate_demo_report(pipeline_result)
+
+    assert report["confirmed_interactions"] == []
+    assert not any(item.get("object") == "紅麴" for item in report["profile_relevant_interactions"])
+
+
 def test_no_profile_context_at_all_is_safe_default():
     """DB 查詢失敗或降級時，pipeline_result 可能完全沒有 user_profile_context
     欄位；此時不得出錯，一律視為沒有個人化提醒。

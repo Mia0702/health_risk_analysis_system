@@ -97,3 +97,141 @@ def test_backward_compatible_interaction_results_field_still_present():
     result = check_interactions(_extracted_information("魚油有什麼注意事項"), adapter=LocalCsvAdapter())
 
     assert result["interaction_results"] == result["potential_interactions"]
+
+
+# ---------------------------------------------------------------------------
+# P0 迴歸測試：Interaction Correctness（真實 LINE 實機重現）
+#
+# 以下測試直接重現真實根因：語意萃取有時會把使用者一次提到的兩項東西
+# （例如「魚油和紅麴」）都標成 entities.products，導致兩者都變成
+# query.subjects，query.objects 因此是空的。這與上面既有測試
+# （_extracted_information() 只把一個字詞放進 subjects，另一個交給
+# raw_text 的 alias 掃描變成 objects）是不同的程式路徑——只有這裡的
+# fixture 才會真正觸發 interaction_checker.py::check_interactions() 裡
+# cross_subject_candidates 的計算，也就是本次 P0 bug 實際發生的路徑。
+# ---------------------------------------------------------------------------
+
+
+def _extracted_information_both_as_subjects(raw_text: str, order: tuple[str, str] = ("魚油", "紅麴")) -> dict:
+    """模擬語意萃取把兩項使用者提到的東西都標成 entities.products 的情境，
+    query.objects 因此是空的，強制觸發 cross_subject_candidates 這條路徑。
+    """
+    return {
+        "entities": {
+            "products": list(order),
+            "ingredients": [],
+            "drugs": [],
+            "foods": [],
+            "supplements": [],
+            "diseases_or_conditions": [],
+        },
+        "label_information": {
+            "ingredients": [],
+            "active_or_key_ingredients": [],
+        },
+        "claims": [],
+        "raw_text": raw_text,
+    }
+
+
+def test_pair_query_order_independent_both_directions_find_same_evidence():
+    """「魚油和紅麴可以一起吃嗎」與「紅麴和魚油可以一起吃嗎」（entities.products
+    順序相反）必須都判定為 pair_query，且都找到同一筆魚油 x 紅麴的交互作用
+    證據，evidence 內容（mechanism／source／severity）完全等價。
+    """
+    result_ab = check_interactions(
+        _extracted_information_both_as_subjects("魚油和紅麴可以一起吃嗎", order=("魚油", "紅麴")),
+        adapter=LocalCsvAdapter(),
+    )
+    result_ba = check_interactions(
+        _extracted_information_both_as_subjects("紅麴和魚油可以一起吃嗎", order=("紅麴", "魚油")),
+        adapter=LocalCsvAdapter(),
+    )
+
+    for result in (result_ab, result_ba):
+        assert result["interaction_context_status"] == "pair_query"
+        assert len(result["assessed_interactions"]) == 1
+
+    evidence_ab = result_ab["assessed_interactions"][0]
+    evidence_ba = result_ba["assessed_interactions"][0]
+    # 不得交換原始 evidence 語意：不論使用者輸入順序為何，資料庫裡實際存在的
+    # 方向（subject=魚油／object=紅麴）必須維持不變。
+    assert evidence_ab["subject"] == "魚油"
+    assert evidence_ab["object"] == "紅麴"
+    assert evidence_ab["subject"] == evidence_ba["subject"]
+    assert evidence_ab["object"] == evidence_ba["object"]
+    assert evidence_ab["predicate"] == evidence_ba["predicate"]
+    assert evidence_ab["reason_mechanism"] == evidence_ba["reason_mechanism"]
+    assert evidence_ab["symptoms"] == evidence_ba["symptoms"]
+    assert evidence_ab["source"] == evidence_ba["source"]
+    assert evidence_ab["severity"] == evidence_ba["severity"]
+
+
+def test_hypothetical_pair_order_independent_both_directions_find_evidence():
+    """「如果以後想吃魚油跟紅麴呢」與「如果以後想吃紅麴跟魚油呢」都必須是
+    pair_query（不是 confirmed_co_use），且都找得到交互作用證據。
+    """
+    result_ab = check_interactions(
+        _extracted_information_both_as_subjects("如果以後想吃魚油跟紅麴呢？", order=("魚油", "紅麴")),
+        adapter=LocalCsvAdapter(),
+    )
+    result_ba = check_interactions(
+        _extracted_information_both_as_subjects("如果以後想吃紅麴跟魚油呢？", order=("紅麴", "魚油")),
+        adapter=LocalCsvAdapter(),
+    )
+
+    for result in (result_ab, result_ba):
+        assert result["interaction_context_status"] == "pair_query"
+        assert result["interaction_context_status"] != "confirmed_co_use"
+        assert len(result["assessed_interactions"]) == 1
+        assert result["confirmed_interactions"] == []
+
+
+def test_confirmed_co_use_order_independent():
+    """「我現在有吃魚油和紅麴」不論 entities.products 順序為何，都必須判定為
+    confirmed_co_use，且都能建立 confirmed_interactions。
+    """
+    result_ab = check_interactions(
+        _extracted_information_both_as_subjects("我現在有吃魚油和紅麴，需要注意什麼？", order=("魚油", "紅麴")),
+        adapter=LocalCsvAdapter(),
+    )
+    result_ba = check_interactions(
+        _extracted_information_both_as_subjects("我現在有吃魚油和紅麴，需要注意什麼？", order=("紅麴", "魚油")),
+        adapter=LocalCsvAdapter(),
+    )
+
+    for result in (result_ab, result_ba):
+        assert result["interaction_context_status"] == "confirmed_co_use"
+        assert len(result["assessed_interactions"]) == 1
+        assert len(result["confirmed_interactions"]) == 1
+
+
+def test_negation_correctly_excludes_negated_item_when_both_merged_into_subjects():
+    """P0 根因重現：「我沒有吃紅麴，只吃魚油」在語意萃取把兩者都標成
+    entities.products（紅麴恰好排在 subjects[0]）的情境下，紅麴仍必須被
+    正確辨識為 negated_user_items，不得因為排在 subjects 第一個位置就完全
+    沒有被檢查到語境。
+    """
+    result = check_interactions(
+        _extracted_information_both_as_subjects("我沒有吃紅麴，只吃魚油", order=("紅麴", "魚油")),
+        adapter=LocalCsvAdapter(),
+    )
+
+    assert result["negated_user_items"] == ["紅麴"]
+    assert result["confirmed_user_items"] == []
+    assert result["assessed_interactions"] == []
+    assert result["confirmed_interactions"] == []
+    assert all(item.get("object") != "紅麴" for item in result["confirmed_interactions"])
+
+
+def test_negation_still_correct_regardless_of_subject_order():
+    """對照組：紅麴排在 subjects[1] 時（原本就能運作的順序）也必須維持一致
+    的行為，確認修正沒有讓某一種順序退步。
+    """
+    result = check_interactions(
+        _extracted_information_both_as_subjects("我沒有吃紅麴，只吃魚油", order=("魚油", "紅麴")),
+        adapter=LocalCsvAdapter(),
+    )
+
+    assert result["negated_user_items"] == ["紅麴"]
+    assert result["assessed_interactions"] == []

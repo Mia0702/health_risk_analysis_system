@@ -119,10 +119,21 @@ def check_interactions(
     # 都標成 products，導致兩者都變成 subjects，objects 因此是空的——這不代表
     # 使用者沒有指定搭配對象，只是這兩項剛好都被歸類成「產品／成分」而非
     # 「藥物／食物／保健品」。這裡在 objects 真的是空、且 subjects 有 2 項以上
-    # 時，把其餘 subjects 一併視為候選的搭配對象，讓後續的 interaction context
-    # 判定與資料庫查詢能正確辨識出這是在問哪一組搭配，而不是把每個 subject
-    # 各自完整的交互作用清單全部混在一起顯示。
-    cross_subject_candidates = subjects[1:] if (not objects and len(subjects) >= 2) else []
+    # 時，把全部 subjects 一併視為候選的搭配對象，讓後續的 interaction context
+    # 判定與資料庫查詢能正確辨識出這是在問哪一組搭配。
+    #
+    # P0 修正：這裡原本是 subjects[1:]（排除第一項），導致比對結果對使用者輸入
+    # 順序敏感——例如「魚油和紅麴」與「紅麴和魚油」誰排在 subjects[0] 會決定
+    # 誰被排除在候選搭配對象之外，使得同一組成分只有其中一種輸入順序找得到
+    # 資料庫裡既有的交互作用紀錄，另一種順序卻查無資料；同一個機制也會讓
+    # 「我沒有吃紅麴，只吃魚油」裡的「紅麴」在它剛好排在 subjects[0] 時完全
+    # 沒有機會被 classify_interaction_context() 檢查到，導致明確否定被遺漏。
+    # 改用完整的 subjects 清單（而不是排除第一項）之後，兩個方向
+    # （subject=A/object=B 或 subject=B/object=A）都會被檢查到，且每個項目
+    # 都會被 classify_interaction_context() 檢查其語境（確認／否定／假設疑問），
+    # 不再依賴使用者提到的先後順序；仍然完全不修改資料庫既有的
+    # subject/object/predicate 方向與內容本身。
+    cross_subject_candidates = subjects if (not objects and len(subjects) >= 2) else []
 
     adapter_to_use = _resolve_adapter(adapter)
     # potential_interactions：資料庫中「查得到」的候選交互作用，只要有成分

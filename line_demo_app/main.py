@@ -27,6 +27,8 @@ from report_agent import (
     classify_registration_fallback_match,
     is_pipeline_failed,
     build_failure_notice,
+    build_ingredient_risk_view,
+    has_sufficient_ingredient_data,
 )
 from templates import (
     build_risk_report_flex,
@@ -40,7 +42,10 @@ from templates import (
     build_profile_menu_flex,
     build_profile_view_flex,
     build_profile_delete_confirm_flex,
+    build_ingredient_risk_flex,
+    build_insufficient_info_flex,
 )
+import analysis_context
 
 try:
     from app_config import LINE_DEMO_INPUT_DIR
@@ -537,7 +542,13 @@ def _attach_registration_fallback_retrieval(pipeline_result: dict) -> None:
       not_found）。
     """
     product_stage = pipeline_result.get("product_retrieval_stage") or {}
-    if product_stage.get("status") not in ("skipped", "not_found"):
+    # "unavailable" 涵蓋既有「三個來源都無法連線」，以及 P0 修正後新增的
+    # 「Product Retrieval 來源查詢時發生錯誤（例如資料表不存在）」兩種情況
+    # （見 research_pipeline_service.py 的 try/except 降級處理）：兩者都應該
+    # 讓 registration_query 的 fallback 重試（本身已有自己的 try/except，
+    # 安全）有機會執行，不能因為第一次查詢失敗就完全放棄，連 TFDA 交叉核對
+    # 都沒有機會開始。
+    if product_stage.get("status") not in ("skipped", "not_found", "unavailable"):
         return
 
     original_query = product_stage.get("query") or {}
@@ -659,7 +670,100 @@ def _attach_registration_tfda_verification(pipeline_result: dict) -> None:
     }
 
 
-def _build_outgoing_message(pipeline_result: dict, intent: str) -> tuple:
+# Product Verification 卡（見字卡重整需求）：這幾個 intent 對應「使用者在
+# 查證是不是有登記／是不是這個產品」，之後可以延伸「查看成分風險」「查看
+# 資料來源」postback。scam／claim_analysis_query 不在這份清單內：詐騙警示卡
+# 本身已經內嵌查證結果，不需要另外的延伸查詢按鈕。
+PRODUCT_VERIFICATION_INTENTS = {"product_query", "health_food_query", "registration_query"}
+
+
+def _extract_verification_display_identity(intent: str, report: dict) -> tuple[str | None, str | None, bool]:
+    """統一 product_query／health_food_query（generate_product_query_report）
+    與 registration_query（generate_registration_report）兩種不同 report
+    shape 的品牌／品名欄位名稱差異，回傳 (product_name, brand_name, has_identity)。
+    """
+    if intent == "registration_query":
+        product_name = (
+            report.get("matched_product_name")
+            or report.get("extracted_product_name")
+            or report.get("user_input_name")
+        )
+        brand_name = report.get("matched_applicant") or report.get("extracted_brand_name")
+        return product_name, brand_name, bool(product_name or brand_name)
+
+    product_name = report.get("product_name")
+    brand_name = report.get("brand_name")
+    return product_name, brand_name, bool(report.get("product_identified"))
+
+
+def _build_verification_source_summary(pipeline_result: dict) -> list[str]:
+    """把 product_retrieval_stage.attempted_sources（例如
+    "supabase(connected_no_match)"）簡化成使用者看得懂的來源清單，
+    不外露 internal 狀態字串（見字卡重整需求「資料來源顯示」）。
+    """
+    stage = pipeline_result.get("product_retrieval_stage") or {}
+    label_map = {"supabase": "產品資料庫", "neo4j": "知識圖譜", "tfda": "TFDA"}
+    labels: list[str] = []
+    for raw in stage.get("attempted_sources") or []:
+        key = str(raw).split("(")[0].strip().lower()
+        label = label_map.get(key)
+        if label and label not in labels:
+            labels.append(label)
+    return labels or ["產品資料庫"]
+
+
+def _create_product_verification_analysis_context(
+    pipeline_result: dict, report: dict, intent: str, user_id: str | None
+) -> str | None:
+    """Product Verification 卡送出前，把這次已經查到的資料存進
+    analysis_context，讓「查看成分風險」「查看資料來源」postback 可以沿用，
+    不需要使用者重新輸入產品名稱（見字卡重整需求「Analysis Context／暫存
+    狀態」）。
+
+    沒有 user_id（例如既有單元測試直接呼叫 _build_outgoing_message，或
+    LINE 事件本身缺少 user_id）時直接跳過：無法安全綁定 owner，寧可不顯示
+    延伸查詢按鈕，也不建立一筆查不到擁有者的暫存資料。
+    """
+    if not user_id:
+        return None
+
+    product_name, brand_name, has_identity = _extract_verification_display_identity(intent, report)
+    if not has_identity:
+        return None
+
+    product_stage = pipeline_result.get("product_retrieval_stage") or {}
+    verified_ingredients: list[str] = []
+    if product_stage.get("status") == "found":
+        product = product_stage.get("product") or {}
+        verified_ingredients = [str(item) for item in (product.get("ingredients") or []) if item]
+
+    # registration_query 本身不執行交互作用檢索（見 INTENTS_WITHOUT_INTERACTION_CHECK），
+    # 這裡不額外重跑一次知識庫查詢，只在 pipeline_result 本身已經含有交互作用
+    # 資料（product_query／health_food_query）時才讀取既有計分結果；
+    # risk_level 直接沿用既有 generate_demo_report() 的既有計分邏輯，
+    # 純粹重複使用，不新增另一套風險引擎。
+    interaction_warnings: list[dict] = []
+    risk_level = None
+    try:
+        if pipeline_result.get("knowledge_retrieval_stage"):
+            interaction_warnings = generate_interaction_report(pipeline_result).get("interaction_warnings") or []
+        risk_level = generate_demo_report(pipeline_result).get("risk_level")
+    except Exception as exc:
+        print("建立成分風險延伸查詢暫存資料時發生錯誤：", type(exc).__name__)
+
+    return analysis_context.create_analysis_context(
+        owner_user_id=user_id,
+        intent=intent,
+        brand_name=brand_name,
+        product_name=product_name,
+        verified_ingredients=verified_ingredients,
+        risk_level=risk_level,
+        interaction_warnings=interaction_warnings,
+        source_summary=_build_verification_source_summary(pipeline_result),
+    )
+
+
+def _build_outgoing_message(pipeline_result: dict, intent: str, user_id: str | None = None) -> tuple:
     """依 pipeline 結果組出要送出的訊息內容。
 
     若分析流程本身已經失敗（例如 OCR 辨識失敗、語音無法辨識），
@@ -689,6 +793,15 @@ def _build_outgoing_message(pipeline_result: dict, intent: str) -> tuple:
     if report.get("is_scam_signal"):
         alt_text = "詐騙／可疑廣告警示"
 
+    # Product Verification 卡的延伸查詢按鈕（見上方說明）：只在真的建立成功
+    # 時才附加 analysis_id，templates.py 的 build_product_query_flex／
+    # build_registration_flex 只有拿到 analysis_id 才會顯示按鈕，沒有的話
+    # 卡片外觀與本輪之前完全相同。
+    if intent in PRODUCT_VERIFICATION_INTENTS:
+        analysis_id = _create_product_verification_analysis_context(pipeline_result, report, intent, user_id)
+        if analysis_id:
+            report["analysis_id"] = analysis_id
+
     flex_content = flex_fn(report)
     return ("flex", alt_text, flex_content)
 
@@ -701,7 +814,7 @@ def _push_pipeline_report_with_intent(user_id: str | None, pipeline_result: dict
     # LINE 個人化安全設定檔 MVP：文字、圖片、語音共用同一個匯集點注入
     # user_profile_context，以獨立欄位傳遞，不改寫 raw_text／OCR／STT 結果。
     pipeline_result["user_profile_context"] = _fetch_user_profile_context(user_id)
-    message = _build_outgoing_message(pipeline_result, intent)
+    message = _build_outgoing_message(pipeline_result, intent, user_id)
     if message[0] == "text":
         push_text(user_id, message[1])
     elif message[0] == "disambiguation":
@@ -867,6 +980,51 @@ def _run_confirmed_ingredient_lookup_and_push(user_id: str | None, stable_id: st
             push_text(user_id, ERROR_REPLY_TEXT)
 
 
+ANALYSIS_EXPIRED_MESSAGE = "此分析已失效，請重新查詢產品。"
+
+INGREDIENT_RISK_EXTENSION_ACTIONS = {"analyze_ingredient_risk", "view_sources"}
+
+
+def _handle_analysis_extension_postback(
+    action: str, analysis_id: str, user_id: str | None, reply_token: str | None
+) -> None:
+    """Product Verification 卡的延伸查詢：「查看成分風險」／「查看資料來源」。
+
+    只沿用 analysis_context 裡當時那次分析已經算好的資料，不重新要求使用者
+    輸入產品名稱，也不會重新送出原本的 Product Verification 卡（見字卡重整
+    需求「Analysis Context／暫存狀態」）。找不到／已過期／不是原本的
+    LINE user 一律顯示同一句「此分析已失效」，不區分原因，避免讓使用者從
+    錯誤訊息反推出「這個 id 其實存在，只是不是你的」。
+    """
+    if not reply_token:
+        return
+    context = analysis_context.get_analysis_context(analysis_id, user_id)
+    if context is None:
+        reply_text(reply_token, ANALYSIS_EXPIRED_MESSAGE)
+        return
+
+    if action == "analyze_ingredient_risk":
+        if not has_sufficient_ingredient_data(context):
+            flex_content = build_insufficient_info_flex(
+                {
+                    "headline": "成分風險分析目前無法完成",
+                    "missing_reason": (
+                        f"「{context.get('product_name') or '這項產品'}」目前缺少完整的成分資料，"
+                        "暫時無法進行成分風險比對。"
+                    ),
+                    "how_to_fix": "建議提供更清楚的產品成分表照片，或直接查詢完整品牌與產品名稱。",
+                }
+            )
+            reply_flex(reply_token, "資料不足", flex_content)
+            return
+        risk_view = build_ingredient_risk_view(context)
+        flex_content = build_ingredient_risk_flex(risk_view)
+        reply_flex(reply_token, "成分風險摘要", flex_content)
+    elif action == "view_sources":
+        sources = context.get("source_summary") or ["產品資料庫"]
+        reply_text(reply_token, "資料來源：\n" + "、".join(sources))
+
+
 def _handle_postback_event(event, background_tasks: BackgroundTasks) -> None:
     reply_token = getattr(event, 'reply_token', None)
     user_id = getattr(event.source, 'user_id', None) if getattr(event, 'source', None) else None
@@ -885,6 +1043,19 @@ def _handle_postback_event(event, background_tasks: BackgroundTasks) -> None:
         return
 
     params = _parse_postback_data(data)
+
+    if params.get('action') in INGREDIENT_RISK_EXTENSION_ACTIONS and params.get('analysis_id'):
+        try:
+            _handle_analysis_extension_postback(params['action'], params['analysis_id'], user_id, reply_token)
+        except Exception as exc:
+            print('處理延伸查詢 postback 時發生錯誤：', exc)
+            traceback.print_exc()
+            if reply_token:
+                try:
+                    reply_text(reply_token, ERROR_REPLY_TEXT)
+                except Exception:
+                    pass
+        return
 
     if params.get('action') != 'confirm_ingredient_product' or not params.get('stable_id'):
         return
