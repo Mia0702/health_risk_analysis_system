@@ -1397,14 +1397,22 @@ def generate_demo_report(pipeline_result: dict) -> dict:
     # 是否找到明確商品：先只看「品牌或品名有沒有被辨識出來」（不算純成分片段），
     # 這才是使用者說的「有沒有辨識到商品」。辨識到商品之後，再另外判斷資料庫
     # 有沒有收錄這項商品的完整資料，這是兩件不同的事，訊息不能混在一起講：
-    #   - 沒辨識到品牌／品名（或圖片模糊看不清楚）→「資訊不足，請補充」
+    #   - 沒辨識到品牌／品名（或圖片模糊看不清楚）→「本次未提供特定產品資料」
     #   - 有辨識到品牌／品名，但資料庫查無這項商品 →「已辨識出產品名稱，但資料庫尚未收錄」
     #   - 有辨識到品牌／品名，資料庫也查到了 → 不需要額外提示，直接顯示查到的官方資料
+    #
+    # Product Verification Presentation Cleanup（Task E）：generate_demo_report()
+    # 服務的是 general／claim_analysis_query（含純成分／搭配類問題，例如
+    # 「如果以後想吃紅麴跟魚油呢？」），不是產品查證意圖——這類問題本來就不
+    # 需要提供品牌／產品名稱，不得要求使用者「補充完整的品牌與產品名稱」或
+    # 「提供更清楚的照片」，那是 product_query／registration_query（真的需要
+    # product identity）才適用的文案，見 generate_product_query_report()／
+    # generate_registration_report()，兩者本輪未變動。
     product_identified = bool(product_name) or bool(brand_name)
     no_product_message = None
     database_incomplete_note = None
     if not product_identified:
-        no_product_message = "資訊不足，請補充完整的品牌與產品名稱，或提供更清楚的照片。"
+        no_product_message = "本次未提供特定產品資料，因此僅針對您詢問的成分或搭配資訊進行分析。"
         missing_fields_note = None  # 已經有更明確的 no_product_message，不需要重複列出缺了哪些產品欄位
     elif retrieved_product_stage.get("status") != "found":
         database_incomplete_note = "已辨識出產品名稱，但目前資料庫尚未收錄，已改查官方資料（詳見下方「資料來源」說明）。"
@@ -1914,11 +1922,27 @@ REGISTRATION_VERIFICATION_EMOJI = {
     "lookup_failed": "⚪",
 }
 
+# Neo4j Product Retrieval Phase 1：SupplementProduct（錠狀／膠囊食品查驗
+# 登記）在結構上不可能通過「TFDA 健康食品官方核對」（完全不同的資料集），
+# 上面 REGISTRATION_VERIFICATION_MESSAGES 的既有五種文案都是為「健康食品
+# 許可」情境設計的，套用在錠狀／膠囊食品查驗登記上會讓使用者誤以為兩者是
+# 同一種登記，因此獨立用一組專屬文案，明確區分：
+#   錠狀／膠囊食品查驗登記 ≠ 健康食品許可 ≠ 具有核准保健功效
+SUPPLEMENT_REGISTRATION_FOUND_EMOJI = "🟡"
+SUPPLEMENT_REGISTRATION_FOUND_CONCLUSION = (
+    "查到錠狀／膠囊食品查驗登記資料，這是與「健康食品許可證」不同的登記類別，"
+    "不代表已核准保健功效。"
+)
+SUPPLEMENT_REGISTRATION_FOUND_NEXT_STEP = (
+    "如需確認是否具有核准保健功效，請另行查詢是否有健康食品許可證字號，或洽詢廠商確認。"
+)
+
 _REGISTRATION_NEXT_STEP_BY_VERIFICATION_STATUS = {
     "official_confirmed": "如仍有疑慮，建議進一步洽詢廠商或衛生福利部食品藥物管理署確認。",
     "local_record_found": "建議至衛生福利部食品藥物管理署官網（https://consumer.fda.gov.tw）自行查詢核可字號，以完成官方資料核對。",
     "confirmation_required": "請提供更完整的品名或包裝照片，或直接洽詢廠商確認是否為同一項產品。",
     "lookup_failed": "建議稍後再試，或直接至衛生福利部食品藥物管理署官網自行查詢。",
+    "supplement_registration_found": SUPPLEMENT_REGISTRATION_FOUND_NEXT_STEP,
 }
 
 
@@ -2020,41 +2044,89 @@ def _derive_tfda_cross_check_status(tfda_verification_stage: dict | None) -> dic
     }
 
 
-def _build_source_detail_note(
-    attempted_sources: list,
-    cache_updated_at: str | None,
-    tfda_verification_stage: dict | None = None,
-) -> str:
-    """依 attempted_sources 逐一列出 Supabase／Neo4j 本次的實際查詢狀態（規則
-    8），文字與 conclusion_text 完全獨立，不可以互相複製。
+# Product Verification Presentation Cleanup：source_dataset_id → 官方資料集
+# 中文名稱對照（真實 production Neo4j 資料已確認的兩種資料集）。查無對照時
+# 改用該筆資料本身的 source_type（例如「健康食品（官方核可）」），一律不
+# 自行捏造資料集名稱。
+SOURCE_DATASET_LABELS = {
+    6951: "健康食品資料集",
+    9047: "輸入錠狀膠囊狀食品查驗登記資料",
+}
 
-    TFDA 這一行特別處理：如果 _attach_registration_tfda_verification() 已經
-    實際對 TFDA 官方資料快取做過交叉核對（不論找到、找不到或核對失敗），
-    必須反映交叉核對本身的結果，不能沿用 attempted_sources（那只記錄嚴格
-    查詢鏈本身有沒有查過 TFDA，found 於 Supabase／Neo4j 時，嚴格查詢鏈根本
-    不會走到 TFDA，跟交叉核對是否執行過是兩件事），避免明明已經核對過，
-    畫面卻仍顯示「TFDA：未執行查詢」這種矛盾結果。
+# 真的沒有任何可驗證來源時的誠實 fallback 文案（不得顯示 Neo4j／Supabase／
+# 「產品資料庫」這類系統儲存技術名稱，也不得顯示 raw attempted_sources）。
+NO_VERIFIED_SOURCE_NOTE = "本次尚未取得可驗證的資料來源。"
+
+
+def build_official_provenance_lines(
+    product: dict | None,
+    *,
+    tfda_cross_check: dict | None = None,
+    cache_updated_at: str | None = None,
+) -> list[str] | None:
+    """依實際找到的產品節點本身攜帶的 source_dataset_id／source_info_id／
+    source_type／source_url 組出「衛福部食藥署公開資料」provenance 說明。
+
+    Neo4j 只是目前系統儲存資料的技術實作，不是官方資料來源，使用者端不得
+    看到「Neo4j」「Supabase」這類字眼；真正的來源是 source_dataset_id 對應
+    的衛福部食藥署公開資料集，這裡直接讀取該筆資料本身已有的 provenance
+    欄位（不重新查詢、不改變 retrieval 本身）。
+
+    找不到 source_dataset_id 時（例如這筆資料是透過 TFDA 官方資料快取交叉
+    核對取得，本身沒有 Neo4j 資料集 provenance），改用 tfda_cross_check
+    （見 _derive_tfda_cross_check_status）組出「TFDA 官方公開資料快取」說明
+    ——TFDA 是真實存在的官方機關，不是系統儲存技術名稱，可以讓使用者看到。
+
+    兩者都沒有時回傳 None，由呼叫端改用誠實的 NO_VERIFIED_SOURCE_NOTE，
+    不得自行捏造來源。
     """
-    parts = []
-    for label, source_name in (("Supabase", "supabase"), ("Neo4j", "neo4j")):
-        substatus = _source_substatus(attempted_sources, source_name)
-        status_label = REGISTRATION_SUBSTATUS_LABELS.get(substatus, "未執行查詢")
-        parts.append(f"{label}：{status_label}")
+    if isinstance(product, dict):
+        dataset_id = product.get("source_dataset_id")
+        if dataset_id is not None:
+            dataset_label = SOURCE_DATASET_LABELS.get(dataset_id) or product.get("source_type") or "衛福部食藥署公開資料"
+            lines = ["衛福部食藥署公開資料", dataset_label, f"資料集編號：{dataset_id}"]
+            info_id = product.get("source_info_id")
+            if info_id is not None:
+                lines.append(f"InfoId：{info_id}")
+            source_url = product.get("source_url")
+            if source_url:
+                lines.append(f"官方資料連結：{source_url}")
+            return lines
 
-    cross_check = _derive_tfda_cross_check_status(tfda_verification_stage)
-    if cross_check["tfda_verification_attempted"]:
-        cross_check_label = _TFDA_CROSS_CHECK_LABELS.get(cross_check["tfda_verification_status"], "未執行核對")
-        parts.append(f"TFDA 官方公開資料快取：{cross_check_label}")
-    else:
-        substatus = _source_substatus(attempted_sources, "tfda")
-        status_label = REGISTRATION_SUBSTATUS_LABELS.get(substatus, "未執行查詢")
-        parts.append(f"TFDA：{status_label}")
+    if tfda_cross_check and tfda_cross_check.get("tfda_verification_attempted"):
+        status = tfda_cross_check.get("tfda_verification_status")
+        label = _TFDA_CROSS_CHECK_LABELS.get(status, "未執行核對")
+        lines = [f"TFDA 官方公開資料快取：{label}"]
+        if cache_updated_at:
+            lines.append(f"快取更新日期：{cache_updated_at}")
+        return lines
 
-    note = "；".join(parts)
-    if cache_updated_at:
-        note += f"；快取更新日期：{cache_updated_at}"
-    note += "。"
-    return note
+    return None
+
+
+def _build_source_detail_note(
+    matched_product: dict | None = None,
+    *,
+    tfda_cross_check: dict | None = None,
+    cache_updated_at: str | None = None,
+) -> str:
+    """組出「資料來源」文字區塊，文字與 conclusion_text 完全獨立，不可以
+    互相複製。
+
+    Product Verification Presentation Cleanup：改為直接讀取實際找到的產品
+    節點本身的官方 provenance（source_dataset_id 等）或 TFDA 交叉核對結果，
+    不再逐一列出 Supabase／Neo4j 各自的內部查詢狀態——那些是系統實作細節，
+    不是使用者需要知道的「證據來源」，且舊格式（"supabase"／"neo4j"）已經
+    不符合目前 attempted_sources 實際使用的 "neo4j_product"／
+    "neo4j_supplement_product" 命名，繼續用舊格式比對只會恆常回報「未執行
+    查詢」，與實際查詢結果矛盾。
+    """
+    lines = build_official_provenance_lines(
+        matched_product, tfda_cross_check=tfda_cross_check, cache_updated_at=cache_updated_at
+    )
+    if lines:
+        return "\n".join(lines)
+    return NO_VERIFIED_SOURCE_NOTE
 
 
 def _registration_status_from_stage(product_stage: dict, tfda_verification_stage: dict | None = None) -> dict:
@@ -2123,6 +2195,14 @@ def _registration_status_from_stage(product_stage: dict, tfda_verification_stage
         conclusion_emoji = REGISTRATION_VERIFICATION_EMOJI[verification_status]
         conclusion_text = REGISTRATION_VERIFICATION_MESSAGES[verification_status]
 
+        # record_type=="tablet_capsule_registration"（Neo4j SupplementProduct）
+        # 覆蓋成專屬文案（見上方常數說明），不影響 record_type=="health_food_
+        # permit"（Neo4j Product，既有五種狀態機完全不變）。
+        if product.get("record_type") == "tablet_capsule_registration":
+            verification_status = "supplement_registration_found"
+            conclusion_emoji = SUPPLEMENT_REGISTRATION_FOUND_EMOJI
+            conclusion_text = SUPPLEMENT_REGISTRATION_FOUND_CONCLUSION
+
         # 只有「衛部健食字……號」／「衛署健食字……號」（含健食規字）格式才可以
         # 標示為健康食品許可證；一般登錄號、資料表流水號都不可以冒充。
         permit_number = matched_product.get("health_food_permit_number") or _extract_health_food_permit_number(
@@ -2172,7 +2252,17 @@ def _registration_status_from_stage(product_stage: dict, tfda_verification_stage
             "conclusion_text": conclusion_text,
             "result_detail": result_detail,
             "next_step_note": _REGISTRATION_NEXT_STEP_BY_VERIFICATION_STATUS.get(verification_status),
-            "source_detail_note": _build_source_detail_note(attempted_sources, cache_updated_at, tfda_verification_stage),
+            # 這裡刻意優先讀取「原始」product_stage 找到的那筆產品（product），
+            # 而不是可能被 TFDA 交叉核對覆蓋過的 matched_product：只要這筆資料
+            # 本身就是從 Neo4j Product／SupplementProduct 查到的，就一定帶有
+            # source_dataset_id 這個更明確的官方資料集出處，比「TFDA 官方公開
+            # 資料快取：已核對」這句籠統說明更有價值，兩者都是誠實、真實查過
+            # 的來源，不衝突；product 沒有 source_dataset_id 時（例如本來就是
+            # 直接由 TFDA 命中，或走的是舊版 Supabase 案例）才 fallback 改用
+            # TFDA 交叉核對狀態。
+            "source_detail_note": _build_source_detail_note(
+                product, tfda_cross_check=cross_check, cache_updated_at=cache_updated_at
+            ),
             "verification_available": verification_status == "official_confirmed",
             "tfda_cache_updated_at": cache_updated_at,
             "registration_verification_status": verification_status,
@@ -2188,28 +2278,28 @@ def _registration_status_from_stage(product_stage: dict, tfda_verification_stage
     if status == "not_found":
         tfda_status = _source_substatus(attempted_sources, "tfda")
         if tfda_status == "not_connected":
-            supabase_status = _source_substatus(attempted_sources, "supabase")
-            neo4j_status = _source_substatus(attempted_sources, "neo4j")
-            no_match_labels = [
-                label
-                for label, status_value in (("Supabase", supabase_status), ("Neo4j", neo4j_status))
-                if status_value == "connected_no_match"
-            ]
+            # Product Verification Presentation Cleanup：舊 Supabase 已不是
+            # 正式產品資料來源，不得再提及；改讀取實際查詢過的
+            # neo4j_product／neo4j_supplement_product 兩個來源狀態，並用
+            # 使用者看得懂的登記類別名稱（而不是「Neo4j」這個系統儲存
+            # 技術名稱）表達。
+            health_food_status = _source_substatus(attempted_sources, "neo4j_product")
+            supplement_status = _source_substatus(attempted_sources, "neo4j_supplement_product")
+            source_labels = (("健康食品許可資料", health_food_status), ("錠狀／膠囊食品查驗登記資料", supplement_status))
+            no_match_labels = [label for label, status_value in source_labels if status_value == "connected_no_match"]
             not_connected_labels = [
-                label
-                for label, status_value in (("Supabase", supabase_status), ("Neo4j", neo4j_status))
-                if status_value == "not_connected"
+                label for label, status_value in source_labels if status_value in {"not_connected", "error", None}
             ]
             sentence_parts = []
             if no_match_labels:
-                sentence_parts.append(f"{' 與 '.join(no_match_labels)} 未找到相符紀錄")
+                sentence_parts.append(f"{'、'.join(no_match_labels)}查無相符紀錄")
             if not_connected_labels:
-                sentence_parts.append(f"{' 與 '.join(not_connected_labels)} 本次查詢未完成")
+                sentence_parts.append(f"{'、'.join(not_connected_labels)}本次查詢未完成")
             if not sentence_parts:
-                sentence_parts.append("Supabase 與 Neo4j 本次查詢未完成")
+                sentence_parts.append("本次查詢未完成")
 
             conclusion_text = (
-                f"{'，'.join(sentence_parts)}，但本次無法完成 TFDA 官方資料查詢，"
+                f"{'，'.join(sentence_parts)}，且本次無法完成 TFDA 官方資料查詢，"
                 "因此暫時無法確認健康食品核可狀態。"
             )
             next_step_note = "建議稍後再試，或直接至衛生福利部食品藥物管理署官網自行查詢。"
@@ -2230,7 +2320,7 @@ def _registration_status_from_stage(product_stage: dict, tfda_verification_stage
             "conclusion_text": conclusion_text,
             "result_detail": None,
             "next_step_note": next_step_note,
-            "source_detail_note": _build_source_detail_note(attempted_sources, None),
+            "source_detail_note": _build_source_detail_note(None),
             "verification_available": False,
             "tfda_cache_updated_at": None,
             "registration_verification_status": verification_status,
@@ -2246,7 +2336,7 @@ def _registration_status_from_stage(product_stage: dict, tfda_verification_stage
             "conclusion_text": REGISTRATION_VERIFICATION_MESSAGES["lookup_failed"],
             "result_detail": None,
             "next_step_note": _REGISTRATION_NEXT_STEP_BY_VERIFICATION_STATUS["lookup_failed"],
-            "source_detail_note": _build_source_detail_note(attempted_sources, None),
+            "source_detail_note": _build_source_detail_note(None),
             "verification_available": False,
             "tfda_cache_updated_at": None,
             "registration_verification_status": "lookup_failed",
@@ -2262,7 +2352,7 @@ def _registration_status_from_stage(product_stage: dict, tfda_verification_stage
         "conclusion_text": "本次未辨識出明確的品牌或產品名稱。",
         "result_detail": None,
         "next_step_note": "請提供完整的品牌與產品名稱，或更清楚的照片，以便查詢官方登記資料。",
-        "source_detail_note": _build_source_detail_note(attempted_sources, None),
+        "source_detail_note": _build_source_detail_note(None),
         "verification_available": False,
         "tfda_cache_updated_at": None,
         "registration_verification_status": "not_found",
@@ -2894,12 +2984,112 @@ def _derive_context_aware_insufficient_data_guidance(
     }
 
 
-def generate_ingredient_report(pipeline_result: dict) -> dict:
-    """成分／功效查詢卡的內容。
+# ---------------------------------------------------------------------------
+# Phase 2：effect_query（功效查詢）專用 Reporter。
+#
+# 刻意不共用 generate_ingredient_report()：那個函式同時服務
+# ingredient_query／usage_query／general_knowledge_query，是「注意事項優先」
+# 的呈現邏輯；effect_query 必須是「功效優先」，兩種邏輯糾纏在一起會讓日後
+# 修改互相影響，因此獨立成一個新函式（見 Phase 2 Task 0 最小修改原則：
+# 只新增，不重構既有共用卡片）。
+#
+# Effect 主答案只能來自 main.py 附加的 ingredient_effect_retrieval_stage
+# （Neo4j (:Ingredient)-[:HAS_EFFECT]->(:Effect) 唯讀查詢結果），
+# Interaction／caution 只能作為「補充注意事項」，不得反過來取代 Effect 答案。
+# ---------------------------------------------------------------------------
 
-    同時服務 ingredient_query（成分查詢）、effect_query（功效查詢）、
-    usage_query（用法查詢）、general_knowledge_query（一般知識問答）四種意圖，
-    因此需要先秀出「品牌＋產品」，讓使用者知道這份成分/功效資訊對應的是哪個產品
+EFFECT_NOT_FOUND_NOTE = "這不代表此成分一定沒有其他作用，而是目前系統尚無足夠可驗證資料。"
+EFFECT_UNAVAILABLE_MESSAGE = "目前暫時無法取得成分作用資料，請稍後再試。"
+# 核心區分（Phase 2 Task 8）：Ingredient-HAS_EFFECT 只代表「知識圖譜中收錄
+# 這個成分與該作用的關聯」，不是官方核准保健功效（那是 Product 的
+# CLAIMS_EFFECT／官方許可資料專屬語意），文案不得混用。
+EFFECT_SCOPE_NOTE = (
+    "以上為目前知識圖譜中與此成分相關的作用資訊，"
+    "不代表含有此成分的所有產品皆取得健康食品功效許可。"
+)
+EFFECT_SOURCE_NOTE = "本次作用資訊來自知識圖譜中的成分－作用關聯。"
+
+
+def _extract_query_ingredient_for_effect(pipeline_result: dict) -> str | None:
+    """直接使用語意萃取已結構化好的 entities.ingredients 第一筆，不重新從
+    raw_text 手工切字／正規化（見 Phase 2 Task 12：語意萃取已經能把使用者
+    輸入中非語意性的空格，例如「DH A」，正規化成「DHA」，這裡只需要原樣
+    沿用，不得自行 hardcode 任何特定成分的空格處理）。
+    """
+    semantic_source = _extract_semantic_source(pipeline_result)
+    entities = _extract_entities(semantic_source)
+    ingredients = _dedupe_list(entities.get("ingredients"))
+    if ingredients:
+        return ingredients[0]
+    label_info = _extract_label_information(semantic_source)
+    active_ingredients = _dedupe_list(label_info.get("active_or_key_ingredients"))
+    if active_ingredients:
+        return active_ingredients[0]
+    return None
+
+
+def generate_effect_report(pipeline_result: dict) -> dict:
+    """effect_query（功效查詢）報告：Effect 是主答案，Interaction／caution
+    只是補充（見 Phase 2：Neo4j Ingredient → HAS_EFFECT → Effect Retrieval）。
+    """
+    query_ingredient = _extract_query_ingredient_for_effect(pipeline_result)
+
+    effect_stage = pipeline_result.get("ingredient_effect_retrieval_stage") or {}
+    effect_status = effect_stage.get("status") or "not_found"
+    matched_ingredient_name = effect_stage.get("matched_ingredient_name")
+    raw_effects = effect_stage.get("effects") or []
+    effect_names = _dedupe_list(
+        [item.get("name") for item in raw_effects if isinstance(item, dict) and item.get("name")]
+    )
+
+    # 補充注意事項：沿用既有 knowledge_retrieval_stage（Interaction 檢索，
+    # 本輪完全未修改該查詢本身或計分邏輯），只挑「已依 interaction context
+    # 判定為使用者本次確實在問的搭配／確認使用」的項目，且沿用
+    # _format_interaction_items() 既有的最多 3 筆限制（Phase 2 Task 9：
+    # 「最多顯示 2～3 項重要補充」）。
+    knowledge_stage = _extract_knowledge_stage(pipeline_result)
+    supplementary_cautions = _build_assessed_interaction_warnings(knowledge_stage)
+
+    display_name = query_ingredient or matched_ingredient_name or "此成分"
+
+    if effect_status == "found" and effect_names:
+        conclusion_text = f"目前知識圖譜中找到『{display_name}』相關作用資料。"
+        not_found_note = None
+        scope_note = EFFECT_SCOPE_NOTE
+        source_note = EFFECT_SOURCE_NOTE
+    elif effect_status == "unavailable":
+        conclusion_text = EFFECT_UNAVAILABLE_MESSAGE
+        not_found_note = None
+        scope_note = None
+        source_note = None
+    else:
+        conclusion_text = f"目前知識圖譜中尚未找到足夠的『{display_name}』相關作用資料。"
+        not_found_note = EFFECT_NOT_FOUND_NOTE
+        scope_note = None
+        source_note = None
+
+    return {
+        "query_ingredient": query_ingredient,
+        "matched_ingredient_name": matched_ingredient_name,
+        "effect_status": effect_status,
+        "effects": effect_names,
+        "effect_count": len(effect_names),
+        "conclusion_text": conclusion_text,
+        "not_found_note": not_found_note,
+        "scope_note": scope_note,
+        "source_note": source_note,
+        "supplementary_cautions": supplementary_cautions,
+    }
+
+
+def generate_ingredient_report(pipeline_result: dict) -> dict:
+    """成分查詢卡的內容。
+
+    同時服務 ingredient_query（成分查詢）、usage_query（用法查詢）、
+    general_knowledge_query（一般知識問答）三種意圖。effect_query（功效查詢）
+    自 Phase 2 起改用獨立的 generate_effect_report()（Effect-first，見上方），
+    這裡不再服務 effect_query。
+    因此需要先秀出「品牌＋產品」，讓使用者知道這份成分資訊對應的是哪個產品
     （例如「大研生醫 德國頂級魚油 成分有哪些？」要先確認品牌與產品名稱）。
 
     依查詢優先順序，先看 product_retrieval_stage（Supabase → Neo4j）是否查到產品資料；

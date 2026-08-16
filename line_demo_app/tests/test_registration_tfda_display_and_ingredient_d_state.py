@@ -157,10 +157,12 @@ def test_tfda_cross_check_success_shows_verified_and_matched_label(monkeypatch):
     main._attach_registration_tfda_verification(pipeline_result)
     report = generate_registration_report(pipeline_result)
 
-    assert report["source_detail_note"] == (
-        "Supabase：已查詢，找到相符紀錄；Neo4j：未執行查詢；"
-        "TFDA 官方公開資料快取：已核對，找到相符紀錄；快取更新日期：2026-07-31。"
-    )
+    # Product Verification Presentation Cleanup：Supabase／Neo4j 是系統儲存
+    # 技術名稱，不得顯示給使用者；這裡是透過 TFDA 官方資料快取交叉核對取得
+    # 相符紀錄，改顯示 TFDA 官方來源說明與快取日期。
+    assert report["source_detail_note"] == ("TFDA 官方公開資料快取：已核對，找到相符紀錄\n快取更新日期：2026-07-31")
+    assert "Supabase" not in report["source_detail_note"]
+    assert "Neo4j" not in report["source_detail_note"]
 
     flex = build_registration_flex(report)
     flex_text = _flex_text(flex)

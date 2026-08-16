@@ -48,6 +48,7 @@ def _load_research_pipeline_service():
             module.run_product_retrieval,
             module.run_exact_product_ingredient_enrichment,
             module.run_profile_relevant_interaction_lookup,
+            module.run_ingredient_effect_retrieval,
         )
     finally:
         sys.path = original_sys_path
@@ -60,6 +61,7 @@ def _load_research_pipeline_service():
     run_product_retrieval,
     run_exact_product_ingredient_enrichment,
     run_profile_relevant_interaction_lookup,
+    run_ingredient_effect_retrieval,
 ) = _load_research_pipeline_service()
 
 

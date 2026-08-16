@@ -38,6 +38,18 @@ def _normalize_brand_text(value: str | None) -> str:
     return value.strip().lower()
 
 
+def _extract_numeric_info_id(raw) -> int | None:
+    """source_info_id 在真實 Neo4j 節點裡是像 "InfoId 19" 這種帶前綴的字串，
+    這裡取出純數字部分（找不到數字就回傳 None，不猜測、不捏造）。
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, int):
+        return raw
+    match = re.search(r"\d+", str(raw))
+    return int(match.group(0)) if match else None
+
+
 def _brand_matches(candidate_applicant: str | None, requested_brand: str | None) -> bool:
     """判斷候選產品的申請商（applicant）是否等同於使用者指定的品牌。
 
@@ -186,6 +198,223 @@ class Neo4jAdapter:
         }
 
     # -----------------------------------------------------------------
+    # Neo4j Product Retrieval Phase 1：Product（健康食品許可資料）／
+    # SupplementProduct（錠狀／膠囊食品查驗登記）正式查詢入口，供
+    # knowledge_retrieval_service.py::retrieve_product_info() 取代舊版
+    # Supabase info_health_food／food_registration_records_* 查詢使用。
+    #
+    # 與既有 find_product()／_build_product_dict()（ingredient_query 候選
+    # 確認流程仍在用，本輪不變動）刻意分開：這裡的統一 schema 明確不把
+    # applicant（申請商）當成 brand_name，且會實際走訪
+    # CONTAINS／CLAIMS_EFFECT／HAS_CLAIM 關聯取得成分／功效／官方宣稱資料，
+    # 不是每一筆候選都固定回傳空陣列。
+    # -----------------------------------------------------------------
+
+    @staticmethod
+    def _build_health_food_product_dict(node, ingredients: list[str], effects: list[str], claims: list[dict]) -> dict:
+        """Product 節點（健康食品許可資料）統一輸出格式。
+
+        不得把 applicant（申請商）當成 brand_name：官方資料裡沒有獨立的
+        「品牌」欄位，申請商是登記的法人／公司名稱，兩者是不同概念，因此
+        brand_name 固定為 None，avoid 誤導使用者以為這是行銷品牌名稱。
+        """
+        name = node.get("name")
+        applicant = node.get("applicant")
+        license_no = node.get("license_no")
+        license_no_text = str(license_no) if license_no is not None else None
+        return {
+            "record_type": "health_food_permit",
+            "product_name": name,
+            "matched_product_name": name,
+            "brand_name": None,
+            "applicant": applicant,
+            "matched_applicant": applicant,
+            "manufacturer": applicant,
+            "license_no": license_no_text,
+            "health_food_permit_number": _extract_health_food_permit_number(license_no_text),
+            "ingredients": ingredients,
+            "effects": effects,
+            "claims": claims,
+            "category": node.get("category"),
+            "permit_review_type": node.get("category"),
+            "certificate_status": node.get("status"),
+            "approval_date": node.get("approval_date"),
+            "source_dataset_id": node.get("source_dataset_id"),
+            "source_info_id": _extract_numeric_info_id(node.get("source_info_id")),
+            "source_type": node.get("source_type"),
+            "source_url": node.get("url"),
+            "source_table": "neo4j_product",
+            "record_source": "neo4j",
+            # 官方核可保健功效目前一律以 CLAIMS_EFFECT 關聯（effects 欄位）為準，
+            # 這兩個舊欄位保留給既有呼叫端相容，不重複生成內容。
+            "approved_health_claim_categories": [],
+            "approved_health_claim_text": "",
+        }
+
+    @staticmethod
+    def _build_supplement_product_dict(node, ingredients: list[str]) -> dict:
+        """SupplementProduct 節點（錠狀／膠囊食品查驗登記）統一輸出格式。
+
+        這不是健康食品許可證，health_food_permit_number 固定為 None，
+        不得冒充健康食品許可（見 report_agent.py 對 record_type 的區分文案）。
+        """
+        name_zh = node.get("name_zh")
+        name_en = node.get("name_en")
+        applicant = node.get("applicant")
+        license_no = node.get("license_no")
+        license_no_text = str(license_no) if license_no is not None else None
+        return {
+            "record_type": "tablet_capsule_registration",
+            "product_name": name_zh or name_en,
+            "matched_product_name": name_zh or name_en,
+            "name_zh": name_zh,
+            "name_en": name_en,
+            "brand_name": None,
+            "applicant": applicant,
+            "matched_applicant": applicant,
+            "manufacturer": applicant,
+            "applicant_address": node.get("applicant_address"),
+            "license_no": license_no_text,
+            "health_food_permit_number": None,
+            "ingredients": ingredients,
+            "effects": [],
+            "claims": [],
+            "issue_date": node.get("issue_date"),
+            "expiry_date": node.get("expiry_date"),
+            "source_dataset_id": node.get("source_dataset_id"),
+            "source_info_id": _extract_numeric_info_id(node.get("source_info_id")),
+            "source_type": node.get("source_type"),
+            "source_url": None,
+            "source_table": "neo4j_supplement_product",
+            "record_source": "neo4j",
+            "approved_health_claim_categories": [],
+            "approved_health_claim_text": "",
+        }
+
+    def find_health_food_product(
+        self,
+        brand_name: str | None,
+        product_name: str | None,
+        max_results: int = 5,
+        debug: bool = False,
+    ) -> list[dict]:
+        """查 Product（健康食品許可資料），一併走訪 CONTAINS／CLAIMS_EFFECT／
+        HAS_CLAIM 關聯，回傳統一 schema（record_type="health_food_permit"）。
+        """
+        if not self.available:
+            raise ConnectionError("Neo4j 未連線")
+        if not product_name and not brand_name:
+            return []
+
+        if product_name:
+            fetch_limit = max(max_results * 5, 20) if brand_name else max_results
+            query = """
+            MATCH (p:Product)
+            WHERE p.name CONTAINS $product_name
+            WITH p LIMIT $limit
+            OPTIONAL MATCH (p)-[:CONTAINS]->(i:Ingredient)
+            OPTIONAL MATCH (p)-[:CLAIMS_EFFECT]->(e:Effect)
+            OPTIONAL MATCH (p)-[:HAS_CLAIM]->(c:Claim)
+            RETURN p, collect(DISTINCT i.name) AS ingredients,
+                   collect(DISTINCT e.name) AS effects, collect(DISTINCT c) AS claims
+            """
+            params = {"product_name": product_name, "limit": fetch_limit}
+        else:
+            query = """
+            MATCH (p:Product)
+            WHERE p.applicant CONTAINS $brand_name
+            WITH p LIMIT $limit
+            OPTIONAL MATCH (p)-[:CONTAINS]->(i:Ingredient)
+            OPTIONAL MATCH (p)-[:CLAIMS_EFFECT]->(e:Effect)
+            OPTIONAL MATCH (p)-[:HAS_CLAIM]->(c:Claim)
+            RETURN p, collect(DISTINCT i.name) AS ingredients,
+                   collect(DISTINCT e.name) AS effects, collect(DISTINCT c) AS claims
+            """
+            params = {"brand_name": brand_name, "limit": max_results}
+
+        with self.driver.session() as session:
+            rows = list(session.run(query, **params))
+
+        candidates = []
+        for record in rows:
+            node = record["p"]
+            if brand_name and not _brand_matches(node.get("applicant"), brand_name):
+                continue
+            candidates.append(
+                self._build_health_food_product_dict(
+                    node,
+                    ingredients=[name for name in (record["ingredients"] or []) if name],
+                    effects=[name for name in (record["effects"] or []) if name],
+                    claims=[dict(claim) for claim in (record["claims"] or []) if claim is not None],
+                )
+            )
+
+        if debug:
+            print(
+                f"[DEBUG][Neo4jAdapter] find_health_food_product 候選 {len(candidates)} 筆"
+                f"（品名={product_name!r}, 品牌={brand_name!r}）"
+            )
+
+        return candidates[:max_results]
+
+    def find_supplement_product(
+        self,
+        brand_name: str | None,
+        product_name: str | None,
+        max_results: int = 5,
+        debug: bool = False,
+    ) -> list[dict]:
+        """查 SupplementProduct（錠狀／膠囊食品查驗登記），走訪 CONTAINS 關聯，
+        回傳統一 schema（record_type="tablet_capsule_registration"）。
+        """
+        if not self.available:
+            raise ConnectionError("Neo4j 未連線")
+        if not product_name and not brand_name:
+            return []
+
+        if product_name:
+            fetch_limit = max(max_results * 5, 20) if brand_name else max_results
+            query = """
+            MATCH (p:SupplementProduct)
+            WHERE p.name_zh CONTAINS $product_name OR p.name_en CONTAINS $product_name
+            WITH p LIMIT $limit
+            OPTIONAL MATCH (p)-[:CONTAINS]->(i:Ingredient)
+            RETURN p, collect(DISTINCT i.name) AS ingredients
+            """
+            params = {"product_name": product_name, "limit": fetch_limit}
+        else:
+            query = """
+            MATCH (p:SupplementProduct)
+            WHERE p.applicant CONTAINS $brand_name
+            WITH p LIMIT $limit
+            OPTIONAL MATCH (p)-[:CONTAINS]->(i:Ingredient)
+            RETURN p, collect(DISTINCT i.name) AS ingredients
+            """
+            params = {"brand_name": brand_name, "limit": max_results}
+
+        with self.driver.session() as session:
+            rows = list(session.run(query, **params))
+
+        candidates = []
+        for record in rows:
+            node = record["p"]
+            if brand_name and not _brand_matches(node.get("applicant"), brand_name):
+                continue
+            candidates.append(
+                self._build_supplement_product_dict(
+                    node, ingredients=[name for name in (record["ingredients"] or []) if name]
+                )
+            )
+
+        if debug:
+            print(
+                f"[DEBUG][Neo4jAdapter] find_supplement_product 候選 {len(candidates)} 筆"
+                f"（品名={product_name!r}, 品牌={brand_name!r}）"
+            )
+
+        return candidates[:max_results]
+
+    # -----------------------------------------------------------------
     # 同品牌近似品名候選搜尋（ingredient_query confirmation_required 流程專用）
     #
     # 只有在既有嚴格查詢 find_product() 已經查無資料時才會呼叫這裡；品牌一律
@@ -326,4 +555,79 @@ class Neo4jAdapter:
             "source_url": product_node.get("url"),
             "record_source": "neo4j",
             "ingredient_data_scope": "knowledge_graph_related_ingredients",
+        }
+
+    # -----------------------------------------------------------------
+    # Phase 2：Neo4j Ingredient → HAS_EFFECT → Effect Retrieval
+    # （effect_query「這個成分有什麼作用？」專用，唯讀查詢，不影響既有
+    # Product／SupplementProduct／Interaction 查詢）。
+    # -----------------------------------------------------------------
+
+    def find_ingredient_effects(self, ingredient_name: str, debug: bool = False) -> dict | None:
+        """查 (:Ingredient)-[:HAS_EFFECT]->(:Effect)，回傳這個成分節點目前收錄的
+        「相關作用」。找不到就回傳 None，由呼叫端（knowledge_retrieval_service.py）
+        組出 not_found 的完整 response contract；這裡只負責唯讀查詢本身。
+
+        Matching 依序嘗試（唯讀盤點已確認：真實節點名稱可能是「魚油(EPA/DHA)」
+        這種帶括號全名，使用者常只會說「魚油」，因此第三步沿用既有
+        find_product() 系列已經在用的 CONTAINS 子字串比對慣例，不是另外發明
+        的模糊比對）：
+          1. 精確比對 i.name = ingredient_name。
+          2. 安全 normalization 後比對：只處理英文字母大小寫與非語意性空白
+             （例如使用者輸入「DH A」），不做任何語意層面的同義詞判斷。
+          3. CONTAINS 子字串比對（沿用 find_product／find_health_food_product
+             既有慣例）；找到多個不同 Ingredient 節點時，取名稱最短（最貼近
+             使用者輸入、最不容易誤把其他成分的複合名稱撈進來）的一筆，
+             不臆測、不合併不同成分的作用。
+        """
+        if not self.available:
+            raise ConnectionError("Neo4j 未連線")
+        name = (ingredient_name or "").strip()
+        if not name:
+            return None
+
+        exact_query = """
+        MATCH (i:Ingredient)-[:HAS_EFFECT]->(e:Effect)
+        WHERE i.name = $name
+        RETURN i.name AS matched_name, collect(DISTINCT e.name) AS effect_names
+        """
+        normalized_query = """
+        MATCH (i:Ingredient)-[:HAS_EFFECT]->(e:Effect)
+        WHERE toUpper(replace(i.name, ' ', '')) = toUpper(replace($name, ' ', ''))
+        RETURN i.name AS matched_name, collect(DISTINCT e.name) AS effect_names
+        """
+        contains_query = """
+        MATCH (i:Ingredient)-[:HAS_EFFECT]->(e:Effect)
+        WHERE i.name CONTAINS $name
+        WITH i.name AS matched_name, collect(DISTINCT e.name) AS effect_names
+        RETURN matched_name, effect_names
+        ORDER BY size(matched_name) ASC
+        """
+
+        with self.driver.session() as session:
+            rows = list(session.run(exact_query, name=name))
+            match_basis = "exact"
+            if not rows:
+                rows = list(session.run(normalized_query, name=name))
+                match_basis = "normalized"
+            if not rows:
+                rows = list(session.run(contains_query, name=name))
+                match_basis = "contains"
+
+        if not rows:
+            if debug:
+                print(f"[DEBUG][Neo4jAdapter] find_ingredient_effects 查無資料（成分={name!r}）")
+            return None
+
+        record = rows[0]
+        matched_name = record["matched_name"]
+        effect_names = [effect_name for effect_name in (record["effect_names"] or []) if effect_name]
+        if debug:
+            print(
+                f"[DEBUG][Neo4jAdapter] find_ingredient_effects 命中（成分={name!r} → "
+                f"{matched_name!r}，match_basis={match_basis}，作用數={len(effect_names)}）"
+            )
+        return {
+            "matched_ingredient_name": matched_name,
+            "effects": [{"name": effect_name} for effect_name in effect_names],
         }

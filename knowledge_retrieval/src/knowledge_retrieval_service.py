@@ -129,19 +129,29 @@ def retrieve_product_info(
     save_outputs: bool = True,
     debug: bool = False,
 ) -> dict:
-    """依查詢優先順序取得產品資訊：Supabase → Neo4j → TFDA 官方開放資料。
+    """依查詢優先順序取得產品資訊：Neo4j Product → Neo4j SupplementProduct → TFDA 官方開放資料。
 
     這是「Retriever」層，必須排在 LLM 整理答案之前執行，且找不到就要誠實回報，
     不能讓呼叫端誤以為 LLM 整理出來的內容是「查證過官方資料庫」的結果。
 
-    Supabase／Neo4j 都查無資料時，不能直接回「查無資料」，要先改查 TFDA
+    Neo4j Product Retrieval Phase 1：舊 Supabase info_health_food／
+    food_registration_records_* 表不再作為正式產品資料來源（該表已知會發生
+    PGRST205「資料表不存在」錯誤），改由 Neo4j 的 Product（健康食品許可資料）
+    與 SupplementProduct（錠狀／膠囊食品查驗登記）取代，這兩種節點都已在
+    唯讀盤點中確認實際存在且可查詢。SupabaseAdapter 本身不刪除（仍供其他
+    既有流程使用），只是這裡不再呼叫它。
+
+    Neo4j 兩種節點都查無資料時，不能直接回「查無資料」，要先改查 TFDA
     （衛福部食品藥物管理署）官方開放資料集，這是本地快取的政府公開資料，
     不需要另外的連線帳密。只有三個來源都查無資料，才誠實回報
-    「Supabase、Neo4j、TFDA 皆未收錄」，並附上可再查證的建議，不能就這樣結束。
+    「Neo4j、TFDA 皆未收錄」，並附上可再查證的建議，不能就這樣結束。
 
     重要：「連線失敗」跟「有連線但查無資料」是兩種不同的狀況，不可以混在一起講成
     「尚未連接」，否則明明資料庫已經連上、只是這次沒查到，也會被誤報成「沒接資料庫」，
-    讓人誤以為是連線設定的問題，浪費時間排查錯的方向。
+    讓人誤以為是連線設定的問題，浪費時間排查錯的方向；「查詢過程本身發生錯誤」
+    （例如 Neo4j 連線中斷）又是第三種狀況，同樣不可以混為一談，且絕對不能讓
+    例外往外逃逸、中斷整條 pipeline（見 research_pipeline_service.py 的
+    P0 graceful degradation：這裡屬於更內層的第二道防線）。
     """
     query = {"brand_name": brand_name, "product_name": product_name}
     attempted_sources: list[str] = []
@@ -157,57 +167,60 @@ def retrieve_product_info(
             "message": "本次未從輸入內容中辨識出品牌或產品名稱，略過產品資料庫查詢。",
         }
 
-    # Priority 1：Supabase
-    try:
-        supabase_adapter = SupabaseAdapter()
-        if supabase_adapter.available:
-            any_source_connected = True
-            matches = supabase_adapter.find_product(brand_name, product_name, debug=debug)
-            _debug_log_product_search("Supabase", brand_name, product_name, f"已連線，找到 {len(matches)} 筆資料")
-            if matches:
-                return {
-                    "status": "found",
-                    "source": "supabase",
-                    "product": matches[0],
-                    "candidates": matches,
-                    "query": query,
-                    "attempted_sources": attempted_sources + ["supabase"],
-                }
-            attempted_sources.append("supabase(connected_no_match)")
-        else:
-            attempted_sources.append("supabase(not_connected)")
-            _debug_log_product_search("Supabase", brand_name, product_name, "尚未連接（無 SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY，或連線失敗）")
-    except NotImplementedError as exc:
-        attempted_sources.append("supabase(not_connected)")
-        _debug_log_product_search("Supabase", brand_name, product_name, f"尚未連接：{exc}")
-
-    # Priority 2：Neo4j
+    # Priority 1：Neo4j Product（健康食品許可資料）
     try:
         neo4j_adapter = Neo4jAdapter()
         if neo4j_adapter.available:
             any_source_connected = True
-            matches = neo4j_adapter.find_product(brand_name, product_name, debug=debug)
-            _debug_log_product_search("Neo4j", brand_name, product_name, f"已連線，找到 {len(matches)} 筆資料")
+            matches = neo4j_adapter.find_health_food_product(brand_name, product_name, debug=debug)
+            _debug_log_product_search("Neo4j Product", brand_name, product_name, f"已連線，找到 {len(matches)} 筆資料")
             if matches:
                 return {
                     "status": "found",
-                    "source": "neo4j",
+                    "source": "neo4j_product",
                     "product": matches[0],
                     "candidates": matches,
                     "query": query,
-                    "attempted_sources": attempted_sources + ["neo4j"],
+                    "attempted_sources": attempted_sources + ["neo4j_product"],
                 }
-            attempted_sources.append("neo4j(connected_no_match)")
+            attempted_sources.append("neo4j_product(connected_no_match)")
         else:
-            attempted_sources.append("neo4j(not_connected)")
-            _debug_log_product_search("Neo4j", brand_name, product_name, "尚未連接（產品知識圖譜尚未建置，或連線失敗）")
-    except NotImplementedError as exc:
-        attempted_sources.append("neo4j(not_connected)")
-        _debug_log_product_search("Neo4j", brand_name, product_name, f"尚未連接：{exc}")
+            attempted_sources.append("neo4j_product(not_connected)")
+            _debug_log_product_search("Neo4j Product", brand_name, product_name, "尚未連接（無 NEO4J_URI/NEO4J_USERNAME/NEO4J_PASSWORD，或連線失敗）")
+    except Exception as exc:
+        # 不得只 catch NotImplementedError：查詢過程本身發生的任何錯誤
+        # （連線中斷、Cypher 執行失敗等）都必須安全降級，不能讓整條
+        # pipeline crash。
+        attempted_sources.append("neo4j_product(error)")
+        _debug_log_product_search("Neo4j Product", brand_name, product_name, f"查詢發生錯誤：{exc}")
 
-    # Priority 3：TFDA 官方開放資料（Supabase／Neo4j 都查無資料才會查到這裡）。
+    # Priority 2：Neo4j SupplementProduct（錠狀／膠囊食品查驗登記）
+    try:
+        neo4j_adapter = Neo4jAdapter()
+        if neo4j_adapter.available:
+            any_source_connected = True
+            matches = neo4j_adapter.find_supplement_product(brand_name, product_name, debug=debug)
+            _debug_log_product_search("Neo4j SupplementProduct", brand_name, product_name, f"已連線，找到 {len(matches)} 筆資料")
+            if matches:
+                return {
+                    "status": "found",
+                    "source": "neo4j_supplement_product",
+                    "product": matches[0],
+                    "candidates": matches,
+                    "query": query,
+                    "attempted_sources": attempted_sources + ["neo4j_supplement_product"],
+                }
+            attempted_sources.append("neo4j_supplement_product(connected_no_match)")
+        else:
+            attempted_sources.append("neo4j_supplement_product(not_connected)")
+            _debug_log_product_search("Neo4j SupplementProduct", brand_name, product_name, "尚未連接（無 NEO4J_URI/NEO4J_USERNAME/NEO4J_PASSWORD，或連線失敗）")
+    except Exception as exc:
+        attempted_sources.append("neo4j_supplement_product(error)")
+        _debug_log_product_search("Neo4j SupplementProduct", brand_name, product_name, f"查詢發生錯誤：{exc}")
+
+    # Priority 3：TFDA 官方開放資料（Neo4j Product／SupplementProduct 都查無資料才會查到這裡）。
     _debug_log_product_search(
-        "TFDA", brand_name, product_name, "Supabase／Neo4j 皆未收錄，改查 TFDA 官方開放資料"
+        "TFDA", brand_name, product_name, "Neo4j Product／SupplementProduct 皆未收錄，改查 TFDA 官方開放資料"
     )
     try:
         tfda_adapter = TfdaAdapter()
@@ -240,7 +253,8 @@ def retrieve_product_info(
             "query": query,
             "attempted_sources": attempted_sources,
             "message": (
-                "已依序查詢 Supabase、Neo4j、TFDA 官方開放資料，目前官方與資料庫皆未收錄這項產品。"
+                "已依序查詢 Neo4j 知識圖譜（健康食品許可資料／錠狀膠囊食品查驗登記）與 TFDA 官方開放資料，"
+                "目前官方與資料庫皆未收錄這項產品。"
                 "建議：(1) 至衛生福利部食品藥物管理署官網（https://consumer.fda.gov.tw）自行查詢核可字號；"
                 "(2) 直接查看產品包裝上的許可證字號與廠商資訊；(3) 若剛好是新核可或未登記的產品，"
                 "建議聯繫廠商索取相關證明文件。"
@@ -253,7 +267,7 @@ def retrieve_product_info(
             "product": None,
             "query": query,
             "attempted_sources": attempted_sources,
-            "message": "Supabase、Neo4j 與 TFDA 本次皆無法連線查詢，暫時無法查證官方產品資訊。",
+            "message": "Neo4j 與 TFDA 本次皆無法連線查詢，暫時無法查證官方產品資訊。",
         }
 
     if save_outputs:
@@ -487,6 +501,63 @@ def retrieve_exact_product_ingredient_enrichment(
         "product": selected_product,
         "sources_attempted": sources_attempted,
         "source_results": source_results,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Phase 2：Neo4j Ingredient → HAS_EFFECT → Effect Retrieval（effect_query 專用）
+# ---------------------------------------------------------------------------
+
+INGREDIENT_EFFECT_SOURCE_NAME = "neo4j_ingredient_effect"
+
+
+def retrieve_ingredient_effects(ingredient_name: str | None, debug: bool = False) -> dict:
+    """查詢某個成分目前知識圖譜收錄的「相關作用」（(:Ingredient)-[:HAS_EFFECT]->
+    (:Effect)）。回傳穩定的 structured result，status 明確區分：
+
+    - "found"：Ingredient 找到且至少有一個 HAS_EFFECT 關聯。
+    - "not_found"：Ingredient 不存在，或存在但沒有任何 HAS_EFFECT 關聯
+      （兩者對使用者呈現同一句「尚未找到足夠資料」，這裡不特別區分）。
+    - "unavailable"：Neo4j 本次無法連線／查詢過程發生錯誤，不得跟 not_found
+      混為一談（見 Phase 2 需求：source unavailable ≠ not_found）。
+
+    不得在沒有真實 source/provenance 欄位時自行捏造 source_url／dataset id／
+    official source／evidence level；目前 Ingredient／Effect／HAS_EFFECT
+    本身沒有這類欄位，因此這裡固定只回傳 source="neo4j_ingredient_effect"
+    （知識圖譜技術來源，不是官方核准依據）。
+    """
+    query_ingredient = (ingredient_name or "").strip() or None
+    base_result = {
+        "query_ingredient": query_ingredient,
+        "matched_ingredient_name": None,
+        "effects": [],
+        "effect_count": 0,
+        "source": INGREDIENT_EFFECT_SOURCE_NAME,
+    }
+
+    if not query_ingredient:
+        return {**base_result, "status": "not_found"}
+
+    try:
+        adapter = Neo4jAdapter()
+        if not adapter.available:
+            return {**base_result, "status": "unavailable"}
+        match = adapter.find_ingredient_effects(query_ingredient, debug=debug)
+    except Exception as exc:
+        if debug:
+            print(f"[retrieve_ingredient_effects] 查詢發生錯誤：{exc}")
+        return {**base_result, "status": "unavailable"}
+
+    if not match or not match.get("effects"):
+        return {**base_result, "status": "not_found"}
+
+    effects = match["effects"]
+    return {
+        **base_result,
+        "status": "found",
+        "matched_ingredient_name": match.get("matched_ingredient_name"),
+        "effects": effects,
+        "effect_count": len(effects),
     }
 
 

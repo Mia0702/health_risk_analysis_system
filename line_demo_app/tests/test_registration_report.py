@@ -244,9 +244,14 @@ def test_found_via_tfda_shows_cache_date_and_source_status():
     flex = build_registration_flex(report)
     _assert_no_banned_phrases(flex)
     flex_text = _flex_text(flex)
+    # Product Verification Presentation Cleanup：TFDA 直接命中沒有 Neo4j
+    # source_dataset_id provenance，改用 TFDA 官方公開資料快取交叉核對結果
+    # 顯示，快取日期仍必須顯示，但不得再顯示 Supabase／Neo4j 字樣。
     assert "2026-07-01" in flex_text
     assert "核可" in flex_text
     assert "衛部健食字第X00001號" in flex_text
+    assert "Supabase" not in flex_text
+    assert "Neo4j" not in flex_text
 
 
 def test_supabase_neo4j_no_match_but_tfda_not_connected_uses_exact_required_message():
@@ -257,18 +262,22 @@ def test_supabase_neo4j_no_match_but_tfda_not_connected_uses_exact_required_mess
                 "source": None,
                 "product": None,
                 "attempted_sources": [
-                    "supabase(connected_no_match)",
-                    "neo4j(connected_no_match)",
+                    "neo4j_product(connected_no_match)",
+                    "neo4j_supplement_product(connected_no_match)",
                     "tfda(not_connected)",
                 ],
             }
         )
     )
     assert report["conclusion_text"] == (
-        "Supabase 與 Neo4j 未找到相符紀錄，但本次無法完成 TFDA 官方資料查詢，"
+        "健康食品許可資料、錠狀／膠囊食品查驗登記資料查無相符紀錄，且本次無法完成 TFDA 官方資料查詢，"
         "因此暫時無法確認健康食品核可狀態。"
     )
-    assert "TFDA" in report["source_detail_note"]
+    # Product Verification Presentation Cleanup：沒有查到任何官方 provenance，
+    # 必須顯示誠實的 fallback 文案，不得顯示 Neo4j／Supabase 字樣。
+    assert report["source_detail_note"] == "本次尚未取得可驗證的資料來源。"
+    assert "Supabase" not in report["source_detail_note"]
+    assert "Neo4j" not in report["source_detail_note"]
     _assert_no_banned_phrases(report)
 
     flex = build_registration_flex(report)

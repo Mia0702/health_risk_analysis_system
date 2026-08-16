@@ -19,6 +19,7 @@ from report_agent import (
     generate_product_query_report,
     generate_registration_report,
     generate_ingredient_report,
+    generate_effect_report,
     generate_confirmed_ingredient_report,
     generate_interaction_report,
     generate_category_recommendation_report,
@@ -29,12 +30,14 @@ from report_agent import (
     build_failure_notice,
     build_ingredient_risk_view,
     has_sufficient_ingredient_data,
+    build_official_provenance_lines,
 )
 from templates import (
     build_risk_report_flex,
     build_product_query_flex,
     build_registration_flex,
     build_ingredient_flex,
+    build_effect_flex,
     build_interaction_flex,
     build_category_recommendation_flex,
     build_onboarding_intro_flex,
@@ -66,6 +69,7 @@ try:
         find_product_by_stable_id,
         run_product_retrieval,
         run_exact_product_ingredient_enrichment,
+        run_ingredient_effect_retrieval,
     )
     import user_profile_repository as profile_repo
     from profile_input_parser import parse_profile_list_input
@@ -89,6 +93,7 @@ except ImportError:
         find_product_by_stable_id,
         run_product_retrieval,
         run_exact_product_ingredient_enrichment,
+        run_ingredient_effect_retrieval,
     )
     from . import user_profile_repository as profile_repo
     from .profile_input_parser import parse_profile_list_input
@@ -392,8 +397,9 @@ REPORT_BUILDERS = {
     "health_food_query": (generate_product_query_report, build_product_query_flex, "保健食品查詢"),
     "registration_query": (generate_registration_report, build_registration_flex, "登記查詢"),
     "ingredient_query": (generate_ingredient_report, build_ingredient_flex, "成分查詢"),
-    # 功效查詢與成分查詢共用同一張卡（該卡已同時顯示成分與宣稱功效）。
-    "effect_query": (generate_ingredient_report, build_ingredient_flex, "功效查詢"),
+    # Phase 2：功效查詢改用獨立的 Effect-first 卡（Neo4j HAS_EFFECT 查詢結果
+    # 為主答案），不再與成分查詢共用「注意事項優先」的卡片。
+    "effect_query": (generate_effect_report, build_effect_flex, "功效查詢"),
     "interaction_query": (generate_interaction_report, build_interaction_flex, "交互作用查詢"),
     "claim_analysis_query": (generate_demo_report, build_risk_report_flex, "保健食品風險分析"),
     # 詢問用法用量時，回覆成分／功效卡（內含使用方式），而不是硬套完整風險分析大卡（避免答非所問）。
@@ -513,6 +519,75 @@ def _attach_ingredient_enrichment(pipeline_result: dict) -> None:
         "source_results": enrichment_result.get("source_results") or {},
         "matched_product": enrichment_result.get("product"),
     }
+
+
+def _extract_query_ingredient_for_effect(pipeline_result: dict) -> str | None:
+    """effect_query 專用：直接使用語意萃取已結構化好的 entities.ingredients
+    第一筆成分，不重新從 raw_text 手工切字／正規化（見 Phase 2 Task 12：
+    語意萃取已經能把「DH A」正規化成「DHA」，這裡只需要原樣沿用）。
+
+    與 report_agent.py::_extract_query_ingredient_for_effect() 邏輯一致，但
+    main.py／report_agent.py 之間不互相 import 私有函式，是既有慣例
+    （見 knowledge_retrieval_service.py 的 _normalize_identity_text() 同樣的
+    理由），因此獨立各自實作一份簡短版本。
+    """
+    combined_semantic = pipeline_result.get("combined_semantic_result")
+    semantic_source = combined_semantic or (
+        pipeline_result.get("semantic_extraction_stage", {})
+        .get("semantic_result", {})
+        .get("extracted_information", {})
+    )
+    if not isinstance(semantic_source, dict):
+        return None
+    entities = semantic_source.get("entities")
+    ingredients = entities.get("ingredients") if isinstance(entities, dict) else None
+    if isinstance(ingredients, list):
+        for item in ingredients:
+            if isinstance(item, str) and item.strip():
+                return item.strip()
+    label_info = semantic_source.get("label_information")
+    active_ingredients = label_info.get("active_or_key_ingredients") if isinstance(label_info, dict) else None
+    if isinstance(active_ingredients, list):
+        for item in active_ingredients:
+            if isinstance(item, str) and item.strip():
+                return item.strip()
+    return None
+
+
+def _attach_ingredient_effect_retrieval(pipeline_result: dict) -> None:
+    """effect_query 專用：查詢 Neo4j (:Ingredient)-[:HAS_EFFECT]->(:Effect)
+    （見 Phase 2：Neo4j Ingredient → HAS_EFFECT → Effect Retrieval）。
+
+    只新增一個獨立的 ingredient_effect_retrieval_stage，不影響既有
+    knowledge_retrieval_stage（Interaction 檢索）本身的查詢與計分邏輯。
+    查詢過程發生任何例外都必須安全降級成 unavailable，不能讓例外往外逃逸、
+    中斷整條 pipeline，也不得把 Neo4j 例外內容外露給使用者。
+    """
+    query_ingredient = _extract_query_ingredient_for_effect(pipeline_result)
+    if not query_ingredient:
+        pipeline_result["ingredient_effect_retrieval_stage"] = {
+            "status": "not_found",
+            "query_ingredient": None,
+            "matched_ingredient_name": None,
+            "effects": [],
+            "effect_count": 0,
+            "source": "neo4j_ingredient_effect",
+        }
+        return
+
+    try:
+        pipeline_result["ingredient_effect_retrieval_stage"] = run_ingredient_effect_retrieval(query_ingredient)
+    except Exception as exc:
+        print("成分作用查詢（HAS_EFFECT）失敗：", exc)
+        traceback.print_exc()
+        pipeline_result["ingredient_effect_retrieval_stage"] = {
+            "status": "unavailable",
+            "query_ingredient": query_ingredient,
+            "matched_ingredient_name": None,
+            "effects": [],
+            "effect_count": 0,
+            "source": "neo4j_ingredient_effect",
+        }
 
 
 def _attach_registration_fallback_retrieval(pipeline_result: dict) -> None:
@@ -697,19 +772,23 @@ def _extract_verification_display_identity(intent: str, report: dict) -> tuple[s
 
 
 def _build_verification_source_summary(pipeline_result: dict) -> list[str]:
-    """把 product_retrieval_stage.attempted_sources（例如
-    "supabase(connected_no_match)"）簡化成使用者看得懂的來源清單，
-    不外露 internal 狀態字串（見字卡重整需求「資料來源顯示」）。
+    """把這次實際找到的產品節點本身的官方 provenance（source_dataset_id／
+    source_info_id／source_type／source_url）整理成使用者看得懂的來源清單，
+    供「查看資料來源」postback 使用。
+
+    Product Verification Presentation Cleanup：不得外露 Neo4j／Supabase 這類
+    系統儲存技術名稱，也不得外露 attempted_sources 的內部查詢狀態字串
+    （例如 "neo4j_supplement_product(connected_no_match)"）——那些不是使用者
+    需要知道的「證據來源」，真正的來源是衛福部食藥署公開資料集，直接沿用
+    report_agent.py::build_official_provenance_lines()（Registration 卡「資料
+    來源」區塊同一套邏輯，不重新設計），找不到官方 provenance 時回傳空
+    list，由呼叫端改用誠實的 fallback 文案。
     """
     stage = pipeline_result.get("product_retrieval_stage") or {}
-    label_map = {"supabase": "產品資料庫", "neo4j": "知識圖譜", "tfda": "TFDA"}
-    labels: list[str] = []
-    for raw in stage.get("attempted_sources") or []:
-        key = str(raw).split("(")[0].strip().lower()
-        label = label_map.get(key)
-        if label and label not in labels:
-            labels.append(label)
-    return labels or ["產品資料庫"]
+    if stage.get("status") != "found":
+        return []
+    product = stage.get("product") or {}
+    return build_official_provenance_lines(product) or []
 
 
 def _create_product_verification_analysis_context(
@@ -779,6 +858,8 @@ def _build_outgoing_message(pipeline_result: dict, intent: str, user_id: str | N
     elif intent == "registration_query":
         _attach_registration_fallback_retrieval(pipeline_result)
         _attach_registration_tfda_verification(pipeline_result)
+    elif intent == "effect_query":
+        _attach_ingredient_effect_retrieval(pipeline_result)
 
     report_fn, flex_fn, alt_text = REPORT_BUILDERS.get(intent, REPORT_BUILDERS["general"])
     report = report_fn(pipeline_result)
@@ -982,6 +1063,10 @@ def _run_confirmed_ingredient_lookup_and_push(user_id: str | None, stable_id: st
 
 ANALYSIS_EXPIRED_MESSAGE = "此分析已失效，請重新查詢產品。"
 
+# 「查看資料來源」postback 真的沒有可驗證來源時的誠實 fallback 文案
+# （見 Product Verification Presentation Cleanup Task D）。
+NO_VERIFIED_PRODUCT_SOURCE_MESSAGE = "本次尚未取得可驗證的產品資料來源。"
+
 INGREDIENT_RISK_EXTENSION_ACTIONS = {"analyze_ingredient_risk", "view_sources"}
 
 
@@ -1021,8 +1106,17 @@ def _handle_analysis_extension_postback(
         flex_content = build_ingredient_risk_flex(risk_view)
         reply_flex(reply_token, "成分風險摘要", flex_content)
     elif action == "view_sources":
-        sources = context.get("source_summary") or ["產品資料庫"]
-        reply_text(reply_token, "資料來源：\n" + "、".join(sources))
+        # Product Verification Presentation Cleanup：source_summary 現在存放
+        # 的是真實官方 provenance（衛福部食藥署公開資料集／資料集編號／
+        # InfoId／官方連結，見 _build_verification_source_summary()），不再是
+        # 「產品資料庫」這種籠統文字；沒有可驗證來源時（例如 not_found／
+        # unavailable）誠實顯示，不得顯示 Neo4j／Supabase／attempted_sources
+        # 原始內容／analysis_id／database error 等內部資訊。
+        sources = context.get("source_summary") or []
+        if sources:
+            reply_text(reply_token, "資料來源：\n" + "\n".join(sources))
+        else:
+            reply_text(reply_token, NO_VERIFIED_PRODUCT_SOURCE_MESSAGE)
 
 
 def _handle_postback_event(event, background_tasks: BackgroundTasks) -> None:

@@ -27,14 +27,59 @@ def _label_information_from_source(source: dict) -> dict:
     return label_info if isinstance(label_info, dict) else {}
 
 
+def _entities_from_source(source: dict) -> dict:
+    """取出這次語意萃取的 entities（優先使用圖文合併後的 combined_entities），
+    供 product_name fallback 使用。
+    """
+    if not isinstance(source, dict):
+        return {}
+    if "combined_entities" in source:
+        combined = source.get("combined_entities")
+        return combined if isinstance(combined, dict) else {}
+    entities = source.get("entities")
+    return entities if isinstance(entities, dict) else {}
+
+
+def _first_reasonable_product_entity(entities: dict) -> str | None:
+    """entities.products 中第一個可合理作為產品查詢目標的項目。
+
+    只讀取 entities.products（語意萃取本來就會把「產品」跟
+    entities.ingredients「成分」分開判斷），不得把成分當成產品查詢目標，
+    也不需要另外猜測或判斷哪個字詞「看起來比較像產品名稱」。
+    """
+    products = entities.get("products")
+    if not isinstance(products, list):
+        return None
+    for item in products:
+        if isinstance(item, str) and item.strip():
+            return item.strip()
+    return None
+
+
 def extract_brand_and_product(semantic_result: dict, combined_semantic_result: dict | None) -> tuple[str | None, str | None]:
-    """依優先使用合併後（圖文合併）語意結果，取出品牌與產品名稱，供 Retriever 查詢使用。"""
+    """依優先使用合併後（圖文合併）語意結果，取出品牌與產品名稱，供 Retriever 查詢使用。
+
+    P0 修正（product identity fallback）：語意萃取本身存在已知的不穩定性，
+    有時 entities.products 已經正確辨識出產品名稱，但 label_information.
+    product_name 卻是 None（例如「威望身寶寧有健康食品許可嗎？」）。
+
+    Priority 1：label_information.product_name（已核對過的標示資訊，維持
+    既有優先權，不變動任何現有行為）。
+    Priority 2：只有 Priority 1 真的是空的，才 fallback 用 entities.products
+    的第一筆當作查詢目標；不得使用 entities.ingredients（成分不是產品查詢
+    目標），也不 hardcode 任何特定產品名稱，純粹是通用的欄位優先權邏輯。
+    """
     source = combined_semantic_result if combined_semantic_result else (
         semantic_result.get("extracted_information", {}) if isinstance(semantic_result, dict) else {}
     )
     label_info = _label_information_from_source(source)
     brand_name = label_info.get("brand_name") or None
     product_name = label_info.get("product_name") or None
+
+    if not product_name:
+        entities = _entities_from_source(source)
+        product_name = _first_reasonable_product_entity(entities)
+
     return brand_name, product_name
 
 
@@ -94,6 +139,16 @@ def run_exact_product_ingredient_enrichment(
         product_name=product_name,
         applicant=applicant,
     )
+
+
+def run_ingredient_effect_retrieval(ingredient_name: str | None) -> dict:
+    """effect_query 專用：呼叫 knowledge_retrieval 的 Neo4j Ingredient →
+    HAS_EFFECT → Effect Retrieval（見 Phase 2），與既有的 Interaction 檢索
+    （knowledge_bridge.run_knowledge_retrieval）完全獨立，互不影響。
+    """
+    module = load_tool_module("knowledge_retrieval")
+    retrieve_ingredient_effects = getattr(module, "retrieve_ingredient_effects")
+    return retrieve_ingredient_effects(ingredient_name=ingredient_name)
 
 
 def run_profile_relevant_interaction_lookup(subjects: list[str], profile_items: list[str]) -> list[dict]:

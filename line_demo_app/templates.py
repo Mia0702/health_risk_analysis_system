@@ -592,7 +592,9 @@ def build_risk_report_flex(report: dict) -> dict:
     # 「本次未能辨識出...」的品牌/品名/成分欄位，改顯示單一明確提示，
     # 直接說明接下來是針對宣稱內容分析，不是在講某個具體產品。
     product_identified = report.get("product_identified", True)
-    no_product_message = report.get("no_product_message") or "資訊不足，請補充完整的品牌與產品名稱，或提供更清楚的照片。"
+    # 這張卡服務 general／claim_analysis_query（含純成分／搭配類問題），不是
+    # 產品查證意圖，預設文案不得要求補充品牌／產品名稱或照片（見 Task E）。
+    no_product_message = report.get("no_product_message") or "本次未提供特定產品資料，因此僅針對您詢問的成分或搭配資訊進行分析。"
     database_incomplete_note = report.get("database_incomplete_note")
 
     body_contents.append({"type": "text", "text": "📦 詳細產品資訊", "weight": "bold", "size": "md", "color": "#202124"})
@@ -1315,13 +1317,114 @@ def _build_ingredient_not_found_flex(report: dict) -> dict:
     )
 
 
-def build_ingredient_flex(report: dict) -> dict:
-    """成分／功效查詢卡。
+# ---------------------------------------------------------------------------
+# Phase 2：effect_query（功效查詢）專用 Flex。
+#
+# 「主要作用」必須排在一般注意事項／建議事項／資料說明之前（見 Phase 2
+# Task 7／9：Effect 是主答案，Interaction 只是補充，第一屏就要看得到作用，
+# 不得讓使用者讀完注意事項才知道作用是什麼）。刻意獨立於 build_ingredient_flex()
+# （該卡是 ingredient_query／usage_query／general_knowledge_query 共用的
+# 「注意事項優先」呈現，本輪不改動）。
+# ---------------------------------------------------------------------------
 
-    這張卡同時服務 ingredient_query（成分查詢）、effect_query（功效查詢）、
-    usage_query（用法查詢）、general_knowledge_query（一般知識問答）。
+
+def _effect_caution_section(cautions: list[dict]) -> dict:
+    contents = [{"type": "text", "text": "注意事項", "weight": "bold", "size": "md", "color": "#202124"}]
+    for item in cautions[:3]:
+        subject = _limit_text(item.get("subject", ""), 40)
+        object_ = _limit_text(item.get("object", ""), 40)
+        severity = item.get("severity", "unknown")
+        contents.append(
+            {
+                "type": "text",
+                "text": f"{subject} × {object_}（嚴重程度：{_severity_label(severity)}）",
+                "wrap": True,
+                "size": "sm",
+                "color": "#3C4043",
+            }
+        )
+    return {"type": "box", "layout": "vertical", "spacing": "xs", "contents": contents}
+
+
+def build_effect_flex(report: dict) -> dict:
+    """成分／功效查詢卡（effect_query 專用）：Effect-first，資訊順序固定為
+    查詢結果／查詢成分 → 主要作用 → （選擇性）注意事項 → 資料說明 → 資料來源。
+    """
+    conclusion_text = report.get("conclusion_text") or "本次查詢狀態未知。"
+    query_ingredient = report.get("query_ingredient")
+    matched_ingredient_name = report.get("matched_ingredient_name")
+    effects = report.get("effects") or []
+    not_found_note = report.get("not_found_note")
+    scope_note = report.get("scope_note")
+    source_note = report.get("source_note")
+    supplementary_cautions = report.get("supplementary_cautions") or []
+
+    found = bool(effects)
+    header_color = "#188038" if found else "#8B8580"
+
+    body_contents: list[dict] = [
+        {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "16px",
+            "cornerRadius": "10px",
+            "backgroundColor": "#E6F4EA" if found else "#F1F3F4",
+            "spacing": "sm",
+            "contents": [
+                {"type": "text", "text": "查詢結果", "weight": "bold", "size": "md", "color": "#5F6368"},
+                {"type": "text", "text": conclusion_text, "weight": "bold", "size": "lg", "wrap": True, "color": "#202124"},
+                {
+                    "type": "text",
+                    "text": f"查詢成分：{query_ingredient or matched_ingredient_name or '未提供'}",
+                    "wrap": True,
+                    "size": "sm",
+                    "color": "#3C4043",
+                },
+            ],
+        }
+    ]
+
+    # 主要作用：必須排在注意事項／建議事項／資料說明之前，第一屏就要看得到。
+    if found:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_section("主要作用", [_limit_text(name, 60) for name in effects], "#188038"))
+    elif not_found_note:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_registration_section("補充說明", not_found_note, text_color="#5F6368"))
+
+    if supplementary_cautions:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_effect_caution_section(supplementary_cautions))
+
+    if scope_note:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            _registration_section("資料說明", scope_note, text_color="#5F6368", text_size="xs")
+        )
+
+    if source_note:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            _registration_section("資料來源", source_note, text_color="#5F6368", text_size="xs")
+        )
+
+    return _build_bubble(
+        header_title="成分／功效查詢",
+        header_subtitle="知識圖譜成分作用資訊",
+        header_color=header_color,
+        body_contents=body_contents,
+    )
+
+
+def build_ingredient_flex(report: dict) -> dict:
+    """成分查詢卡。
+
+    這張卡服務 ingredient_query（成分查詢）、usage_query（用法查詢）、
+    general_knowledge_query（一般知識問答）。effect_query（功效查詢）自
+    Phase 2 起改用獨立的 build_effect_flex()（Effect-first，不是這張卡的
+    「注意事項優先」呈現），見上方 build_effect_flex()。
     需先顯示「品牌＋產品」，讓使用者確認這是哪個產品的資訊
-    （例如「大研生醫 德國頂級魚油 成分有哪些？」），再顯示使用方式與成分/功效內容。
+    （例如「大研生醫 德國頂級魚油 成分有哪些？」），再顯示使用方式與成分內容。
     """
     if report.get("match_status") == "confirmation_required":
         return _build_candidate_confirmation_ingredient_flex(report)
