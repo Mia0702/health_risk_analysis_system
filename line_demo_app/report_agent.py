@@ -3011,16 +3011,29 @@ EFFECT_SOURCE_NOTE = "本次作用資訊來自知識圖譜中的成分－作用�
 
 
 def _extract_query_ingredient_for_effect(pipeline_result: dict) -> str | None:
-    """直接使用語意萃取已結構化好的 entities.ingredients 第一筆，不重新從
-    raw_text 手工切字／正規化（見 Phase 2 Task 12：語意萃取已經能把使用者
-    輸入中非語意性的空格，例如「DH A」，正規化成「DHA」，這裡只需要原樣
-    沿用，不得自行 hardcode 任何特定成分的空格處理）。
+    """直接使用語意萃取已結構化好的成分候選，不重新從 raw_text 手工切字／
+    正規化（見 Phase 2 Task 12：語意萃取已經能把使用者輸入中非語意性的
+    空格，例如「DH A」，正規化成「DHA」，這裡只需要原樣沿用，不得自行
+    hardcode 任何特定成分的空格處理）。
+
+    Reliability Patch P1-A：Priority 1 為 entities.ingredients；只有它是空
+    的才 fallback 到 Priority 2 entities.products 第一個合理值（GPT 對裸
+    成分名稱的類別歸屬本身有自然變異，見 main.py 同名函式的完整說明），
+    最後才是既有的 Priority 3 label_information.active_or_key_ingredients。
+    這裡取到的候選一律只會拿去對 Neo4j Ingredient 做 HAS_EFFECT 查詢
+    （實際查詢在 main.py::_attach_ingredient_effect_retrieval() 已經完成，
+    這裡只是為了讓報告文字使用同一個候選字串），不會把 Product 名稱當成
+    Ingredient 的功效來源。必須與 main.py::_extract_query_ingredient_for_effect()
+    維持相同 priority。
     """
     semantic_source = _extract_semantic_source(pipeline_result)
     entities = _extract_entities(semantic_source)
     ingredients = _dedupe_list(entities.get("ingredients"))
     if ingredients:
         return ingredients[0]
+    products = _dedupe_list(entities.get("products"))
+    if products:
+        return products[0]
     label_info = _extract_label_information(semantic_source)
     active_ingredients = _dedupe_list(label_info.get("active_or_key_ingredients"))
     if active_ingredients:

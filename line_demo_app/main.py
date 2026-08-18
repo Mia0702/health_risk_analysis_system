@@ -522,13 +522,33 @@ def _attach_ingredient_enrichment(pipeline_result: dict) -> None:
 
 
 def _extract_query_ingredient_for_effect(pipeline_result: dict) -> str | None:
-    """effect_query 專用：直接使用語意萃取已結構化好的 entities.ingredients
-    第一筆成分，不重新從 raw_text 手工切字／正規化（見 Phase 2 Task 12：
-    語意萃取已經能把「DH A」正規化成「DHA」，這裡只需要原樣沿用）。
+    """effect_query 專用：直接使用語意萃取已結構化好的成分候選，不重新從
+    raw_text 手工切字／正規化（見 Phase 2 Task 12：語意萃取已經能把
+    「DH A」正規化成「DHA」，這裡只需要原樣沿用）。
 
-    與 report_agent.py::_extract_query_ingredient_for_effect() 邏輯一致，但
-    main.py／report_agent.py 之間不互相 import 私有函式，是既有慣例
-    （見 knowledge_retrieval_service.py 的 _normalize_identity_text() 同樣的
+    Reliability Patch P1-A：唯讀盤點已確認同一句「魚油有什麼作用？」，GPT
+    有時把「魚油」歸進 entities.ingredients，有時歸進 entities.products
+    （屬於語意萃取本身的自然變異，不是輸入內容不同），若只讀
+    entities.ingredients，第二種情況會讓 HAS_EFFECT 查詢完全被跳過，即使
+    Neo4j 明明查得到資料。
+
+    Priority 1：entities.ingredients 第一個合理值。
+    Priority 2：只有 Priority 1 是空的，才 fallback 使用
+      entities.products 第一個合理值——這裡只是把「使用者可能講的成分
+      名稱」多找一個來源，取到的字串仍然只會拿去對 Neo4j Ingredient 做
+      HAS_EFFECT 查詢（見 _attach_ingredient_effect_retrieval() →
+      find_ingredient_effects()，只查 (:Ingredient)-[:HAS_EFFECT]->
+      (:Effect)），不會、也不能把 Product 名稱直接當成 Ingredient 的
+      功效來源；如果這個候選其實是產品名稱（例如「威望身寶寧」），
+      Neo4j Ingredient 比對三個步驟（精確／normalization／CONTAINS）
+      都不會命中，結果就是誠實的 not_found，不會誤報。
+    Priority 3：既有的 label_information.active_or_key_ingredients
+      （原本就有的最後一段 fallback，維持不變）。
+
+    與 report_agent.py::_extract_query_ingredient_for_effect() 必須維持
+    相同 priority（見兩邊各自的迴歸測試），但 main.py／report_agent.py
+    之間不互相 import 私有函式，是既有慣例（見
+    knowledge_retrieval_service.py 的 _normalize_identity_text() 同樣的
     理由），因此獨立各自實作一份簡短版本。
     """
     combined_semantic = pipeline_result.get("combined_semantic_result")
@@ -543,6 +563,11 @@ def _extract_query_ingredient_for_effect(pipeline_result: dict) -> str | None:
     ingredients = entities.get("ingredients") if isinstance(entities, dict) else None
     if isinstance(ingredients, list):
         for item in ingredients:
+            if isinstance(item, str) and item.strip():
+                return item.strip()
+    products = entities.get("products") if isinstance(entities, dict) else None
+    if isinstance(products, list):
+        for item in products:
             if isinstance(item, str) and item.strip():
                 return item.strip()
     label_info = semantic_source.get("label_information")
@@ -668,6 +693,131 @@ def _attach_registration_fallback_retrieval(pipeline_result: dict) -> None:
     # generate_registration_report() 依 registration_fallback_stage 直接
     # 回 confirmation_required，也讓既有 _attach_registration_tfda_verification()
     # 因為 status 不是 found 而自然不會被觸發，不需要另外新增判斷。
+
+
+def _extract_brand_only_applicant_candidate(pipeline_result: dict) -> str | None:
+    """Reliability Patch P1-B：品牌／申請商 identity 解析的最後一段
+    fallback，只在既有查詢（label_information.brand_name／product_name、
+    entities.products，見 research_pipeline 的 extract_brand_and_product()）
+    完全沒有解析出任何品牌／品名時才會被呼叫，用來處理「XX 公司有哪些
+    健康食品許可產品？」這種純品牌／公司名查詢。
+
+    Priority 2：entities.brands 第一個合理值。
+    Priority 3：只有 entities.brands 也是空的，且 entities.organizations
+      恰好只有唯一一筆時，才使用它——「唯一一筆」是刻意的嚴格條件，
+      避免任意句子裡提到的機關／公司都被當成品牌／申請商（例如「衛福部
+      說威望身寶寧有許可嗎？」：這句話本身 entities.products 會有
+      「威望身寶寧」，呼叫端在那之前就已經擋掉，不會走到這裡；但即使
+      走到這裡，organizations 出現兩筆以上也一律不使用，因為無法判斷
+      哪一個才是使用者真正要查的品牌）。
+
+    這裡只負責「解析出候選字串」，不執行任何 Neo4j 查詢，也不判斷這個
+    候選最後查不查得到資料。
+    """
+    combined_semantic = pipeline_result.get("combined_semantic_result")
+    semantic_source = combined_semantic or (
+        pipeline_result.get("semantic_extraction_stage", {})
+        .get("semantic_result", {})
+        .get("extracted_information", {})
+    )
+    if not isinstance(semantic_source, dict):
+        return None
+
+    label_info = semantic_source.get("label_information")
+    label_info = label_info if isinstance(label_info, dict) else {}
+    entities = semantic_source.get("entities")
+    entities = entities if isinstance(entities, dict) else {}
+
+    # 只要原始語意萃取已經解析出任何品牌／品名／產品候選，就不是「純品牌／
+    # 公司名」情境，交由既有 extract_brand_and_product() 流程處理，這裡
+    # 直接放棄，不得覆蓋掉已經存在的產品身分。
+    if label_info.get("brand_name") or label_info.get("product_name"):
+        return None
+    products = [item for item in (entities.get("products") or []) if isinstance(item, str) and item.strip()]
+    if products:
+        return None
+
+    brands = [item for item in (entities.get("brands") or []) if isinstance(item, str) and item.strip()]
+    if brands:
+        return brands[0].strip()
+
+    organizations = [
+        item for item in (entities.get("organizations") or []) if isinstance(item, str) and item.strip()
+    ]
+    if len(organizations) == 1:
+        return organizations[0].strip()
+    return None
+
+
+def _attach_brand_only_product_candidate_lookup(pipeline_result: dict) -> None:
+    """Reliability Patch P1-B（Evaluation FAIL：PROD-007）：registration_query
+    專用，補上「純品牌／公司名」查詢（例如「維達股份有限公司有健康食品
+    許可的產品嗎？」）目前完全查不到資料的缺口。
+
+    根因：product_retrieval_bridge.extract_brand_and_product() 只讀取
+    label_information.brand_name 與 entities.products，從來沒有讀取
+    entities.brands／entities.organizations，即使 GPT 已經正確把公司名
+    歸進這兩個欄位，也不會被拿去組查詢條件，導致嚴格查詢與既有的完整
+    品名 fallback（_attach_registration_fallback_retrieval，那個 fallback
+    是把「去除查詢語氣詞彙後的原文」當作 product_name 重查，一樣查不到
+    純公司名）兩者都會落空。
+
+    修法：只在既有兩段查詢都沒有結果、且能解析出唯一的品牌／申請商候選
+    時，才直接重用既有的 run_product_retrieval(brand_name=X,
+    product_name=None)——這個既有函式本來就支援「只給品牌、不給品名」的
+    查詢（Neo4jAdapter.find_health_food_product()／find_supplement_product()
+    的 else 分支已經是 `WHERE p.applicant CONTAINS $brand_name`），不需要
+    新增任何 Neo4j 查詢能力、不修改 schema。
+
+    找到多筆候選時，不自行擇一：沿用既有的 registration_fallback_stage／
+    match_kind="ambiguous" 機制（與「完整品名 fallback」多候選時的既有
+    行為完全一致），讓 generate_registration_report() 自然顯示
+    confirmation_required，要求使用者提供更明確的產品名稱。
+    """
+    product_stage = pipeline_result.get("product_retrieval_stage") or {}
+    if product_stage.get("status") not in ("skipped", "not_found", "unavailable"):
+        return
+
+    # 完整品名 fallback（_attach_registration_fallback_retrieval）已經找到
+    # 明確結果時（exact／ambiguous），不重複嘗試；match_kind == "none"
+    # （或完全沒有嘗試過）才輪到這裡。
+    fallback_stage = pipeline_result.get("registration_fallback_stage") or {}
+    if fallback_stage.get("match_kind") in ("exact", "ambiguous"):
+        return
+
+    applicant_candidate = _extract_brand_only_applicant_candidate(pipeline_result)
+    if not applicant_candidate:
+        return
+
+    try:
+        retrieval_result = run_product_retrieval(brand_name=applicant_candidate, product_name=None)
+    except Exception as exc:
+        print("品牌／申請商 only 候選查詢失敗：", exc)
+        traceback.print_exc()
+        return
+
+    candidates = retrieval_result.get("candidates") if isinstance(retrieval_result, dict) else None
+    candidates = [c for c in candidates if isinstance(c, dict)] if isinstance(candidates, list) else []
+
+    if len(candidates) == 1:
+        pipeline_result["product_retrieval_stage"] = {
+            "status": "found",
+            "source": retrieval_result.get("source"),
+            "product": candidates[0],
+            "candidates": candidates,
+            "query": {"brand_name": applicant_candidate, "product_name": None},
+            "attempted_sources": retrieval_result.get("attempted_sources") or [],
+        }
+    elif len(candidates) > 1:
+        pipeline_result["registration_fallback_stage"] = {
+            "strategy": "brand_only_applicant_lookup",
+            "fallback_product_query": None,
+            "match_kind": "ambiguous",
+            "extracted_brand_name": applicant_candidate,
+            "extracted_product_name": None,
+        }
+    # candidates 為 0 筆：維持既有 not_found／skipped／unavailable 狀態，
+    # 不做任何覆蓋，不得自行捏造找到資料。
 
 
 def _attach_registration_tfda_verification(pipeline_result: dict) -> None:
@@ -857,6 +1007,7 @@ def _build_outgoing_message(pipeline_result: dict, intent: str, user_id: str | N
         _attach_ingredient_enrichment(pipeline_result)
     elif intent == "registration_query":
         _attach_registration_fallback_retrieval(pipeline_result)
+        _attach_brand_only_product_candidate_lookup(pipeline_result)
         _attach_registration_tfda_verification(pipeline_result)
     elif intent == "effect_query":
         _attach_ingredient_effect_retrieval(pipeline_result)

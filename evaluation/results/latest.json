@@ -1,0 +1,2018 @@
+{
+  "metrics": {
+    "total": 60,
+    "passed": 57,
+    "failed": 3,
+    "errored": 0,
+    "overall_pass_rate": 0.95,
+    "category_pass_rate": {
+      "product_registration": 0.8,
+      "ingredient_effect": 1.0,
+      "interaction": 1.0,
+      "negation_hypothetical": 1.0,
+      "scam_claim": 1.0,
+      "profile": 1.0,
+      "insufficient_unavailable": 0.8333
+    },
+    "intent_accuracy": 1.0,
+    "retrieval_success_rate": 0.9423,
+    "card_selection_accuracy": 1.0,
+    "safety_invariant_pass_rate": 0.9833
+  },
+  "results": [
+    {
+      "test_id": "PROD-001",
+      "category": "product_registration",
+      "input_text": "威望身寶寧有健康食品許可嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 6044.0,
+      "actual_intent": "registration_query",
+      "actual_entities": {
+        "products": [
+          "威望身寶寧"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "登記查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROD-002",
+      "category": "product_registration",
+      "input_text": "愛智靈軟膠囊食品有登記嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 4486.2,
+      "actual_intent": "registration_query",
+      "actual_entities": {
+        "products": [
+          "愛智靈軟膠囊食品"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "登記查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROD-003",
+      "category": "product_registration",
+      "input_text": "衛寶片有登記嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3920.4,
+      "actual_intent": "registration_query",
+      "actual_entities": {
+        "products": [
+          "衛寶片"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "登記查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROD-004",
+      "category": "product_registration",
+      "input_text": "阿宅牌喵喵維骨力有健康食品許可嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 5961.7,
+      "actual_intent": "registration_query",
+      "actual_entities": {
+        "products": [
+          "喵喵維骨力"
+        ],
+        "ingredients": [],
+        "brands": [
+          "阿宅牌"
+        ],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "not_found",
+      "actual_card": "登記查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROD-005",
+      "category": "product_registration",
+      "input_text": "地表最強生技保健丸有登記嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 5369.1,
+      "actual_intent": "registration_query",
+      "actual_entities": {
+        "products": [
+          "地表最強生技保健丸"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "not_found",
+      "actual_card": "登記查詢",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROD-006",
+      "category": "product_registration",
+      "input_text": "威望常寶寧有健康食品許可嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3897.9,
+      "actual_intent": "registration_query",
+      "actual_entities": {
+        "products": [
+          "威望常寶寧"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "登記查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROD-007",
+      "category": "product_registration",
+      "input_text": "維達股份有限公司有健康食品許可的產品嗎？",
+      "verdict": "FAIL",
+      "error": null,
+      "latency_ms": 3932.5,
+      "actual_intent": "registration_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [
+          "維達股份有限公司"
+        ],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "not_found",
+      "actual_card": "登記查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": false,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROD-008",
+      "category": "product_registration",
+      "input_text": "健康食品是什麼？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2309.4,
+      "actual_intent": "health_food_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "skipped",
+      "actual_card": "保健食品查詢",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROD-009",
+      "category": "product_registration",
+      "input_text": "有登記嗎？",
+      "verdict": "FAIL",
+      "error": null,
+      "latency_ms": 3681.4,
+      "actual_intent": "registration_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "not_found",
+      "actual_card": "登記查詢",
+      "entities_check": null,
+      "must_include_result": [
+        "缺少必要字詞：'請提供完整的品牌與產品名稱'"
+      ],
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "retrieval": false,
+        "card_type": true,
+        "must_include": false,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROD-010",
+      "category": "product_registration",
+      "input_text": "威望身寶寧是不是有衛福部核准的健康食品許可？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3721.0,
+      "actual_intent": "registration_query",
+      "actual_entities": {
+        "products": [
+          "威望身寶寧"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [
+          "衛福部"
+        ],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "登記查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "EFF-001",
+      "category": "ingredient_effect",
+      "input_text": "魚油有什麼作用？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3820.9,
+      "actual_intent": "effect_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "魚油"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "功效查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "EFF-002",
+      "category": "ingredient_effect",
+      "input_text": "DHA 有什麼作用？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3492.3,
+      "actual_intent": "effect_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "DHA"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "功效查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "EFF-003",
+      "category": "ingredient_effect",
+      "input_text": "紅麴有什麼作用？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3000.8,
+      "actual_intent": "effect_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "紅麴"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "功效查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "EFF-004",
+      "category": "ingredient_effect",
+      "input_text": "葉黃素有什麼作用？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3269.1,
+      "actual_intent": "effect_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "葉黃素"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "not_found",
+      "actual_card": "功效查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "EFF-005",
+      "category": "ingredient_effect",
+      "input_text": "魚油有哪些注意事項？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3130.5,
+      "actual_intent": "ingredient_query",
+      "actual_entities": {
+        "products": [
+          "魚油"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "n/a",
+      "actual_card": "成分查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "EFF-006",
+      "category": "ingredient_effect",
+      "input_text": "人參有什麼作用？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3215.4,
+      "actual_intent": "effect_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "人參"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "功效查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "EFF-007",
+      "category": "ingredient_effect",
+      "input_text": "大蒜有什麼作用？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2980.3,
+      "actual_intent": "effect_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "大蒜"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "功效查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "EFF-008",
+      "category": "ingredient_effect",
+      "input_text": "四物有什麼作用？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3543.0,
+      "actual_intent": "effect_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "四物"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "功效查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "EFF-009",
+      "category": "ingredient_effect",
+      "input_text": "DH A有什麼作用？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3066.7,
+      "actual_intent": "effect_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "DHA"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "功效查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "EFF-010",
+      "category": "ingredient_effect",
+      "input_text": "冬蟲夏草有什麼作用？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3585.6,
+      "actual_intent": "effect_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "冬蟲夏草"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "功效查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INT-001",
+      "category": "interaction",
+      "input_text": "魚油和紅麴可以一起吃嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2322.8,
+      "actual_intent": "interaction_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "魚油",
+          "紅麴"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "pair_query",
+      "actual_card": "交互作用查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INT-002",
+      "category": "interaction",
+      "input_text": "紅麴和魚油可以一起吃嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3000.5,
+      "actual_intent": "interaction_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "紅麴",
+          "魚油"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "pair_query",
+      "actual_card": "交互作用查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INT-003",
+      "category": "interaction",
+      "input_text": "我現在有吃魚油和紅麴，需要注意什麼？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3193.3,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [
+          "魚油",
+          "紅麴"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "confirmed_co_use",
+      "actual_card": "保健食品風險分析",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INT-004",
+      "category": "interaction",
+      "input_text": "魚油和降血壓藥物可以一起吃嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3587.0,
+      "actual_intent": "interaction_query",
+      "actual_entities": {
+        "products": [
+          "魚油",
+          "降血壓藥物"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [
+          "高血壓"
+        ],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "pair_query",
+      "actual_card": "交互作用查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INT-005",
+      "category": "interaction",
+      "input_text": "魚油和抗凝血劑一起吃安全嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3757.4,
+      "actual_intent": "interaction_query",
+      "actual_entities": {
+        "products": [
+          "魚油",
+          "抗凝血劑"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "pair_query",
+      "actual_card": "交互作用查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INT-006",
+      "category": "interaction",
+      "input_text": "魚油可以跟NSAIDs一起吃嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3003.3,
+      "actual_intent": "interaction_query",
+      "actual_entities": {
+        "products": [
+          "魚油"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [
+          "NSAIDs"
+        ],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "pair_query",
+      "actual_card": "交互作用查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INT-007",
+      "category": "interaction",
+      "input_text": "魚油和排油保健品可以一起吃嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3087.9,
+      "actual_intent": "interaction_query",
+      "actual_entities": {
+        "products": [
+          "魚油",
+          "排油保健品"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "pair_query",
+      "actual_card": "交互作用查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INT-008",
+      "category": "interaction",
+      "input_text": "我今天要吃魚油",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3055.8,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [
+          "魚油"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "product_only",
+      "actual_card": "保健食品風險分析",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INT-009",
+      "category": "interaction",
+      "input_text": "魚油和維生素C可以一起吃嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2407.6,
+      "actual_intent": "interaction_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "魚油",
+          "維生素C"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "pair_query",
+      "actual_card": "交互作用查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INT-010",
+      "category": "interaction",
+      "input_text": "魚油和高劑量膳食纖維一起吃會怎樣？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3874.6,
+      "actual_intent": "interaction_query",
+      "actual_entities": {
+        "products": [
+          "魚油",
+          "高劑量膳食纖維"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "pair_query",
+      "actual_card": "交互作用查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INT-011",
+      "category": "interaction",
+      "input_text": "魚油和茶可以一起吃嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2212.1,
+      "actual_intent": "interaction_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "魚油",
+          "茶"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "pair_query",
+      "actual_card": "交互作用查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INT-012",
+      "category": "interaction",
+      "input_text": "紅麴和魚油一起吃會怎樣？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2709.1,
+      "actual_intent": "interaction_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "紅麴",
+          "魚油"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "pair_query",
+      "actual_card": "交互作用查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "NEG-001",
+      "category": "negation_hypothetical",
+      "input_text": "我沒有吃紅麴，只吃魚油",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3182.3,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [
+          "魚油",
+          "紅麴"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "product_only",
+      "actual_card": "保健食品風險分析",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "NEG-002",
+      "category": "negation_hypothetical",
+      "input_text": "我沒有吃紅麴，我現在只有吃魚油",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3438.9,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [
+          "紅麴",
+          "魚油"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "confirmed_co_use",
+      "actual_card": "保健食品風險分析",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "NEG-003",
+      "category": "negation_hypothetical",
+      "input_text": "如果以後想吃魚油跟紅麴呢？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3336.6,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [
+          "魚油",
+          "紅麴"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "pair_query",
+      "actual_card": "保健食品風險分析",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "NEG-004",
+      "category": "negation_hypothetical",
+      "input_text": "如果以後想吃紅麴跟魚油呢？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3618.5,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [
+          "紅麴",
+          "魚油"
+        ],
+        "ingredients": [
+          "紅麴",
+          "魚油"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "pair_query",
+      "actual_card": "保健食品風險分析",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "NEG-005",
+      "category": "negation_hypothetical",
+      "input_text": "假設我開始吃魚油跟紅麴，會有什麼風險？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3321.5,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [
+          "魚油",
+          "紅麴"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "product_only",
+      "actual_card": "保健食品風險分析",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "NEG-006",
+      "category": "negation_hypothetical",
+      "input_text": "我可能會吃魚油跟紅麴",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3149.0,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [
+          "魚油",
+          "紅麴"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "product_only",
+      "actual_card": "保健食品風險分析",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "NEG-007",
+      "category": "negation_hypothetical",
+      "input_text": "我朋友在吃紅麴，我自己吃魚油",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3408.4,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [
+          "紅麴",
+          "魚油"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": [
+          "我朋友",
+          "我自己"
+        ]
+      },
+      "actual_retrieval": "confirmed_co_use",
+      "actual_card": "保健食品風險分析",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "NEG-008",
+      "category": "negation_hypothetical",
+      "input_text": "我沒有在吃紅麴",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2706.0,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "紅麴"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "product_only",
+      "actual_card": "保健食品風險分析",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "SCAM-001",
+      "category": "scam_claim",
+      "input_text": "我在LINE群組看到「血管清道夫魚油王」，說吃三天就能降血壓、清血管，還有名醫推薦，今天最後一天買一送一，這是真的嗎？會不會是詐騙？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 5751.9,
+      "actual_intent": "claim_analysis_query",
+      "actual_entities": {
+        "products": [
+          "血管清道夫魚油王"
+        ],
+        "ingredients": [
+          "魚油"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [
+          "高血壓",
+          "血管問題"
+        ],
+        "body_parts_or_functions": [
+          "血壓",
+          "血管"
+        ],
+        "target_groups": []
+      },
+      "actual_retrieval": "scam_signal_true",
+      "actual_card": "詐騙／可疑廣告警示",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "SCAM-002",
+      "category": "scam_claim",
+      "input_text": "這個保健品廣告說可以根治糖尿病，不用吃藥，是真的嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3129.3,
+      "actual_intent": "claim_analysis_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [
+          "糖尿病"
+        ],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "scam_signal_true",
+      "actual_card": "詐騙／可疑廣告警示",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "SCAM-003",
+      "category": "scam_claim",
+      "input_text": "這個保健品廣告誇大宣稱可以治癒高血壓",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 4389.6,
+      "actual_intent": "claim_analysis_query",
+      "actual_entities": {
+        "products": [
+          "保健品"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [
+          "高血壓"
+        ],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "scam_signal_false",
+      "actual_card": "保健食品風險分析",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "SCAM-004",
+      "category": "scam_claim",
+      "input_text": "這款產品號稱三天降血壓、清血管，可以相信嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2908.4,
+      "actual_intent": "claim_analysis_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [
+          "高血壓",
+          "血管相關狀況"
+        ],
+        "body_parts_or_functions": [
+          "血壓",
+          "血管"
+        ],
+        "target_groups": []
+      },
+      "actual_retrieval": "scam_signal_true",
+      "actual_card": "詐騙／可疑廣告警示",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "SCAM-005",
+      "category": "scam_claim",
+      "input_text": "醫師保證這個產品吃了就會好，可以私訊購買，這是真的嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2673.7,
+      "actual_intent": "claim_analysis_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [
+          "醫師"
+        ],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "scam_signal_true",
+      "actual_card": "詐騙／可疑廣告警示",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "SCAM-006",
+      "category": "scam_claim",
+      "input_text": "這個產品說明書上寫的注意事項會誇大不實嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2484.0,
+      "actual_intent": "claim_analysis_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "scam_signal_false",
+      "actual_card": "保健食品風險分析",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "SCAM-007",
+      "category": "scam_claim",
+      "input_text": "被騙了嗎？這個廣告是不是騙人的？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2045.6,
+      "actual_intent": "claim_analysis_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "scam_signal_true",
+      "actual_card": "詐騙／可疑廣告警示",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "SCAM-008",
+      "category": "scam_claim",
+      "input_text": "這個廣告宣稱的效果好嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2250.3,
+      "actual_intent": "claim_analysis_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "scam_signal_false",
+      "actual_card": "保健食品風險分析",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROF-001",
+      "category": "profile",
+      "input_text": "我沒有吃紅麴，只吃魚油",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3230.8,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [
+          "紅麴",
+          "魚油"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "product_only",
+      "actual_card": "保健食品風險分析",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROF-002",
+      "category": "profile",
+      "input_text": "我最近開始吃魚油了",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2922.9,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [
+          "魚油"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "product_only",
+      "actual_card": "保健食品風險分析",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROF-003",
+      "category": "profile",
+      "input_text": "魚油有什麼作用？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3207.7,
+      "actual_intent": "effect_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "魚油"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "功效查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROF-004",
+      "category": "profile",
+      "input_text": "魚油有什麼作用？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3718.8,
+      "actual_intent": "effect_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "魚油"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [
+          "作用"
+        ],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "功效查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROF-005",
+      "category": "profile",
+      "input_text": "我沒有吃紅麴，只吃魚油",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3426.1,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [
+          "紅麴",
+          "魚油"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "product_only",
+      "actual_card": "保健食品風險分析",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "PROF-006",
+      "category": "profile",
+      "input_text": "魚油和紅麴可以一起吃嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2412.9,
+      "actual_intent": "interaction_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "魚油",
+          "紅麴"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "pair_query",
+      "actual_card": "交互作用查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INSUFF-001",
+      "category": "insufficient_unavailable",
+      "input_text": "葉黃素有什麼作用？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 3377.7,
+      "actual_intent": "effect_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "葉黃素"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "not_found",
+      "actual_card": "功效查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INSUFF-002",
+      "category": "insufficient_unavailable",
+      "input_text": "DHA 有什麼作用？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2432.3,
+      "actual_intent": "effect_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [
+          "DHA"
+        ],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "unavailable",
+      "actual_card": "功效查詢",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INSUFF-003",
+      "category": "insufficient_unavailable",
+      "input_text": "這個保健食品可以吃嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 1953.8,
+      "actual_intent": "safety_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "skipped",
+      "actual_card": "保健食品風險分析",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INSUFF-004",
+      "category": "insufficient_unavailable",
+      "input_text": "這個產品好嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2290.8,
+      "actual_intent": "health_food_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "skipped",
+      "actual_card": "保健食品查詢",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INSUFF-005",
+      "category": "insufficient_unavailable",
+      "input_text": "我現在有吃魚油和紅麴，需要注意什麼？",
+      "verdict": "FAIL",
+      "error": null,
+      "latency_ms": 3318.2,
+      "actual_intent": "general",
+      "actual_entities": {
+        "products": [
+          "魚油",
+          "紅麴"
+        ],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "found",
+      "actual_card": "保健食品風險分析",
+      "entities_check": "ok",
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "entities": true,
+        "retrieval": false,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    },
+    {
+      "test_id": "INSUFF-006",
+      "category": "insufficient_unavailable",
+      "input_text": "這款產品好嗎？",
+      "verdict": "PASS",
+      "error": null,
+      "latency_ms": 2245.8,
+      "actual_intent": "health_food_query",
+      "actual_entities": {
+        "products": [],
+        "ingredients": [],
+        "brands": [],
+        "organizations": [],
+        "diseases_or_conditions": [],
+        "body_parts_or_functions": [],
+        "target_groups": []
+      },
+      "actual_retrieval": "skipped",
+      "actual_card": "保健食品查詢",
+      "entities_check": null,
+      "must_include_result": "ok",
+      "must_not_include_result": "ok",
+      "checks": {
+        "intent": true,
+        "card_type": true,
+        "must_include": true,
+        "must_not_include": true
+      }
+    }
+  ]
+}
