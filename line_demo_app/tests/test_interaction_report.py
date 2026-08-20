@@ -71,7 +71,7 @@ def test_dual_match_evidence_is_shown_when_object_matches():
     assert report["has_warnings"] is True
     assert len(report["interaction_warnings"]) == 1
     assert report["interaction_warnings"][0]["object"] == "抗凝血劑"
-    assert "偵測到可能的交互作用" in report["conclusion_text"]
+    assert "不建議直接一起使用" in report["conclusion_text"]
 
 
 def test_no_evidence_at_all_shows_required_fallback_message():

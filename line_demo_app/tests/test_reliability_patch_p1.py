@@ -126,7 +126,7 @@ def test_product_name_as_products_fallback_candidate_does_not_fabricate_effect(m
     report = generate_effect_report(pipeline_result)
     assert report["effect_status"] == "not_found"
     assert report["effects"] == []
-    assert "尚未找到足夠" in report["conclusion_text"]
+    assert "尚未收錄足夠" in report["conclusion_text"]
 
 
 # ---------------------------------------------------------------------------

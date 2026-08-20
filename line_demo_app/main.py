@@ -1,5 +1,6 @@
 import sys
 import traceback
+import uuid
 from datetime import datetime
 
 # Windows 主控台常用 cp950（Big5）編碼，但 OCR／GPT 辨識出的文字可能包含 Big5 沒有的字元
@@ -31,6 +32,14 @@ from report_agent import (
     build_ingredient_risk_view,
     has_sufficient_ingredient_data,
     build_official_provenance_lines,
+    resolve_ingredient_evidence,
+    build_full_label_view,
+    build_interaction_detail_view,
+    build_url_detailed_analysis_view,
+    extract_label_information_and_entities,
+    extract_claims_and_evidence_mentions,
+    extract_page_context_claims_and_evidence,
+    build_url_product_data_view,
 )
 from templates import (
     build_risk_report_flex,
@@ -47,6 +56,11 @@ from templates import (
     build_profile_delete_confirm_flex,
     build_ingredient_risk_flex,
     build_insufficient_info_flex,
+    build_speech_candidate_confirmation_flex,
+    build_full_label_flex,
+    build_interaction_detail_flex,
+    build_url_detailed_analysis_flex,
+    build_url_product_data_flex,
 )
 import analysis_context
 
@@ -70,6 +84,7 @@ try:
         run_product_retrieval,
         run_exact_product_ingredient_enrichment,
         run_ingredient_effect_retrieval,
+        run_registration_candidate_suggestion,
     )
     import user_profile_repository as profile_repo
     from profile_input_parser import parse_profile_list_input
@@ -94,6 +109,7 @@ except ImportError:
         run_product_retrieval,
         run_exact_product_ingredient_enrichment,
         run_ingredient_effect_retrieval,
+        run_registration_candidate_suggestion,
     )
     from . import user_profile_repository as profile_repo
     from .profile_input_parser import parse_profile_list_input
@@ -139,6 +155,17 @@ WAITING_MESSAGES = {
 # 直接沿用上一次查詢快取的 pipeline_result，答非所問。
 PENDING_DISAMBIGUATION: dict[str, dict] = {}
 DISAMBIGUATION_TTL_SECONDS = 5 * 60
+
+# Answer-First, Compact UX Patch Task L：語音 registration_query STT 誤聽
+# 候選建議，使用者必須明確點擊「是，查這個」才會把候選當成正式結果，
+# 在那之前只是「建議」，不得自動套用；獨立於 PENDING_DISAMBIGUATION（那個
+# 是文字回覆比對候選清單，這裡是 postback 按鈕確認單一候選）與
+# analysis_context（那個是 Product Verification 卡的延伸查詢，schema 不同，
+# 本輪不修改 analysis_context.py），各自獨立、互不影響。
+PENDING_SPEECH_CANDIDATES: dict[str, dict] = {}
+SPEECH_CANDIDATE_TTL_SECONDS = 5 * 60
+SPEECH_CANDIDATE_ACTIONS = {"confirm_speech_candidate", "decline_speech_candidate"}
+SPEECH_CANDIDATE_EXPIRED_MESSAGE = "這則建議已失效，請重新用語音或文字查詢一次。"
 
 
 # ---------------------------------------------------------------------------
@@ -901,6 +928,14 @@ def _attach_registration_tfda_verification(pipeline_result: dict) -> None:
 # 本身已經內嵌查證結果，不需要另外的延伸查詢按鈕。
 PRODUCT_VERIFICATION_INTENTS = {"product_query", "health_food_query", "registration_query"}
 
+# Professor Release A2 Task 9／10：這幾個 intent 服務 generate_demo_report()／
+# generate_safety_query_report()（見 REPORT_BUILDERS），input_type=="link" 時
+# 改用 templates.py 的 _build_url_claim_flex()（網頁內容查證主卡），需要另外
+# 建立 _create_url_claim_analysis_context()（見上方說明，身分要求比 Product
+# Verification 卡寬鬆）。只在 input_type=="link" 時套用，不影響文字／圖片／
+# 語音既有行為。
+URL_CLAIM_QUERY_INTENTS = {"general", "claim_analysis_query", "safety_query"}
+
 
 def _extract_verification_display_identity(intent: str, report: dict) -> tuple[str | None, str | None, bool]:
     """統一 product_query／health_food_query（generate_product_query_report）
@@ -941,6 +976,20 @@ def _build_verification_source_summary(pipeline_result: dict) -> list[str]:
     return build_official_provenance_lines(product) or []
 
 
+def _dedupe_evidence_list(items) -> list[str]:
+    """Task 6：Analysis Context 語意證據快照的共用正規化／去重，避免
+    label_information／entities 裡混雜非字串或空白值。
+    """
+    if not isinstance(items, list):
+        return []
+    seen: list[str] = []
+    for item in items:
+        text = str(item).strip() if item is not None else ""
+        if text and text not in seen:
+            seen.append(text)
+    return seen
+
+
 def _create_product_verification_analysis_context(
     pipeline_result: dict, report: dict, intent: str, user_id: str | None
 ) -> str | None:
@@ -957,7 +1006,17 @@ def _create_product_verification_analysis_context(
         return None
 
     product_name, brand_name, has_identity = _extract_verification_display_identity(intent, report)
-    if not has_identity:
+
+    # Professor Release A2 Task 6：語意萃取（OCR／Vision／頁面）辨識到的品牌／
+    # 產品名稱本身也算是一種身分證據，不是只有官方產品紀錄（has_identity）
+    # 才可以建立 Analysis Context——否則「查看成分風險」P1 BUG 的根因（見
+    # resolve_ingredient_evidence()）永遠沒有機會被觸發：DB not_found 時
+    # has_identity 可能仍為 True（label_info 有辨識到品牌／產品名稱），
+    # 但如果連這個都沒有，就真的沒有任何依據可以建立暫存資料。
+    label_info, entities = _extract_pipeline_identity_signals(pipeline_result)
+    semantic_product_name = label_info.get("product_name") or None
+    semantic_brand_name = label_info.get("brand_name") or None
+    if not has_identity and not (semantic_product_name or semantic_brand_name):
         return None
 
     product_stage = pipeline_result.get("product_retrieval_stage") or {}
@@ -965,6 +1024,14 @@ def _create_product_verification_analysis_context(
     if product_stage.get("status") == "found":
         product = product_stage.get("product") or {}
         verified_ingredients = [str(item) for item in (product.get("ingredients") or []) if item]
+
+    # Task 5／6：「查看成分風險」P1 BUG 修正——Product DB not_found 不代表
+    # 圖片／頁面上沒有成分資訊，這裡改用 5 層 fallback（見
+    # report_agent.resolve_ingredient_evidence()）取得這次真正可用的成分
+    # 證據，並記錄其來源（官方產品紀錄／圖片頁面辨識），讓「查看成分風險」
+    # postback 可以誠實區分兩者，不再因為資料庫查無此產品就整批丟棄已經
+    # 取得的 OCR／Vision／語意萃取證據。
+    ingredient_evidence, ingredient_evidence_source = resolve_ingredient_evidence(pipeline_result, report)
 
     # registration_query 本身不執行交互作用檢索（見 INTENTS_WITHOUT_INTERACTION_CHECK），
     # 這裡不額外重跑一次知識庫查詢，只在 pipeline_result 本身已經含有交互作用
@@ -980,15 +1047,159 @@ def _create_product_verification_analysis_context(
     except Exception as exc:
         print("建立成分風險延伸查詢暫存資料時發生錯誤：", type(exc).__name__)
 
+    # Task 6：Analysis Context 必須保留完整的語意萃取證據（不只存
+    # retrieved_product 衍生欄位），供「查看成分風險」與新增的「查看完整
+    # 標示」（view_full_label，Task 8）共用，同一份暫存資料不重複查詢／
+    # 重新萃取。TTL、owner 驗證、opaque analysis_id 完全不變（沿用
+    # analysis_context.create_analysis_context() 既有機制）。
     return analysis_context.create_analysis_context(
         owner_user_id=user_id,
         intent=intent,
-        brand_name=brand_name,
-        product_name=product_name,
+        brand_name=brand_name or semantic_brand_name,
+        product_name=product_name or semantic_product_name,
         verified_ingredients=verified_ingredients,
+        ingredient_evidence=ingredient_evidence,
+        ingredient_evidence_source=ingredient_evidence_source,
         risk_level=risk_level,
         interaction_warnings=interaction_warnings,
         source_summary=_build_verification_source_summary(pipeline_result),
+        semantic_product_name=semantic_product_name,
+        semantic_brand_name=semantic_brand_name,
+        label_ingredients=_dedupe_evidence_list(label_info.get("ingredients")),
+        label_active_ingredients=_dedupe_evidence_list(label_info.get("active_or_key_ingredients")),
+        label_warnings=_dedupe_evidence_list(label_info.get("warnings")),
+        label_allergen_info=_dedupe_evidence_list(label_info.get("allergen_info")),
+        label_usage=(label_info.get("usage") or None),
+        label_net_content=(label_info.get("net_content") or None),
+        entity_ingredients=_dedupe_evidence_list(entities.get("ingredients")),
+        input_type=pipeline_result.get("pipeline", {}).get("input_type"),
+    )
+
+
+def _create_url_claim_analysis_context(pipeline_result: dict, report: dict, user_id: str | None) -> str | None:
+    """Task 9／10／12：網頁內容查證主卡的「查看詳細分析」／「查看產品資料」／
+    「查看資料來源」延伸查詢。
+
+    與 _create_product_verification_analysis_context() 的差異：URL 主卡的
+    核心價值是「這個頁面有哪些宣稱需要查證」，不是「有沒有查到官方產品
+    紀錄」——即使完全沒有辨識到品牌／產品名稱，只要有擷取到宣稱內容
+    （main_claims），仍然要能建立暫存資料，讓「查看詳細分析」可用；反過來，
+    只有品牌／產品名稱、完全沒有宣稱內容時（例如純粹的產品介紹頁），也要
+    能建立，讓「查看產品資料」可用。因此這裡的建立條件是「有身分或有宣稱
+    任一即可」，比 Product Verification 卡（一定要有身分）更寬鬆。
+    """
+    if not user_id:
+        return None
+
+    product_identified = report.get("product_identified", False)
+    product_name = report.get("product_name") if product_identified else None
+    brand_name = report.get("brand_name") if product_identified else None
+    main_claims = [c for c in (report.get("main_claims") or []) if c]
+
+    label_info, entities = _extract_pipeline_identity_signals(pipeline_result)
+    semantic_product_name = label_info.get("product_name") or None
+    semantic_brand_name = label_info.get("brand_name") or None
+
+    has_identity = bool(product_name or brand_name or semantic_product_name or semantic_brand_name)
+    if not has_identity and not main_claims:
+        return None
+
+    ingredient_evidence, ingredient_evidence_source = resolve_ingredient_evidence(pipeline_result, report)
+
+    # Task 6：semantic_ingredients 是 label_information（active_or_key_ingredients／
+    # ingredients）＋entities.ingredients 的 union，供「查看產品資料」（Task 7）
+    # 顯示使用；semantic_usage／semantic_net_content／semantic_warnings 是
+    # ticket 指名要保存的欄位名稱，內容與既有 label_usage／label_net_content／
+    # label_warnings 相同，這裡並列保留兩組名稱以維持向後相容（既有欄位／
+    # 既有測試不變），不刪減既有欄位。
+    semantic_ingredients = _dedupe_evidence_list(
+        list(label_info.get("active_or_key_ingredients") or [])
+        + list(label_info.get("ingredients") or [])
+        + list(entities.get("ingredients") or [])
+    )
+    # A3.2 Task 11／12：claims／evidence_mentions 現在已經是 target-scoped
+    # （見 report_agent._normalize_combined_semantic_source() 的
+    # TARGET PRODUCT CLAIM SCOPE 過濾），另外用對稱的
+    # extract_page_context_claims_and_evidence() 取出「同一網頁其他區域」
+    # 的宣傳內容（page_context_claims／page_context_evidence_mentions），
+    # 供 Detailed Analysis 的 B 區塊使用；Risk Analysis／final_summary_input
+    # 完全不使用 page_context 內容。
+    claims, evidence_mentions = extract_claims_and_evidence_mentions(pipeline_result)
+    page_context_claims, page_context_evidence_mentions = extract_page_context_claims_and_evidence(pipeline_result)
+    product_stage = pipeline_result.get("product_retrieval_stage") or {}
+    official_record_found = product_stage.get("status") == "found"
+
+    return analysis_context.create_analysis_context(
+        owner_user_id=user_id,
+        intent="url_claim_query",
+        brand_name=brand_name or semantic_brand_name,
+        product_name=product_name or semantic_product_name,
+        official_record_found=official_record_found,
+        ingredient_evidence=ingredient_evidence,
+        ingredient_evidence_source=ingredient_evidence_source,
+        source_summary=_build_verification_source_summary(pipeline_result),
+        semantic_product_name=semantic_product_name,
+        semantic_brand_name=semantic_brand_name,
+        semantic_ingredients=semantic_ingredients,
+        semantic_usage=(label_info.get("usage") or None),
+        semantic_net_content=(label_info.get("net_content") or None),
+        semantic_warnings=_dedupe_evidence_list(label_info.get("warnings")),
+        claims=claims,
+        evidence_mentions=evidence_mentions,
+        target_claims=claims,
+        target_evidence_mentions=evidence_mentions,
+        page_context_claims=page_context_claims,
+        page_context_evidence_mentions=page_context_evidence_mentions,
+        label_ingredients=_dedupe_evidence_list(label_info.get("ingredients")),
+        label_active_ingredients=_dedupe_evidence_list(label_info.get("active_or_key_ingredients")),
+        label_warnings=_dedupe_evidence_list(label_info.get("warnings")),
+        label_allergen_info=_dedupe_evidence_list(label_info.get("allergen_info")),
+        label_usage=(label_info.get("usage") or None),
+        label_net_content=(label_info.get("net_content") or None),
+        entity_ingredients=_dedupe_evidence_list(entities.get("ingredients")),
+        input_type="link",
+        main_claims=main_claims,
+        other_claims=[c for c in (report.get("other_claims") or []) if c],
+        endorsement_claims=[c for c in (report.get("endorsement_claims") or []) if c],
+        risk_signals=[c for c in (report.get("risk_signals") or []) if c],
+        risk_reason=report.get("risk_reason"),
+        regulation_notice=report.get("regulation_notice"),
+    )
+
+
+# Professor Release A3 Task 10：「非官方核可之藥物交互作用資料庫」這句話
+# 容易讓人誤以為系統本來就宣稱是某種藥物交互作用資料庫（只是沒有官方核可），
+# 但實際上這是系統自己整理的交互作用資料，改成更準確、不誤導的措辭，並
+# 補一句「僅供參考，不代表官方醫療建議」；不改動 evidence／severity／
+# scoring，純文案調整。
+INTERACTION_SOURCE_SUMMARY = [
+    "本結果來自系統整理的交互作用資料，僅供參考，不代表官方醫療建議，如有疑慮請諮詢醫師或藥師。",
+]
+
+
+def _create_interaction_analysis_context(report: dict, user_id: str | None) -> str | None:
+    """Task 3：交互作用查詢主卡的「查看詳細原因」／「查看資料來源」延伸查詢。
+
+    interaction_query 的報告 shape（generate_interaction_report()）跟
+    Product Verification 卡完全不同（沒有 product_name／brand_name 這類
+    產品身分欄位，主體是成分／藥物配對），不套用
+    _extract_verification_display_identity() 的「需要產品身分」判斷，改成
+    只要這次真的有 interaction_warnings（已經雙重比對成分＋藥物／類別）就
+    建立暫存資料；沒有 user_id 或沒有 interaction_warnings 時直接跳過，
+    不顯示延伸查詢按鈕。沿用同一套 analysis_context.create_analysis_context()
+    （TTL／owner 驗證機制完全不變）。
+    """
+    if not user_id:
+        return None
+    interaction_warnings = report.get("interaction_warnings") or []
+    if not interaction_warnings:
+        return None
+    return analysis_context.create_analysis_context(
+        owner_user_id=user_id,
+        intent="interaction_query",
+        interaction_warnings=interaction_warnings,
+        knowledge_disclaimer=report.get("knowledge_disclaimer"),
+        source_summary=list(INTERACTION_SOURCE_SUMMARY),
     )
 
 
@@ -1001,6 +1212,24 @@ def _build_outgoing_message(pipeline_result: dict, intent: str, user_id: str | N
     """
     if is_pipeline_failed(pipeline_result):
         return ("text", build_failure_notice(pipeline_result))
+
+    # Professor Release A3.1 Task 11：不修改 intent taxonomy（classify_intent()
+    # 本身完全不變），但真實 E2E 發現純 URL 常常被分類成 product_query／
+    # health_food_query，若照舊套用產品查詢卡（build_product_query_flex），
+    # 第一張卡會變成「有沒有查到健康食品許可／登記」為主，跟這次 URL 真正
+    # 該優先回答的問題「這個網頁是否有需要留意／查證的地方」不一致。這裡
+    # 只在 input_type=="link" 時，把「呈現層」改用 URL-aware 的
+    # generate_demo_report()／build_risk_report_flex()（已經會依
+    # input_type=="link" 顯示網頁快速查證卡，見 templates.py
+    # _build_url_claim_flex()），intent 分類結果本身、TFDA／Neo4j／Supabase
+    # 查詢流程完全不受影響（product_retrieval_stage 沿用同一份）。
+    # registration_query 刻意不在此列——那是真的在問許可字號查證時才會被
+    # 分類到，維持既有的 TFDA 交叉核對呈現，不屬於本輪要修的「純 URL 預設
+    # 呈現」範圍。
+    if intent in {"product_query", "health_food_query"} and (
+        pipeline_result.get("pipeline") or {}
+    ).get("input_type") == "link":
+        intent = "general"
 
     if intent == "ingredient_query":
         _attach_similar_brand_candidates(pipeline_result)
@@ -1033,13 +1262,27 @@ def _build_outgoing_message(pipeline_result: dict, intent: str, user_id: str | N
         analysis_id = _create_product_verification_analysis_context(pipeline_result, report, intent, user_id)
         if analysis_id:
             report["analysis_id"] = analysis_id
+    elif intent == "interaction_query":
+        analysis_id = _create_interaction_analysis_context(report, user_id)
+        if analysis_id:
+            report["analysis_id"] = analysis_id
+    elif intent in URL_CLAIM_QUERY_INTENTS and report.get("input_type") == "link":
+        analysis_id = _create_url_claim_analysis_context(pipeline_result, report, user_id)
+        if analysis_id:
+            report["analysis_id"] = analysis_id
 
     flex_content = flex_fn(report)
     return ("flex", alt_text, flex_content)
 
 
-def _push_pipeline_report_with_intent(user_id: str | None, pipeline_result: dict, intent: str) -> None:
-    """背景分析完成後，把結果主動推播給使用者（等待訊息已用掉 reply_token，只能用 push）。"""
+def _push_pipeline_report_with_intent(
+    user_id: str | None, pipeline_result: dict, intent: str, allow_speech_candidate_recovery: bool = False
+) -> None:
+    """背景分析完成後，把結果主動推播給使用者（等待訊息已用掉 reply_token，只能用 push）。
+
+    allow_speech_candidate_recovery：只有語音輸入的呼叫端（_run_speech_analysis_and_push）
+    才會傳 True，見 Task L 的完整說明。
+    """
     if not user_id:
         print('無法取得 user_id，無法推播分析結果。')
         return
@@ -1047,6 +1290,17 @@ def _push_pipeline_report_with_intent(user_id: str | None, pipeline_result: dict
     # user_profile_context，以獨立欄位傳遞，不改寫 raw_text／OCR／STT 結果。
     pipeline_result["user_profile_context"] = _fetch_user_profile_context(user_id)
     message = _build_outgoing_message(pipeline_result, intent, user_id)
+
+    # Answer-First, Compact UX Patch Task L：只有語音輸入才會嘗試 STT 誤聽
+    # 候選建議，且只在既有 registration_query 查詢鏈（嚴格查詢＋完整品名
+    # fallback＋品牌 only 候選，都已經在上面 _build_outgoing_message() 內部
+    # 執行完畢）仍然完全查無資料時才會觸發；候選只是建議，使用者未確認前
+    # 不會取代這裡原本要顯示的內容以外的任何東西。
+    if allow_speech_candidate_recovery:
+        candidate_message = _maybe_build_speech_candidate_message(user_id, pipeline_result, intent)
+        if candidate_message is not None:
+            message = candidate_message
+
     if message[0] == "text":
         push_text(user_id, message[1])
     elif message[0] == "disambiguation":
@@ -1061,6 +1315,73 @@ def _push_pipeline_report_with_intent(user_id: str | None, pipeline_result: dict
     else:
         _, alt_text, flex_content = message
         push_flex(user_id, alt_text, flex_content)
+
+
+def _maybe_build_speech_candidate_message(user_id: str | None, pipeline_result: dict, intent: str) -> tuple | None:
+    """Task L：Voice registration STT recovery。
+
+    只有同時符合以下條件才會嘗試候選建議，其餘一律回傳 None（交由呼叫端
+    沿用 _build_outgoing_message() 原本算好的結果，不受影響）：
+    - intent 是 registration_query；
+    - input_type 是 speech；
+    - 既有查詢鏈（嚴格查詢＋完整品名 fallback＋品牌 only 候選，都已經在
+      _build_outgoing_message() 內部執行完畢）仍然完全查無資料
+      （product_retrieval_stage.status != "found"，且
+      registration_fallback_stage.match_kind 不是 "exact"／"ambiguous"）。
+
+    候選一律來自 run_registration_candidate_suggestion()（Neo4j 唯讀相似度
+    查詢，不使用 LLM 生成產品名）；找到夠像的候選時，只回傳一張「確認」卡，
+    使用者必須明確點擊「是，查這個」（見 _handle_postback_event() 的
+    confirm_speech_candidate 分支）才會把候選當成正式查詢結果，在那之前
+    這裡回傳的內容不會被當成正式的 registration_query 結果。
+    """
+    if intent != "registration_query":
+        return None
+    pipeline = pipeline_result.get("pipeline")
+    if not isinstance(pipeline, dict) or pipeline.get("input_type") != "speech":
+        return None
+
+    product_stage = pipeline_result.get("product_retrieval_stage") or {}
+    if product_stage.get("status") == "found":
+        return None
+    fallback_stage = pipeline_result.get("registration_fallback_stage") or {}
+    if fallback_stage.get("match_kind") in ("exact", "ambiguous"):
+        return None
+
+    heard_name = derive_registration_fallback_product_query(pipeline_result)
+    if not heard_name:
+        return None
+
+    try:
+        result = run_registration_candidate_suggestion(heard_name)
+    except Exception as exc:
+        print("語音候選建議查詢失敗：", exc)
+        traceback.print_exc()
+        return None
+
+    if result.get("status") != "found" or not result.get("candidate"):
+        return (
+            "text",
+            f"我聽到的名稱是「{heard_name}」，目前沒有找到相符資料。"
+            "可能是語音辨識有誤，可以再說一次產品名稱。",
+        )
+
+    candidate = result["candidate"]
+    candidate_name = candidate.get("matched_product_name") or candidate.get("product_name")
+    if not candidate_name:
+        return None
+    if not user_id:
+        return None  # 沒有 user_id 無法安全建立待確認狀態，不猜測、不硬送候選。
+
+    token = uuid.uuid4().hex
+    PENDING_SPEECH_CANDIDATES[token] = {
+        "owner_user_id": user_id,
+        "candidate": candidate,
+        "heard_name": heard_name,
+        "created_at": datetime.now(),
+    }
+    flex_content = build_speech_candidate_confirmation_flex(heard_name, candidate_name, token)
+    return ("flex", "產品名稱確認", flex_content)
 
 
 def _run_disambiguated_report_and_push(user_id: str, chosen_product: str, pending: dict) -> None:
@@ -1085,6 +1406,217 @@ def _run_disambiguated_report_and_push(user_id: str, chosen_product: str, pendin
         push_text(user_id, ERROR_REPLY_TEXT)
 
 
+# ---------------------------------------------------------------------------
+# Multimodal Routing Parity Patch
+#
+# 背景：唯讀稽核發現 Image／Voice／URL 三條 flow 過去都固定把 intent 寫死
+# 成 "general"，導致語音「魚油有什麼作用？」不會像文字輸入一樣進
+# effect_query／interaction_query／registration_query／claim_analysis_query，
+# 圖片與純網址也一律套用同一張「保健食品風險分析」卡。這裡只補齊「用既有
+# classify_intent() 或既有語意萃取結果做合理 routing」，不新增平行的意圖
+# 分類邏輯，也不改變 classify_intent() 本身或任何一種意圖各自的處理流程。
+# ---------------------------------------------------------------------------
+
+
+def _extract_pipeline_analysis_text(pipeline_result: dict) -> str:
+    """讀取 tool_stage.analysis_text（OCR／STT／網頁擷取後的純文字，
+    research_pipeline/src/result_formatter.py 統一 schema，所有 input_type
+    都會填這個欄位）。這是唯一「跨 input_type 都存在的文字內容」欄位——
+    original_input 對 image／speech／link 這三種 input_type 分別只有
+    image_path／audio_path／url，沒有文字可用，只有 tool_stage.analysis_text
+    才是真正可以拿去 classify_intent() 或做 routing 判斷的內容。
+    """
+    analysis_text = (pipeline_result.get("tool_stage") or {}).get("analysis_text")
+    return analysis_text.strip() if isinstance(analysis_text, str) else ""
+
+
+def _resolve_speech_intent(pipeline_result: dict) -> str:
+    """Task A：Speech 必須與 Text intent parity。
+
+    直接把既有的 STT transcript（tool_stage.analysis_text）丟給既有
+    classify_intent()——與文字輸入完全共用同一套分類器，不另外複製一套
+    speech 專用的意圖判斷規則。沒有轉出任何文字時（STT 失敗或空白），
+    安全降級為 "general"（既有 fallback 行為，不得假造 transcript）。
+    """
+    transcript = _extract_pipeline_analysis_text(pipeline_result)
+    if not transcript:
+        return "general"
+    return classify_intent(transcript)
+
+
+def _extract_pipeline_identity_signals(pipeline_result: dict) -> tuple[dict, dict]:
+    """讀取這次語意萃取結果的 label_information／entities，供 Image／Link
+    的保守 routing 判斷、Analysis Context 建立使用（純讀取，沿用既有欄位，
+    不重新萃取）。
+
+    Professor Release A3 Task 2：改用 report_agent.py 的共用入口
+    extract_label_information_and_entities()（原本這裡是自行重複一份幾乎
+    一樣的邏輯，但沒有套用 URL 多來源列表 normalize，見
+    report_agent._normalize_combined_semantic_source() 的完整說明——這是
+    「Product Retrieval 已經正確查到大研生醫／視易適葉黃素，但 Analysis
+    Context／routing 判斷卻讀不到語意身分」的第二個根因），不再自行重複
+    判斷 combined_semantic_result 的形狀。
+    """
+    return extract_label_information_and_entities(pipeline_result)
+
+
+def _has_reasonable_product_identity(label_info: dict, entities: dict) -> bool:
+    if label_info.get("brand_name") or label_info.get("product_name"):
+        return True
+    for key in ("products", "brands"):
+        values = entities.get(key)
+        if isinstance(values, list) and any(isinstance(v, str) and v.strip() for v in values):
+            return True
+    return False
+
+
+def _has_reasonable_ingredient_identity(label_info: dict, entities: dict) -> bool:
+    values = entities.get("ingredients")
+    if isinstance(values, list) and any(isinstance(v, str) and v.strip() for v in values):
+        return True
+    active_ingredients = label_info.get("active_or_key_ingredients")
+    if isinstance(active_ingredients, list) and any(
+        isinstance(v, str) and v.strip() for v in active_ingredients
+    ):
+        return True
+    return False
+
+
+def _has_supplement_signal(pipeline_result: dict) -> bool:
+    """Task J：判斷這次語意萃取結果有沒有『保健食品』常見的結構性訊號
+    （警語、用法用量、主要機能成分、任何宣稱），純粹依標示內容本身的欄位
+    有沒有值判斷，不 hardcode 任何特定品牌／品項名稱（例如不判斷文字裡有
+    沒有出現「咖啡」「UCC」），也不因為包裝上有「日本銷售第一」這類單純
+    行銷宣傳字句，就誤判為保健食品訊號——這裡只看『警語／用法用量／主要
+    機能成分』這些保健食品標示常見、一般食品包裝通常沒有的欄位。
+    """
+    combined_semantic = pipeline_result.get("combined_semantic_result")
+    semantic_source = combined_semantic or (
+        pipeline_result.get("semantic_extraction_stage", {})
+        .get("semantic_result", {})
+        .get("extracted_information", {})
+    )
+    if not isinstance(semantic_source, dict):
+        return False
+    label_info = semantic_source.get("label_information")
+    label_info = label_info if isinstance(label_info, dict) else {}
+    if label_info.get("warnings"):
+        return True
+    if label_info.get("usage"):
+        return True
+    if label_info.get("active_or_key_ingredients"):
+        return True
+    return False
+
+
+def _build_image_ordinary_food_notice(pipeline_result: dict) -> str | None:
+    """Task J：Image-only Conservative Handling。
+
+    真實案例：UCC 職人咖啡（OCR 正確辨識出品牌／品名／「咖啡豆」），
+    Product／SupplementProduct 官方資料庫查無資料，但系統過去仍會落入
+    一般保健食品風險分析（generate_demo_report），可能因包裝上的行銷字句
+    被誤判成中風險。這裡在「只有圖片、辨識到一般產品身分、官方資料庫查無、
+    且標示內容本身完全沒有保健食品訊號」時，直接回傳精簡辨識文字取代整張
+    保健食品風險分析卡；只要有任何保健食品訊號（警語／用法用量／主要機能
+    成分，見 _has_supplement_signal()），或本來就查得到官方資料，都不會
+    走到這裡，讓既有流程（product_query／registration_query 依既有規則
+    處理）正常進行。
+    """
+    pipeline = pipeline_result.get("pipeline")
+    input_type = pipeline.get("input_type") if isinstance(pipeline, dict) else None
+    if input_type != "image":
+        return None
+
+    label_info, entities = _extract_pipeline_identity_signals(pipeline_result)
+    if not _has_reasonable_product_identity(label_info, entities):
+        return None
+
+    product_stage = pipeline_result.get("product_retrieval_stage") or {}
+    if product_stage.get("status") == "found":
+        return None
+
+    if _has_supplement_signal(pipeline_result):
+        return None
+
+    brand = label_info.get("brand_name") or next(
+        (item for item in (entities.get("brands") or []) if isinstance(item, str) and item.strip()), None
+    )
+    product = label_info.get("product_name") or next(
+        (item for item in (entities.get("products") or []) if isinstance(item, str) and item.strip()), None
+    )
+    display_name = " ".join(part for part in (brand, product) if part).strip() or "這項產品"
+
+    return (
+        f"已辨識到：{display_name}\n"
+        "目前沒有足夠資訊判定這是本系統可直接查證的保健食品產品。\n"
+        "如果您想查它和某個保健品能不能一起使用，可以再告訴我保健品名稱。"
+    )
+
+
+def _resolve_image_intent(pipeline_result: dict) -> str:
+    """Task B：Image routing 的最小安全改善。
+
+    圖片沒有像語音一樣天然存在「使用者問句」，不得把 OCR 全文直接當成
+    intent 分類輸入（那會把包裝上的成分表、警語等大段文字都塞進
+    classify_intent()，產生不可預期的分類結果）。
+
+    Priority 1：若這次事件本身附帶使用者文字／caption／追問（目前 LINE
+    webhook 尚未提供這個管道，這裡先做欄位存在性檢查，未來若有這個欄位
+    可以直接生效，不需要再改這裡），優先用該文字走既有 classify_intent()。
+
+    Priority 2：只有圖片、沒有使用者問句時，依既有語意萃取結果保守 routing：
+    - 明確辨識出產品名稱／品牌（label_information.brand_name／
+      product_name，或 entities.products／brands）：product_query（既有
+      「產品／保健食品查詢」卡，不是 registration_query——查證合法性
+      需要使用者明確的查證意圖，不能只因為圖片裡有產品名稱就自動宣稱
+      使用者要查是否合法）。
+    - 沒有產品身分，但有 entities.ingredients／
+      label_information.active_or_key_ingredients（例如只拍到成分表）：
+      ingredient_query。
+    - 兩者都沒有：general（沿用既有預設，等同「資訊不足」）。
+    """
+    accompanying_text = pipeline_result.get("accompanying_user_text")
+    if isinstance(accompanying_text, str) and accompanying_text.strip():
+        return classify_intent(accompanying_text.strip())
+
+    label_info, entities = _extract_pipeline_identity_signals(pipeline_result)
+    if _has_reasonable_product_identity(label_info, entities):
+        return "product_query"
+    if _has_reasonable_ingredient_identity(label_info, entities):
+        return "ingredient_query"
+    return "general"
+
+
+def _resolve_link_intent(pipeline_result: dict) -> str:
+    """Task C：URL routing。
+
+    使用者「文字＋URL 一起輸入」的情境（例如「這個網站說三天就能降血壓，
+    是真的嗎？ https://...」）目前本來就不會走到這裡：
+    input_router.detect_text_input_type() 只有整段輸入本身就是單一網址時
+    才判成 "link"，混合文字＋網址會判成 "text"，交由既有
+    _run_text_analysis_and_push() 用完整文字 classify_intent()（已經正確
+    運作，不需要修改）。這裡只處理「純網址」的情境。
+
+    純網址時，依既有語意萃取結果（Link Tool 擷取到的頁面內容分析出的
+    label_information／entities）保守 routing：
+    - 明確是產品頁（辨識出品牌／產品名稱）：product_query。
+    - 頁面內容本身可以用既有 classify_intent() 判斷出 claim_analysis_query
+      關鍵字訊號（例如「降血壓」「清血管」「名醫推薦」等既有詞彙，見
+      intent_classifier.py，這裡不新增關鍵字）：claim_analysis_query。
+    - 其餘（一般文章、資訊不足）：general。
+    """
+    label_info, entities = _extract_pipeline_identity_signals(pipeline_result)
+
+    page_text = _extract_pipeline_analysis_text(pipeline_result)
+    if page_text and classify_intent(page_text) == "claim_analysis_query":
+        return "claim_analysis_query"
+
+    if _has_reasonable_product_identity(label_info, entities):
+        return "product_query"
+
+    return "general"
+
+
 def _run_image_analysis_and_push(user_id: str | None, message_id: str) -> None:
     """背景工作：下載使用者傳送的照片、跑完整分析流程，最後推播結果。"""
     try:
@@ -1093,7 +1625,15 @@ def _run_image_analysis_and_push(user_id: str | None, message_id: str) -> None:
         saved_image_path = download_line_message_content(message_id, image_path)
 
         pipeline_result = analyze_user_image(str(saved_image_path))
-        _push_pipeline_report_with_intent(user_id, pipeline_result, "general")
+
+        ordinary_food_notice = _build_image_ordinary_food_notice(pipeline_result)
+        if ordinary_food_notice:
+            if user_id:
+                push_text(user_id, ordinary_food_notice)
+            return
+
+        intent = _resolve_image_intent(pipeline_result)
+        _push_pipeline_report_with_intent(user_id, pipeline_result, intent)
     except Exception as exc:
         print('圖片分析時發生錯誤：', exc)
         traceback.print_exc()
@@ -1109,7 +1649,8 @@ def _run_speech_analysis_and_push(user_id: str | None, message_id: str) -> None:
         saved_audio_path = download_line_message_content(message_id, audio_path)
 
         pipeline_result = analyze_user_speech(str(saved_audio_path))
-        _push_pipeline_report_with_intent(user_id, pipeline_result, "general")
+        intent = _resolve_speech_intent(pipeline_result)
+        _push_pipeline_report_with_intent(user_id, pipeline_result, intent, allow_speech_candidate_recovery=True)
     except Exception as exc:
         print('語音分析時發生錯誤：', exc)
         traceback.print_exc()
@@ -1120,11 +1661,14 @@ def _run_speech_analysis_and_push(user_id: str | None, message_id: str) -> None:
 def _run_link_analysis_and_push(user_id: str | None, user_text: str) -> None:
     """背景工作：擷取網址內容、跑完整分析流程，最後推播結果。
 
-    網址一律走預設的風險分析卡片，不做關鍵字意圖判斷（與 local_test.py 的行為一致）。
+    Multimodal Routing Parity Patch Task C：純網址依既有語意萃取結果保守
+    routing（見 _resolve_link_intent()），不再固定套用 general；文字＋網址
+    混合輸入本來就不會走到這個函式（見 _resolve_link_intent() 說明）。
     """
     try:
         pipeline_result = analyze_user_text_or_link(user_text)
-        _push_pipeline_report_with_intent(user_id, pipeline_result, "general")
+        intent = _resolve_link_intent(pipeline_result)
+        _push_pipeline_report_with_intent(user_id, pipeline_result, intent)
     except Exception as exc:
         print('網址分析時發生錯誤：', exc)
         traceback.print_exc()
@@ -1218,7 +1762,14 @@ ANALYSIS_EXPIRED_MESSAGE = "此分析已失效，請重新查詢產品。"
 # （見 Product Verification Presentation Cleanup Task D）。
 NO_VERIFIED_PRODUCT_SOURCE_MESSAGE = "本次尚未取得可驗證的產品資料來源。"
 
-INGREDIENT_RISK_EXTENSION_ACTIONS = {"analyze_ingredient_risk", "view_sources"}
+INGREDIENT_RISK_EXTENSION_ACTIONS = {
+    "analyze_ingredient_risk",
+    "view_sources",
+    "view_full_label",
+    "view_interaction_detail",
+    "view_detailed_analysis",
+    "view_product_data",
+}
 
 
 def _handle_analysis_extension_postback(
@@ -1268,6 +1819,92 @@ def _handle_analysis_extension_postback(
             reply_text(reply_token, "資料來源：\n" + "\n".join(sources))
         else:
             reply_text(reply_token, NO_VERIFIED_PRODUCT_SOURCE_MESSAGE)
+    elif action == "view_full_label":
+        # Task 8：完全沿用 Analysis Context 裡已經存好的語意萃取快照
+        # （見 _create_product_verification_analysis_context() 的
+        # label_ingredients／label_warnings／...等欄位），不重新查詢／
+        # 重新萃取，也不需要使用者重新輸入。
+        label_view = build_full_label_view(context)
+        flex_content = build_full_label_flex(label_view)
+        reply_flex(reply_token, "完整標示資訊", flex_content)
+    elif action == "view_interaction_detail":
+        # Task 3／12：完全沿用建立 Analysis Context 當時已經算好的
+        # interaction_warnings，不重新查詢知識庫、不重新計分。
+        detail_view = build_interaction_detail_view(context)
+        flex_content = build_interaction_detail_flex(detail_view)
+        reply_flex(reply_token, "交互作用詳細原因", flex_content)
+    elif action == "view_detailed_analysis":
+        # Task 12：完全沿用建立 Analysis Context 當時已經算好的
+        # main_claims／other_claims／endorsement_claims／risk_signals，
+        # 不重新分析、不重新判定風險層級。
+        url_detail_view = build_url_detailed_analysis_view(context)
+        flex_content = build_url_detailed_analysis_flex(url_detail_view)
+        reply_flex(reply_token, "網頁內容詳細分析", flex_content)
+    elif action == "view_product_data":
+        # Task 7：URL 主卡專屬「查看產品資料」，與 view_full_label（Image
+        # 主卡「查看完整標示」）分開，完全沿用 Analysis Context 已存的
+        # semantic_ingredients／semantic_usage／semantic_net_content／
+        # official_record_found，不重新查詢或萃取，也不把網頁內容顯示成
+        # 官方查證結果。
+        product_data_view = build_url_product_data_view(context)
+        flex_content = build_url_product_data_flex(product_data_view)
+        reply_flex(reply_token, "產品資料", flex_content)
+
+
+def _handle_speech_candidate_postback(action: str, token: str, user_id: str | None, reply_token: str | None) -> None:
+    """Task L：語音 registration_query STT 誤聽候選確認。
+
+    使用者點擊「是，查這個」才會把候選當成正式查詢結果重新產生登記查詢卡
+    （沿用既有 generate_registration_report()／build_registration_flex()／
+    _attach_registration_tfda_verification()，不新增另一套判斷邏輯）；點擊
+    「重新說一次」只是清掉待確認狀態，請使用者重新輸入，不做任何查詢。
+    找不到／過期／不是原本的 LINE user，一律顯示同一句「已失效」，不區分
+    原因（與既有 Analysis Context 的 ANALYSIS_EXPIRED_MESSAGE 同樣的理由）。
+    """
+    if not reply_token:
+        return
+
+    pending = PENDING_SPEECH_CANDIDATES.get(token)
+    if pending is not None:
+        age_seconds = (datetime.now() - pending["created_at"]).total_seconds()
+        if age_seconds > SPEECH_CANDIDATE_TTL_SECONDS or pending.get("owner_user_id") != user_id:
+            pending = None
+
+    if pending is None:
+        reply_text(reply_token, SPEECH_CANDIDATE_EXPIRED_MESSAGE)
+        return
+
+    PENDING_SPEECH_CANDIDATES.pop(token, None)
+
+    if action == "decline_speech_candidate":
+        reply_text(reply_token, "好的，麻煩您再說一次完整的產品名稱。")
+        return
+
+    # action == "confirm_speech_candidate"
+    candidate = pending["candidate"]
+    heard_name = pending.get("heard_name") or ""
+    source = "neo4j_product" if candidate.get("record_type") == "health_food_permit" else "neo4j_supplement_product"
+    confirmed_pipeline_result = {
+        "original_input": {"text": heard_name},
+        "combined_semantic_result": {"entities": {}, "label_information": {}, "claims": []},
+        "product_retrieval_stage": {
+            "status": "found",
+            "source": source,
+            "product": candidate,
+            "candidates": [candidate],
+            "query": {"brand_name": None, "product_name": heard_name},
+            "attempted_sources": [source],
+        },
+    }
+    try:
+        _attach_registration_tfda_verification(confirmed_pipeline_result)
+        report = generate_registration_report(confirmed_pipeline_result)
+        flex_content = build_registration_flex(report)
+        reply_flex(reply_token, "登記查詢", flex_content)
+    except Exception as exc:
+        print("套用語音候選確認結果時發生錯誤：", exc)
+        traceback.print_exc()
+        reply_text(reply_token, ERROR_REPLY_TEXT)
 
 
 def _handle_postback_event(event, background_tasks: BackgroundTasks) -> None:
@@ -1294,6 +1931,19 @@ def _handle_postback_event(event, background_tasks: BackgroundTasks) -> None:
             _handle_analysis_extension_postback(params['action'], params['analysis_id'], user_id, reply_token)
         except Exception as exc:
             print('處理延伸查詢 postback 時發生錯誤：', exc)
+            traceback.print_exc()
+            if reply_token:
+                try:
+                    reply_text(reply_token, ERROR_REPLY_TEXT)
+                except Exception:
+                    pass
+        return
+
+    if params.get('action') in SPEECH_CANDIDATE_ACTIONS and params.get('token'):
+        try:
+            _handle_speech_candidate_postback(params['action'], params['token'], user_id, reply_token)
+        except Exception as exc:
+            print('處理語音候選確認 postback 時發生錯誤：', exc)
             traceback.print_exc()
             if reply_token:
                 try:

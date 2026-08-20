@@ -56,6 +56,27 @@ def _first_reasonable_product_entity(entities: dict) -> str | None:
     return None
 
 
+def _first_reasonable_brand_entity(entities: dict) -> str | None:
+    """entities.brands 中第一個可合理作為品牌查詢目標的項目。
+
+    Professor Release A2 Task 11：URL identity 真正修到底——根因之一是
+    extract_brand_and_product() 先前只有 product_name 有 entities fallback，
+    brand_name 完全沒有（見下方呼叫端），導致「網頁擷取結果只把品牌名稱
+    放進 entities.brands、label_information.brand_name 是 None」的情況下，
+    product_retrieval_stage 實際查詢時 brand_name 永遠是 None，即使
+    entities 已經辨識到品牌，也完全不會拿去嘗試查詢資料庫。這裡補上與
+    product_name 對稱的 fallback，純粹是欄位優先權邏輯，不影響已有
+    label_information.brand_name 的既有行為。
+    """
+    brands = entities.get("brands")
+    if not isinstance(brands, list):
+        return None
+    for item in brands:
+        if isinstance(item, str) and item.strip():
+            return item.strip()
+    return None
+
+
 def extract_brand_and_product(semantic_result: dict, combined_semantic_result: dict | None) -> tuple[str | None, str | None]:
     """依優先使用合併後（圖文合併）語意結果，取出品牌與產品名稱，供 Retriever 查詢使用。
 
@@ -75,6 +96,13 @@ def extract_brand_and_product(semantic_result: dict, combined_semantic_result: d
     label_info = _label_information_from_source(source)
     brand_name = label_info.get("brand_name") or None
     product_name = label_info.get("product_name") or None
+
+    # Task 11：brand_name 補上與 product_name 對稱的 entities fallback（見
+    # _first_reasonable_brand_entity() 說明），避免 label_information 沒有
+    # 品牌時，即使 entities.brands 已經辨識到品牌，也完全不會拿去查詢資料庫。
+    if not brand_name:
+        entities = _entities_from_source(source)
+        brand_name = _first_reasonable_brand_entity(entities)
 
     if not product_name:
         entities = _entities_from_source(source)
@@ -149,6 +177,15 @@ def run_ingredient_effect_retrieval(ingredient_name: str | None) -> dict:
     module = load_tool_module("knowledge_retrieval")
     retrieve_ingredient_effects = getattr(module, "retrieve_ingredient_effects")
     return retrieve_ingredient_effects(ingredient_name=ingredient_name)
+
+
+def run_registration_candidate_suggestion(heard_name: str | None) -> dict:
+    """Answer-First, Compact UX Patch Task L：語音 registration_query STT
+    誤聽候選建議，見 knowledge_retrieval_service.suggest_registration_candidate()。
+    """
+    module = load_tool_module("knowledge_retrieval")
+    suggest_registration_candidate = getattr(module, "suggest_registration_candidate")
+    return suggest_registration_candidate(heard_name=heard_name)
 
 
 def run_profile_relevant_interaction_lookup(subjects: list[str], profile_items: list[str]) -> list[dict]:

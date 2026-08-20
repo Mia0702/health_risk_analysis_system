@@ -14,11 +14,19 @@ INPUT_TYPE_LABELS = {
     "unknown": "未知輸入類型",
 }
 
+# A2 — True Compact UX audit 發現：上一輪只改了 report_agent.py 內部用的
+# user-facing severity 字樣，這份 templates.py 自己的 SEVERITY_LABELS（供
+# _build_interaction_section()／_effect_caution_section() 這兩個 templates.py
+# 本地函式使用，與 report_agent.py 同名函式是兩個不同函式）沒有一起改，
+# 導致真實 LINE 的 interaction_query 卡片（build_interaction_flex() 在
+# report 沒有 interaction_section 欄位時會 fallback 用到這裡，見下方
+# _build_interaction_section() 的說明）仍然顯示「嚴重程度：高」。這裡才是
+# 真正外露給使用者看的欄位，backend severity（high/medium/low）完全不變。
 SEVERITY_LABELS = {
-    "high": "高",
-    "medium": "中",
-    "low": "低",
-    "unknown": "未知",
+    "high": "需特別留意",
+    "medium": "建議留意",
+    "low": "一般注意",
+    "unknown": "建議留意",
 }
 
 # ---------------------------------------------------------------------------
@@ -220,7 +228,9 @@ def _build_summary_intro(
     conclusion_emoji = report.get("conclusion_emoji") or "⚪"
     conclusion_text = report.get("conclusion_text") or "本次分析未能得出明確結論。"
     ai_summary = report.get("ai_summary") or "本次分析未能整理出明確的摘要說明，建議提供更完整的內容再查詢一次。"
-    key_points = _limited_items(report.get("key_points", []), 5, "本次分析未能整理出明確的重點。")
+    # Answer-First, Compact UX Patch Task D／G：主卡「本次重點」最多 3 點，
+    # 完整清單仍保留在 report["key_points"]／backend，不從資料裡刪除。
+    key_points = _limited_items(report.get("key_points", []), 3, "本次分析未能整理出明確的重點。")
     recommendations = _limited_items(report.get("recommendations", []), 3, "本分析結果僅供參考，請自行留意產品標示與相關警語。")
 
     conclusion_contents = [
@@ -306,14 +316,17 @@ def _build_scam_warning_flex(report: dict) -> dict:
     accent_color = _SCAM_RISK_ACCENT_COLORS.get(risk_level, _SCAM_RISK_ACCENT_COLORS["unknown"])
     scam_risk_badge = report.get("scam_risk_badge") or "⚪ 資訊不足，建議提供更完整內容以利判斷"
 
+    # Answer-First, Compact UX Patch Task D／G：主卡最多顯示 Top 3 可疑訊號，
+    # 完整清單仍保留在 report["scam_suspicious_claims"]／["scam_sales_tactics"]
+    # （backend／Analysis Context），不從資料裡刪除，只是主卡不一次全部顯示。
     suspicious_claims = _limited_items(
         [f"{item.get('text', '')}\n　→ {item.get('note', '')}" for item in report.get("scam_suspicious_claims", [])],
-        6,
+        3,
         "本次輸入內容中未偵測到明確的療效／醫療相關宣稱字詞。",
     )
     sales_tactics = _limited_items(
         [f"{item.get('text', '')}\n　→ {item.get('note', '')}" for item in report.get("scam_sales_tactics", [])],
-        6,
+        3,
         "本次輸入內容中未偵測到明確的銷售話術字詞。",
     )
 
@@ -428,6 +441,9 @@ def build_ingredient_risk_flex(risk_view: dict) -> dict:
     )
     recommendation = risk_view.get("recommendation") or "如有疑慮，請諮詢醫師或藥師，不要僅依本結果自行判斷。"
     sources = _limited_items(risk_view.get("sources", []), 4, "產品資料庫")
+    # Task 5：圖片／頁面辨識出的成分 ≠ 官方產品紀錄，這裡明確標示證據來源，
+    # 不讓使用者誤以為每一筆都已經過官方資料驗證。
+    evidence_note = risk_view.get("evidence_note")
 
     body_contents = [
         {
@@ -441,6 +457,12 @@ def build_ingredient_risk_flex(risk_view: dict) -> dict:
         },
         {"type": "separator", "color": "#E0E0E0"},
         _section("需注意成分", ingredients_to_watch, accent_color, item_size="md"),
+    ]
+    if evidence_note:
+        body_contents.append(
+            {"type": "text", "text": _limit_text(evidence_note, 100), "wrap": True, "size": "xs", "color": "#8A5A00"}
+        )
+    body_contents.extend([
         {"type": "separator", "color": "#E0E0E0"},
         _section("原因", reasons, TEXT_SECONDARY_COLOR, item_size="md"),
         {"type": "separator", "color": "#E0E0E0"},
@@ -463,12 +485,140 @@ def build_ingredient_risk_flex(risk_view: dict) -> dict:
                 {"type": "text", "text": "、".join(sources), "wrap": True, "size": "xs", "color": TEXT_SECONDARY_COLOR},
             ],
         },
-    ]
+    ])
 
     return _build_bubble(
         header_title="成分風險摘要",
         header_subtitle=risk_label,
         header_color=accent_color,
+        body_contents=body_contents,
+    )
+
+
+def build_full_label_flex(view: dict) -> dict:
+    """「查看完整標示」卡（Task 8）：使用者明確點擊才顯示，不受 Primary Card
+    的精簡字數預算限制，可以完整列出辨識到的成分／用法／警語／過敏原／
+    內容量，這裡是使用者自己要求的「完整資訊」，不是主卡預設呈現。
+    """
+    product_name = view.get("product_name") or "本次查詢的產品"
+    ingredients = view.get("ingredients") or ["本次未取得可辨識的成分資料。"]
+    usage = view.get("usage")
+    warnings = view.get("warnings") or []
+    allergen_info = view.get("allergen_info") or []
+    net_content = view.get("net_content")
+
+    body_contents: list[dict] = [
+        {"type": "text", "text": _limit_text(product_name, 60), "weight": "bold", "size": "lg", "wrap": True, "color": TEXT_PRIMARY_COLOR},
+        {"type": "separator", "color": "#E0E0E0"},
+        _section("完整辨識成分", ingredients, TEXT_SECONDARY_COLOR, item_size="md"),
+    ]
+    if usage:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "xs",
+                "contents": [
+                    {"type": "text", "text": "用法用量", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
+                    {"type": "text", "text": _limit_text(usage, 300), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
+                ],
+            }
+        )
+    if warnings:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_section("警語", warnings, "#D93025", item_size="md"))
+    if allergen_info:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_section("過敏原資訊", allergen_info, "#F29900", item_size="md"))
+    if net_content:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {"type": "text", "text": f"內容量：{_limit_text(net_content, 60)}", "wrap": True, "size": "sm", "color": TEXT_SECONDARY_COLOR}
+        )
+
+    return _build_bubble(
+        header_title="完整標示資訊",
+        header_subtitle="本次辨識到的完整內容",
+        header_color="#5F6368",
+        body_contents=body_contents,
+    )
+
+
+# Professor Release A3 Task 7：網頁內容查證主卡「查看產品資料」——與
+# build_full_label_flex()（Image 主卡「查看完整標示」）刻意分開，措辭與
+# 官方查證狀態說明不同，且本輪不得修改 Image flow。
+_URL_PRODUCT_DATA_UNOFFICIAL_NOTE = "以上為網頁內容辨識結果，不代表官方產品登記資料。"
+_URL_PRODUCT_DATA_NOT_FOUND_NOTE = "目前未取得相符的官方產品紀錄。"
+
+
+def build_url_product_data_flex(view: dict) -> dict:
+    """網頁內容查證主卡「查看產品資料」postback（Task 7）：顯示網頁辨識到的
+    產品／品牌／主要成分（最多 7 項）／使用方式／內容量，並清楚標示這是
+    網頁內容辨識結果、不是官方產品登記資料——不得把品牌官網內容顯示成
+    TFDA 這類官方查證結果。
+    """
+    product_name = view.get("product_name") or "本次未能辨識出明確的產品名稱"
+    brand_name = view.get("brand_name") or "本次未能辨識出明確的品牌名稱"
+    ingredients = view.get("ingredients") or ["本次未取得可辨識的成分資料。"]
+    usage = view.get("usage")
+    net_content = view.get("net_content")
+    official_record_found = bool(view.get("official_record_found"))
+
+    body_contents: list[dict] = [
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "xs",
+            "contents": [
+                {"type": "text", "text": "產品", "size": "xs", "color": "#5F6368"},
+                {"type": "text", "text": _limit_text(product_name, 60), "size": "lg", "weight": "bold", "color": TEXT_PRIMARY_COLOR, "wrap": True},
+            ],
+        },
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "xs",
+            "contents": [
+                {"type": "text", "text": "品牌", "size": "xs", "color": "#5F6368"},
+                {"type": "text", "text": _limit_text(brand_name, 60), "size": "md", "color": TEXT_PRIMARY_COLOR, "wrap": True},
+            ],
+        },
+        {"type": "separator", "color": "#E0E0E0"},
+        _section("主要成分", ingredients, TEXT_SECONDARY_COLOR, item_size="md"),
+    ]
+    if usage:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {
+                "type": "box",
+                "layout": "vertical",
+                "spacing": "xs",
+                "contents": [
+                    {"type": "text", "text": "使用方式", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
+                    {"type": "text", "text": _limit_text(usage, 300), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
+                ],
+            }
+        )
+    if net_content:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {"type": "text", "text": f"內容量：{_limit_text(net_content, 60)}", "wrap": True, "size": "sm", "color": TEXT_SECONDARY_COLOR}
+        )
+
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(
+        {"type": "text", "text": _URL_PRODUCT_DATA_UNOFFICIAL_NOTE, "wrap": True, "size": "xs", "color": "#8A5A00"}
+    )
+    if not official_record_found:
+        body_contents.append(
+            {"type": "text", "text": _URL_PRODUCT_DATA_NOT_FOUND_NOTE, "wrap": True, "size": "xs", "color": "#5F6368"}
+        )
+
+    return _build_bubble(
+        header_title="產品資料",
+        header_subtitle="網頁內容辨識結果",
+        header_color="#5F6368",
         body_contents=body_contents,
     )
 
@@ -533,6 +683,14 @@ def build_risk_report_flex(report: dict) -> dict:
     """
     if report.get("is_scam_signal"):
         return _build_scam_warning_flex(report)
+
+    # Professor Release A2 Task 9／10：URL（網頁／連結）輸入的預設使用者
+    # 需求不是「這個產品安不安全」，而是「這個頁面是否有需要特別查證的地方，
+    # 下一步該做什麼」，用完全不同、更精簡的主卡（不與文字／圖片／語音共用
+    # 這張大卡，避免真實 LINE 卡片過長；也避免文字／圖片／語音既有版面與
+    # 既有測試受影響）。
+    if report.get("input_type") == "link":
+        return _build_url_claim_flex(report)
 
     risk_level = report.get("risk_level", "unknown")
     style = _risk_style(risk_level)
@@ -844,82 +1002,264 @@ def build_risk_report_flex(report: dict) -> dict:
 
     return flex_content
 
+
+# ---------------------------------------------------------------------------
+# A2 Task 9／10：URL（網頁／連結）內容查證主卡
+# ---------------------------------------------------------------------------
+
+def _build_url_claim_flex(report: dict) -> dict:
+    """True Compact 網頁內容查證主卡（對應「網頁內容查證」Primary Card
+    mockup）。只保留「一句話結論」「辨識到的品牌／產品」「最需要留意的
+    宣稱（最多3項）」「一句建議」＋按鈕，不呼叫 _build_summary_intro()、
+    不顯示完整宣稱清單／完整文獻列表／完整使用族群／完整成分／長篇法規
+    提醒——這些延伸資訊改用「查看詳細分析」／「查看產品資料」postback。
+    """
+    conclusion_emoji = report.get("conclusion_emoji") or "⚪"
+    conclusion_text = report.get("conclusion_text") or "這個頁面目前沒有足夠內容可供查證。"
+    product_identified = report.get("product_identified", False)
+    product_name = report.get("product_name") or ""
+    brand_name = report.get("brand_name") or ""
+    main_claims = [c for c in (report.get("main_claims") or []) if c][:3]
+    risk_level = report.get("risk_level", "unknown")
+    accent_color = {"high": "#D93025", "medium": "#F29900", "low": "#F9AB00"}.get(risk_level, "#5F6368")
+    background_color = {"high": "#FCE8E6", "medium": "#FFF4E5", "low": "#FFF8E1"}.get(risk_level, "#F1F3F4")
+
+    body_contents: list[dict] = [
+        {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "16px",
+            "cornerRadius": "10px",
+            "backgroundColor": background_color,
+            "contents": [
+                {
+                    "type": "text",
+                    "text": f"{conclusion_emoji} {conclusion_text}",
+                    "weight": "bold",
+                    "size": "lg",
+                    "wrap": True,
+                    "color": accent_color,
+                },
+            ],
+        },
+    ]
+
+    if product_identified and (product_name or brand_name):
+        identity_text = "｜".join(_limit_text(name, 40) for name in (brand_name, product_name) if name)
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {"type": "text", "text": f"辨識到：{identity_text}", "wrap": True, "size": "md", "weight": "bold", "color": "#202124"}
+        )
+
+    if main_claims:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_section("最需要留意", [_limit_text(c, 40) for c in main_claims], accent_color))
+
+    recommendation = (
+        "不要只依廣告頁內容決定購買或使用，可再確認產品登記與宣稱來源。"
+        if main_claims
+        else "如需確認正確性，建議至品牌官方網站或衛生福利部食品藥物管理署（TFDA）查詢。"
+    )
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "xs",
+            "contents": [
+                {"type": "text", "text": "建議", "weight": "bold", "size": "sm", "color": "#188038"},
+                {"type": "text", "text": _limit_text(recommendation, 150), "wrap": True, "size": "md", "color": "#3C4043"},
+            ],
+        }
+    )
+
+    return _build_bubble(
+        header_title="網頁內容查證",
+        header_subtitle="AI 網頁內容查證摘要",
+        header_color=accent_color,
+        body_contents=body_contents,
+        footer_buttons=_url_claim_buttons(report.get("analysis_id")),
+    )
+
+
+def _url_claim_buttons(analysis_id: str | None) -> list[dict] | None:
+    """網頁內容查證主卡專用的三顆延伸查詢按鈕：「查看產品資料」／「查看成分
+    風險」／「查看詳細分析」，沿用同一套 analysis_id／owner／TTL 驗證機制，
+    不建立新的暫存資料結構。
+
+    Professor Release A3 Task 7：「查看產品資料」改用專屬的
+    view_product_data（build_url_product_data_flex()），不再重用
+    view_full_label——後者是 Image 主卡「查看完整標示」專用（本輪不得修改
+    Image flow），且不會顯示品牌／官方查證狀態說明，直接沿用會導致 URL
+    情境顯示錯誤（真實案例：明明語意萃取已取得成分，卻顯示「本次未能
+    辨識出明確的主要成分」）。
+
+    Professor Release A3.1 Task 11：改成「查看產品資料／查看成分風險／查看
+    詳細分析」三顆（拿掉「查看資料來源」，URL 情境的 source_summary 本來就
+    只是一句通用文字，價值不如「查看成分風險」——成分風險 postback
+    （analyze_ingredient_risk）沿用同一套 Analysis Context 既有機制，讀的是
+    _create_url_claim_analysis_context() 已經存的 ingredient_evidence
+    （Task 9：與 target-product ingredients 同一份已過濾的成分，不會把
+    carousel 廣告區其他產品的成分一併分析進去）。
+    """
+    if not analysis_id:
+        return None
+    return [
+        _postback_button(
+            "查看產品資料",
+            f"action=view_product_data&analysis_id={analysis_id}",
+            style="primary",
+        ),
+        _postback_button(
+            "查看成分風險",
+            f"action=analyze_ingredient_risk&analysis_id={analysis_id}",
+            style="secondary",
+        ),
+        _postback_button(
+            "查看詳細分析",
+            f"action=view_detailed_analysis&analysis_id={analysis_id}",
+            style="secondary",
+        ),
+    ]
+
+
+def build_url_detailed_analysis_flex(view: dict) -> dict:
+    """Task 12／A3.2 Task 9：「查看詳細分析」postback 顯示的完整（但仍有
+    上限）內容，使用者明確點擊才會看到，不受主卡字數預算限制。
+
+    分兩區，不得混在一起顯示：
+    A.「目前產品宣稱」：target_scoped_claims（這次查詢產品自己的宣稱）。
+    B.「頁面其他宣傳元素」（可選，最多 3 項）：page_context_claims，同一
+       網頁其他區域的宣傳內容，附上明確聲明「未確認是針對目前產品」。
+    """
+    claims = view.get("claims") or ["本次輸入內容中未擷取到明確的健康或功效宣稱文字。"]
+    evidence = view.get("evidence") or []
+    other_risks = view.get("other_risks") or []
+    overflow_count = view.get("overflow_count") or 0
+    page_context_items = view.get("page_context_items") or []
+    page_context_disclaimer = view.get("page_context_disclaimer")
+
+    body_contents: list[dict] = [
+        {"type": "text", "text": "目前產品宣稱", "weight": "bold", "size": "sm", "color": "#202124"},
+        _section("宣稱內容", claims, "#F29900", item_size="md"),
+    ]
+    if evidence:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_section("認證／背書／佐證資料", evidence, "#1A73E8", item_size="md"))
+    if other_risks:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_section("其他可能風險", other_risks, "#D93025", item_size="md"))
+    if overflow_count:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {"type": "text", "text": f"另有 {overflow_count} 項內容已分析，此處僅列出較重要項目。", "wrap": True, "size": "xs", "color": "#5F6368"}
+        )
+
+    regulation_notice = view.get("regulation_notice")
+    if regulation_notice:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append({"type": "text", "text": _limit_text(regulation_notice, 260), "wrap": True, "size": "xs", "color": "#5F6368"})
+
+    if page_context_items:
+        body_contents.append(_thick_divider())
+        body_contents.append({"type": "text", "text": "頁面其他宣傳元素", "weight": "bold", "size": "sm", "color": "#5F6368"})
+        if page_context_disclaimer:
+            body_contents.append(
+                {"type": "text", "text": page_context_disclaimer, "wrap": True, "size": "xs", "color": "#8A5A00"}
+            )
+        body_contents.append(_section("其他區域內容", page_context_items, "#5F6368", item_size="sm"))
+
+    return _build_bubble(
+        header_title="網頁內容詳細分析",
+        header_subtitle="完整分析內容",
+        header_color="#F29900",
+        body_contents=body_contents,
+    )
+
+
 # ---------------------------------------------------------------------------
 # A. 產品查詢卡
 # ---------------------------------------------------------------------------
 
 def build_product_query_flex(report: dict) -> dict:
-    related_products = _limited_items(report.get("related_products", []), 5, "未提取到明確產品名稱")
-    related_brands = _limited_items(report.get("related_brands", []), 5, "未提取到明確品牌名稱")
+    """A2 Task 7：True Compact 產品辨識主卡（對應「產品辨識」Primary Card
+    mockup）。只保留「一句話結論」「本次辨識（品牌＋主要成分，最多3個，
+    重要警語最多1個）」「一句建議」＋按鈕，不再呼叫 _build_summary_intro()
+    （會多出 AI 分析摘要／本次重點／呷安心建議，是真實 LINE 卡片過長的根因
+    之一）；相關產品／相關品牌／完整資料來源這類延伸資訊改成透過「查看完整
+    標示」／「查看資料來源」postback 顯示，不放在主卡。
+    """
+    conclusion_emoji = report.get("conclusion_emoji") or "⚪"
+    conclusion_text = report.get("conclusion_text") or "本次分析未能得出明確結論。"
     product_identified = report.get("product_identified", True)
     no_product_message = report.get("no_product_message") or "資訊不足，請補充完整的品牌與產品名稱，或提供更清楚的照片。"
-    database_incomplete_note = report.get("database_incomplete_note")
+    accent_color = "#1A73E8" if product_identified else "#5F6368"
+    background_color = "#E8F0FE" if product_identified else "#F1F3F4"
 
-    body_contents = _build_summary_intro(report, "#1A73E8", "#E8F0FE")
+    body_contents: list[dict] = [
+        {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "16px",
+            "cornerRadius": "10px",
+            "backgroundColor": background_color,
+            "contents": [
+                {
+                    "type": "text",
+                    "text": f"{conclusion_emoji} {conclusion_text}",
+                    "weight": "bold",
+                    "size": "lg",
+                    "wrap": True,
+                    "color": accent_color,
+                },
+            ],
+        },
+    ]
 
     if not product_identified:
+        body_contents.append(
+            {"type": "text", "text": _limit_text(no_product_message, 100), "wrap": True, "size": "md", "color": "#3C4043"}
+        )
+    else:
+        recognition_items = [f"品牌：{_limit_text(report.get('brand_name') or '本次未能辨識出明確的品牌名稱', 40)}"]
+        top_ingredients = report.get("top_ingredients") or []
+        if top_ingredients:
+            recognition_items.append(
+                "主要成分：" + "、".join(_limit_text(name, 20) for name in top_ingredients[:3])
+            )
+        top_warning = (report.get("top_warnings") or [None])[0]
+        if top_warning:
+            recognition_items.append(f"注意：{_limit_text(top_warning, 60)}")
+
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_section("本次辨識", recognition_items, accent_color))
+
+        recommendation = (report.get("recommendations") or ["想知道這些成分是否需要注意，可查看成分風險。"])[0]
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(
             {
                 "type": "box",
                 "layout": "vertical",
-                "paddingAll": "12px",
-                "cornerRadius": "8px",
-                "backgroundColor": "#F1F3F4",
+                "spacing": "xs",
                 "contents": [
-                    {"type": "text", "text": _limit_text(no_product_message, 100), "wrap": True, "size": "md", "weight": "bold", "color": "#3C4043"},
+                    {"type": "text", "text": "建議", "weight": "bold", "size": "sm", "color": "#188038"},
+                    {"type": "text", "text": _limit_text(recommendation, 150), "wrap": True, "size": "md", "color": "#3C4043"},
                 ],
             }
         )
-    else:
-        if database_incomplete_note:
-            body_contents.append(
-                {
-                    "type": "box",
-                    "layout": "vertical",
-                    "paddingAll": "12px",
-                    "cornerRadius": "8px",
-                    "backgroundColor": "#FFF4E5",
-                    "contents": [
-                        {"type": "text", "text": _limit_text(database_incomplete_note, 100), "wrap": True, "size": "md", "weight": "bold", "color": "#8A5A00"},
-                    ],
-                }
-            )
-        body_contents += [
-            {
-                "type": "box",
-                "layout": "vertical",
-                "spacing": "xs",
-                "contents": [
-                    {"type": "text", "text": "產品名稱", "size": "xs", "color": "#5F6368"},
-                    {"type": "text", "text": _limit_text(report.get("product_name", ""), 60), "size": "md", "weight": "bold", "color": "#202124", "wrap": True},
-                ],
-            },
-            {
-                "type": "box",
-                "layout": "vertical",
-                "spacing": "xs",
-                "contents": [
-                    {"type": "text", "text": "品牌", "size": "xs", "color": "#5F6368"},
-                    {"type": "text", "text": _limit_text(report.get("brand_name", ""), 60), "size": "sm", "color": "#202124", "wrap": True},
-                ],
-            },
-        ]
 
-    body_contents += [
-        {"type": "separator", "color": "#E0E0E0"},
-        _section("相關產品", related_products, "#1A73E8"),
-        {"type": "separator", "color": "#E0E0E0"},
-        _section("相關品牌", related_brands, "#1A73E8"),
-        {"type": "separator", "color": "#E0E0E0"},
-        {"type": "text", "text": _limit_text(report.get("note", ""), 420), "wrap": True, "size": "xs", "color": "#5F6368"},
-    ]
+    footer_buttons = (
+        _product_verification_buttons(report.get("analysis_id"))
+        if product_identified
+        else _extension_query_buttons(report.get("analysis_id"))
+    )
 
     return _build_bubble(
-        header_title="產品查詢",
-        header_subtitle="AI 產品資訊摘要",
-        header_color="#1A73E8",
+        header_title="產品辨識",
+        header_subtitle="AI 產品辨識摘要",
+        header_color=accent_color,
         body_contents=body_contents,
-        footer_buttons=_extension_query_buttons(report.get("analysis_id")),
+        footer_buttons=footer_buttons,
     )
 
 
@@ -1385,9 +1725,11 @@ def build_effect_flex(report: dict) -> dict:
     ]
 
     # 主要作用：必須排在注意事項／建議事項／資料說明之前，第一屏就要看得到。
+    # Answer-First, Compact UX Patch Task D：主卡最多顯示 3 個重點，完整清單
+    # 仍保留在 report["effects"]／backend，不從資料裡刪除。
     if found:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
-        body_contents.append(_section("主要作用", [_limit_text(name, 60) for name in effects], "#188038"))
+        body_contents.append(_section("主要作用", [_limit_text(name, 60) for name in effects[:3]], "#188038"))
     elif not_found_note:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(_registration_section("補充說明", not_found_note, text_color="#5F6368"))
@@ -1410,7 +1752,7 @@ def build_effect_flex(report: dict) -> dict:
 
     return _build_bubble(
         header_title="成分／功效查詢",
-        header_subtitle="知識圖譜成分作用資訊",
+        header_subtitle="系統知識庫成分作用資訊",
         header_color=header_color,
         body_contents=body_contents,
     )
@@ -1690,18 +2032,58 @@ def build_ingredient_flex(report: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def build_interaction_flex(report: dict) -> dict:
+    """A2 Task 3：True Compact 交互作用查詢主卡。
+
+    真實 LINE E2E 測試發現：舊版一律呼叫 _build_summary_intro()（AI 分析
+    摘要／本次重點／呷安心建議）再疊加一個「交互作用警示」區塊，兩段內容
+    重複描述同一件事，而且 generate_interaction_report() 從未填入
+    interaction_section 欄位，導致一定會 fallback 到 templates.py 本地版
+    _build_interaction_section()（用的是舊的 SEVERITY_LABELS，見上方 Task 4
+    修正），這是「嚴重程度：高」外露與內容重複兩個問題共同的根因。這裡改成
+    只保留「一句話結論」「配對」「一句原因」「一句建議」＋按鈕，不呼叫
+    _build_summary_intro()，也不再輸出「AI 分析摘要」「本次重點」「呷安心
+    建議」「交互作用警示」這些重複區塊。
+    """
     interaction_warnings = report.get("interaction_warnings", []) or []
     knowledge_status = report.get("knowledge_status", "disabled")
-    intro_accent = "#D93025" if interaction_warnings else "#5F6368"
-    intro_background = "#FCE8E6" if interaction_warnings else "#F1F3F4"
+    conclusion_emoji = report.get("conclusion_emoji") or ("🔴" if interaction_warnings else "⚪")
+    conclusion_text = report.get("conclusion_text") or "本次分析未能得出明確結論。"
+    accent_color = "#D93025" if interaction_warnings else "#5F6368"
+    background_color = "#FCE8E6" if interaction_warnings else "#F1F3F4"
 
-    body_contents = _build_summary_intro(report, intro_accent, intro_background)
+    body_contents: list[dict] = [
+        {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "16px",
+            "cornerRadius": "10px",
+            "backgroundColor": background_color,
+            "contents": [
+                {
+                    "type": "text",
+                    "text": f"{conclusion_emoji} {conclusion_text}",
+                    "weight": "bold",
+                    "size": "lg",
+                    "wrap": True,
+                    "color": accent_color,
+                },
+            ],
+        },
+    ]
 
-    interaction_context_box = _build_interaction_context_box(report)
-    if interaction_context_box:
-        body_contents.append(interaction_context_box)
-    elif interaction_warnings:
-        body_contents.append(_build_interaction_section(interaction_warnings))
+    if interaction_warnings:
+        top = interaction_warnings[0]
+        subject = _limit_text(top.get("subject", ""), 40)
+        object_ = _limit_text(top.get("object", ""), 40)
+        description = _limit_text(str(top.get("symptoms") or top.get("description") or "").strip(), 80)
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {"type": "text", "text": f"{subject} × {object_}", "wrap": True, "size": "lg", "weight": "bold", "color": accent_color}
+        )
+        if description:
+            body_contents.append(
+                {"type": "text", "text": f"需要留意：{description}", "wrap": True, "size": "md", "color": "#3C4043"}
+            )
     else:
         message = _build_knowledge_message(knowledge_status) or {
             "type": "text",
@@ -1710,19 +2092,21 @@ def build_interaction_flex(report: dict) -> dict:
             "size": "sm",
             "color": "#5F6368",
         }
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(message)
 
-    body_contents.extend(
-        [
-            {"type": "separator", "color": "#E0E0E0"},
-            {
-                "type": "text",
-                "text": _limit_text(report.get("knowledge_disclaimer", ""), 220),
-                "wrap": True,
-                "size": "xs",
-                "color": "#5F6368",
-            },
-        ]
+    recommendation = (report.get("recommendations") or ["如有疑慮，請問過醫師或藥師，不要僅依本結果自行判斷。"])[0]
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "xs",
+            "contents": [
+                {"type": "text", "text": "建議", "weight": "bold", "size": "sm", "color": "#188038"},
+                {"type": "text", "text": _limit_text(recommendation, 150), "wrap": True, "size": "md", "color": "#3C4043"},
+            ],
+        }
     )
 
     header_color = "#D93025" if interaction_warnings else "#5F6368"
@@ -1731,6 +2115,69 @@ def build_interaction_flex(report: dict) -> dict:
         header_title="交互作用查詢",
         header_subtitle="AI 交互作用篩檢摘要",
         header_color=header_color,
+        body_contents=body_contents,
+        footer_buttons=_interaction_extension_buttons(report.get("analysis_id")) if interaction_warnings else None,
+    )
+
+
+def _interaction_extension_buttons(analysis_id: str | None) -> list[dict] | None:
+    """Task 3：交互作用查詢主卡專用的延伸查詢按鈕「查看詳細原因」／「查看
+    資料來源」，沿用同一套 analysis_id／owner／TTL 驗證機制（見 main.py
+    _create_interaction_analysis_context()），不建立新的暫存資料結構。
+    """
+    if not analysis_id:
+        return None
+    return [
+        _postback_button(
+            "查看詳細原因",
+            f"action=view_interaction_detail&analysis_id={analysis_id}",
+            style="primary",
+        ),
+        _postback_button(
+            "查看資料來源",
+            f"action=view_sources&analysis_id={analysis_id}",
+            style="secondary",
+        ),
+    ]
+
+
+def build_interaction_detail_flex(view: dict) -> dict:
+    """Task 3／12：「查看詳細原因」postback 顯示的完整交互作用原因列表，
+    使用者明確點擊才會看到，不受主卡字數預算限制。
+    """
+    reasons = view.get("reasons") or ["目前沒有更詳細的交互作用原因說明。"]
+    overflow_count = view.get("overflow_count") or 0
+    disclaimer = view.get("disclaimer") or ""
+    sources = _limited_items(view.get("sources") or [], 4, "系統交互作用知識庫")
+
+    body_contents: list[dict] = [
+        _section("詳細原因", reasons, "#D93025", item_size="md"),
+    ]
+    if overflow_count:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {"type": "text", "text": f"另有 {overflow_count} 項內容已分析，此處僅列出較重要項目。", "wrap": True, "size": "xs", "color": "#5F6368"}
+        )
+    if disclaimer:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append({"type": "text", "text": _limit_text(disclaimer, 220), "wrap": True, "size": "xs", "color": "#5F6368"})
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(
+        {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "xs",
+            "contents": [
+                {"type": "text", "text": "資料來源", "size": "xs", "color": "#5F6368"},
+                {"type": "text", "text": "、".join(sources), "wrap": True, "size": "xs", "color": "#5F6368"},
+            ],
+        }
+    )
+
+    return _build_bubble(
+        header_title="交互作用詳細原因",
+        header_subtitle="完整分析內容",
+        header_color="#D93025",
         body_contents=body_contents,
     )
 
@@ -1830,6 +2277,83 @@ def _extension_query_buttons(analysis_id: str | None) -> list[dict] | None:
             style="secondary",
         ),
     ]
+
+
+def _product_verification_buttons(analysis_id: str | None) -> list[dict] | None:
+    """Task 7／8：產品辨識主卡專用的三顆延伸查詢按鈕，比
+    _extension_query_buttons() 多一顆「查看完整標示」（action=view_full_label，
+    見 main.py _handle_analysis_extension_postback()），沿用同一套
+    analysis_id／owner／TTL 驗證機制，不建立新的暫存資料結構。
+    """
+    if not analysis_id:
+        return None
+    return [
+        _postback_button(
+            "查看成分風險",
+            f"action=analyze_ingredient_risk&analysis_id={analysis_id}",
+            style="primary",
+        ),
+        _postback_button(
+            "查看完整標示",
+            f"action=view_full_label&analysis_id={analysis_id}",
+            style="secondary",
+        ),
+        _postback_button(
+            "查看資料來源",
+            f"action=view_sources&analysis_id={analysis_id}",
+            style="secondary",
+        ),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Answer-First, Compact UX Patch Task L：語音 registration_query STT 誤聽
+# 候選建議卡。使用者必須明確點擊「是，查這個」才會套用候選，在那之前只是
+# 建議，不自動 correction。
+# ---------------------------------------------------------------------------
+
+
+def build_speech_candidate_confirmation_flex(heard_name: str, candidate_name: str, token: str) -> dict:
+    body_contents = [
+        {"type": "text", "text": "語音辨識可能有誤", "weight": "bold", "size": "lg", "color": "#202124", "wrap": True},
+        {
+            "type": "text",
+            "text": f"我聽到的產品名稱可能有誤，您是想查「{candidate_name}」嗎？",
+            "wrap": True,
+            "size": "md",
+            "color": "#3C4043",
+            "margin": "md",
+        },
+        {
+            "type": "text",
+            "text": f"（本次語音辨識結果：「{heard_name}」）",
+            "wrap": True,
+            "size": "xs",
+            "color": "#5F6368",
+            "margin": "sm",
+        },
+    ]
+    footer_buttons = [
+        _postback_button(
+            "是，查這個",
+            f"action=confirm_speech_candidate&token={token}",
+            style="primary",
+            display_text=f"是，查「{candidate_name}」",
+        ),
+        _postback_button(
+            "重新說一次",
+            f"action=decline_speech_candidate&token={token}",
+            style="secondary",
+            display_text="重新說一次",
+        ),
+    ]
+    return _build_bubble(
+        header_title="產品名稱確認",
+        header_subtitle="語音查詢輔助",
+        header_color="#7189A6",
+        body_contents=body_contents,
+        footer_buttons=footer_buttons,
+    )
 
 
 def _build_bubble(

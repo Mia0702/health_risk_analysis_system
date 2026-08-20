@@ -64,8 +64,21 @@ def merge_link_text_and_image_semantics(
 
     label_information = link_info.get("label_information")
     if label_information is not None:
+        link_entities = _extract_entities(link_info)
         combined_label_information.append(
-            {"source": "link_text", "label_information": label_information}
+            {
+                "source": "link_text",
+                "label_information": label_information,
+                # Professor Release A3.1 Task 4/6：source-aware target-product
+                # merge 需要知道「這個來源自己辨識到哪些產品／品牌」，才能判斷
+                # embedded image 是不是在講同一個產品，不能只看已經被全部來源
+                # union 過的 combined_entities（那樣會失去來源邊界）。這裡只
+                # 額外帶出 products／brands 兩個欄位（不是完整 entities），
+                # 純附加，不影響既有只讀 label_information 的呼叫端（例如
+                # product_retrieval_bridge.py::_label_information_from_source()）。
+                "products": link_entities.get("products") or [],
+                "brands": link_entities.get("brands") or [],
+            }
         )
 
     for image_result in embedded_image_semantic_results:
@@ -95,11 +108,15 @@ def merge_link_text_and_image_semantics(
 
         image_label_information = image_extracted.get("label_information")
         if image_label_information is not None:
+            image_entities = _extract_entities(image_extracted)
             combined_label_information.append(
                 {
                     "source": "embedded_image",
                     "image_url": image_url,
                     "label_information": image_label_information,
+                    # 同上，這張圖自己辨識到的 products／brands（純附加欄位）。
+                    "products": image_entities.get("products") or [],
+                    "brands": image_entities.get("brands") or [],
                 }
             )
 

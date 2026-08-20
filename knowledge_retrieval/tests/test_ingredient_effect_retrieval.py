@@ -81,7 +81,23 @@ class _FakeIngredientEffectSession:
             matches.sort(key=lambda pair: len(pair[0]))
         else:
             matches = [(ingredient, effects) for ingredient, effects in _GRAPH.items() if ingredient == name]
-        return [_FakeRecord({"matched_name": ingredient, "effect_names": effects}) for ingredient, effects in matches]
+        # Professor Release A2 Task 15／16：真實 Cypher 查詢改成回傳
+        # effect_rows（每筆帶 name／source_type／source_url，見
+        # neo4j_adapter.find_ingredient_effects()），這裡的假 session 也要
+        # 回傳同樣的形狀；Golden Ground Truth 資料本身沒有記錄
+        # source_type／source_url，一律回傳空字串（沿用 production 多數
+        # HAS_EFFECT 關係目前也是空字串的真實狀態）。
+        return [
+            _FakeRecord(
+                {
+                    "matched_name": ingredient,
+                    "effect_rows": [
+                        {"name": effect_name, "source_type": "", "source_url": ""} for effect_name in effects
+                    ],
+                }
+            )
+            for ingredient, effects in matches
+        ]
 
 
 class _FakeIngredientEffectDriver:

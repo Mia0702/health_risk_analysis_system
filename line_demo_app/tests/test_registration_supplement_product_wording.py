@@ -216,4 +216,4 @@ def test_not_found_still_does_not_claim_illegal_fake_or_unsafe():
     assert "違法" not in sanitized
     assert "假貨" not in report["conclusion_text"]
     assert "不安全" not in report["conclusion_text"]
-    assert "目前未查到此產品的健康食品許可證" in report["conclusion_text"]
+    assert "目前沒有查到相符的健康食品許可／登記紀錄" in report["conclusion_text"]

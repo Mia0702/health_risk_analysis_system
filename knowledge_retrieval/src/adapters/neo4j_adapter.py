@@ -586,21 +586,30 @@ class Neo4jAdapter:
         if not name:
             return None
 
+        # Professor Release A2 Task 15／16：唯讀 provenance 盤點確認
+        # HAS_EFFECT 關係上確實存在 source_type／source_url 屬性（多數是空字串，
+        # 但至少已有實際案例是真正的 web_research＋來源網址），這裡一併帶出
+        # 每筆關係自己的 source_type／source_url，不再只回傳作用名稱，讓
+        # 呼叫端可以誠實區分「有真實來源」與「沒有」，不得對所有 Effect 都
+        # 寫死同一句「系統整理資料：功效.csv」。
         exact_query = """
-        MATCH (i:Ingredient)-[:HAS_EFFECT]->(e:Effect)
+        MATCH (i:Ingredient)-[r:HAS_EFFECT]->(e:Effect)
         WHERE i.name = $name
-        RETURN i.name AS matched_name, collect(DISTINCT e.name) AS effect_names
+        RETURN i.name AS matched_name,
+               collect(DISTINCT {name: e.name, source_type: r.source_type, source_url: r.source_url}) AS effect_rows
         """
         normalized_query = """
-        MATCH (i:Ingredient)-[:HAS_EFFECT]->(e:Effect)
+        MATCH (i:Ingredient)-[r:HAS_EFFECT]->(e:Effect)
         WHERE toUpper(replace(i.name, ' ', '')) = toUpper(replace($name, ' ', ''))
-        RETURN i.name AS matched_name, collect(DISTINCT e.name) AS effect_names
+        RETURN i.name AS matched_name,
+               collect(DISTINCT {name: e.name, source_type: r.source_type, source_url: r.source_url}) AS effect_rows
         """
         contains_query = """
-        MATCH (i:Ingredient)-[:HAS_EFFECT]->(e:Effect)
+        MATCH (i:Ingredient)-[r:HAS_EFFECT]->(e:Effect)
         WHERE i.name CONTAINS $name
-        WITH i.name AS matched_name, collect(DISTINCT e.name) AS effect_names
-        RETURN matched_name, effect_names
+        WITH i.name AS matched_name,
+             collect(DISTINCT {name: e.name, source_type: r.source_type, source_url: r.source_url}) AS effect_rows
+        RETURN matched_name, effect_rows
         ORDER BY size(matched_name) ASC
         """
 
@@ -621,13 +630,78 @@ class Neo4jAdapter:
 
         record = rows[0]
         matched_name = record["matched_name"]
-        effect_names = [effect_name for effect_name in (record["effect_names"] or []) if effect_name]
+        # 依 effect 名稱去重（同一個 Effect 節點理論上不會有多筆 HAS_EFFECT，
+        # 這裡只是防禦性處理），保留 source_type／source_url（空字串視為
+        # 沒有真實來源，由呼叫端決定顯示文案，這裡不做任何文案判斷）。
+        effects_by_name: dict[str, dict] = {}
+        for row in record["effect_rows"] or []:
+            effect_name = row.get("name") if isinstance(row, dict) else None
+            if not effect_name or effect_name in effects_by_name:
+                continue
+            effects_by_name[effect_name] = {
+                "name": effect_name,
+                "source_type": (row.get("source_type") or None) if isinstance(row, dict) else None,
+                "source_url": (row.get("source_url") or None) if isinstance(row, dict) else None,
+            }
+        effects = list(effects_by_name.values())
         if debug:
             print(
                 f"[DEBUG][Neo4jAdapter] find_ingredient_effects 命中（成分={name!r} → "
-                f"{matched_name!r}，match_basis={match_basis}，作用數={len(effect_names)}）"
+                f"{matched_name!r}，match_basis={match_basis}，作用數={len(effects)}）"
             )
         return {
             "matched_ingredient_name": matched_name,
-            "effects": [{"name": effect_name} for effect_name in effect_names],
+            "effects": effects,
         }
+
+    # -----------------------------------------------------------------
+    # Answer-First, Compact UX Patch Task L：語音 registration_query STT
+    # 誤聽候選建議專用（唯讀，不新增 Neo4j schema）。只有在既有嚴格查詢與
+    # 既有「完整品名 fallback」都查無資料時，main.py 才會呼叫這裡；候選
+    # 一律來自這裡實際查到的 Product／SupplementProduct 節點，不使用 LLM
+    # 猜測產品名稱。
+    # -----------------------------------------------------------------
+
+    def find_registration_candidates_by_similarity(
+        self,
+        heard_name: str,
+        max_results: int = 1,
+        min_similarity: float = 0.5,
+        debug: bool = False,
+    ) -> list[dict]:
+        """對 Product／SupplementProduct 名稱做純文字相似度排序（沿用
+        find_similar_by_brand() 已經在用的 difflib.SequenceMatcher 比對
+        方式，只是這裡不限定同一品牌，因為 STT 連品牌本身都可能聽錯），
+        只回傳相似度達到門檻的候選，找不到夠像的候選就回傳空列表，不勉強
+        湊一個答案。
+        """
+        if not self.available:
+            raise ConnectionError("Neo4j 未連線")
+        heard_name = (heard_name or "").strip()
+        if not heard_name:
+            return []
+
+        with self.driver.session() as session:
+            product_rows = list(session.run("MATCH (p:Product) RETURN p LIMIT 500"))
+            supplement_rows = list(session.run("MATCH (p:SupplementProduct) RETURN p LIMIT 500"))
+
+        ranked: list[tuple[float, dict]] = []
+        for record in product_rows:
+            node = record["p"]
+            score = _name_similarity(heard_name, node.get("name"))
+            if score >= min_similarity:
+                ranked.append((score, self._build_health_food_product_dict(node, [], [], [])))
+        for record in supplement_rows:
+            node = record["p"]
+            candidate_name = node.get("name_zh") or node.get("name_en")
+            score = _name_similarity(heard_name, candidate_name)
+            if score >= min_similarity:
+                ranked.append((score, self._build_supplement_product_dict(node, [])))
+
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        if debug:
+            print(
+                f"[DEBUG][Neo4jAdapter] find_registration_candidates_by_similarity "
+                f"（聽到={heard_name!r}）候選 {len(ranked)} 筆（門檻 {min_similarity}）"
+            )
+        return [candidate for _, candidate in ranked[:max_results]]

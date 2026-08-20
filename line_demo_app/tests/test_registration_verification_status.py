@@ -107,7 +107,7 @@ def test_tfda_cross_check_success_returns_official_confirmed():
     report = generate_registration_report(pipeline_result)
 
     assert report["registration_verification_status"] == "official_confirmed"
-    assert report["conclusion_text"] == "已在 TFDA 公開資料查到相符的健康食品許可紀錄。"
+    assert report["conclusion_text"] == "有查到這項產品的健康食品許可紀錄。"
     assert report["verification_source_label"] == "TFDA 公開資料"
 
 

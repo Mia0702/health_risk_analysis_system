@@ -137,7 +137,7 @@ def test_official_confirmed_card_does_not_show_tfda_not_queried(monkeypatch):
     assert "TFDA：未執行查詢" not in flex_text
     assert "TFDA 未核對" not in flex_text
     assert "TFDA unavailable" not in flex_text
-    assert "已在 TFDA 公開資料查到相符的健康食品許可紀錄。" in flex_text
+    assert "有查到這項產品的健康食品許可紀錄。" in flex_text
 
 
 def test_tfda_cross_check_success_shows_verified_and_matched_label(monkeypatch):

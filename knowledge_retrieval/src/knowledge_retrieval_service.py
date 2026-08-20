@@ -522,9 +522,15 @@ def retrieve_ingredient_effects(ingredient_name: str | None, debug: bool = False
       混為一談（見 Phase 2 需求：source unavailable ≠ not_found）。
 
     不得在沒有真實 source/provenance 欄位時自行捏造 source_url／dataset id／
-    official source／evidence level；目前 Ingredient／Effect／HAS_EFFECT
-    本身沒有這類欄位，因此這裡固定只回傳 source="neo4j_ingredient_effect"
-    （知識圖譜技術來源，不是官方核准依據）。
+    official source／evidence level。Professor Release A2 唯讀盤點確認
+    HAS_EFFECT 關係上實際存在 source_type／source_url 屬性，但多數筆數是空
+    字串（沿用 build_has_effect.py 匯入 功效.csv 時未逐筆附來源的既有狀態），
+    只有少數（例如手動補充的 web_research 項目）有真實值；find_ingredient_effects()
+    已經把每筆關係自己的 source_type／source_url 一併帶出（見
+    adapters/neo4j_adapter.py），呼叫端（report_agent.py）依此決定顯示保守
+    或真實來源文案，不得對所有 Effect 都寫死同一句來源說明。這裡的
+    source="neo4j_ingredient_effect" 仍是整體查詢技術來源標籤，不是官方核准
+    依據。
     """
     query_ingredient = (ingredient_name or "").strip() or None
     base_result = {
@@ -589,3 +595,36 @@ def find_product_by_stable_id(stable_id: str | None, debug: bool = False) -> dic
     except Exception as exc:
         print(f"[find_product_by_stable_id] {source_name} 查詢失敗：{exc}")
         return None
+
+
+# ---------------------------------------------------------------------------
+# Answer-First, Compact UX Patch Task L：語音 registration_query STT 誤聽
+# 候選建議
+# ---------------------------------------------------------------------------
+
+
+def suggest_registration_candidate(heard_name: str | None, debug: bool = False) -> dict:
+    """只在既有嚴格查詢與既有完整品名 fallback 都查無資料時，main.py 才會
+    呼叫這裡。候選一律來自 Neo4jAdapter.find_registration_candidates_by_similarity()
+    實際查到的 Product／SupplementProduct 節點，不使用 LLM 猜測產品名稱；
+    查詢過程發生任何錯誤都安全降級為 unavailable，不得讓例外往外逃逸。
+    """
+    heard_name = (heard_name or "").strip()
+    base_result = {"heard_name": heard_name or None, "candidate": None}
+    if not heard_name:
+        return {**base_result, "status": "not_found"}
+
+    try:
+        adapter = Neo4jAdapter()
+        if not adapter.available:
+            return {**base_result, "status": "unavailable"}
+        candidates = adapter.find_registration_candidates_by_similarity(heard_name, max_results=1, debug=debug)
+    except Exception as exc:
+        if debug:
+            print(f"[suggest_registration_candidate] 查詢發生錯誤：{exc}")
+        return {**base_result, "status": "unavailable"}
+
+    if not candidates:
+        return {**base_result, "status": "not_found"}
+
+    return {**base_result, "status": "found", "candidate": candidates[0]}

@@ -168,7 +168,7 @@ def test_tablet_capsule_registration_shows_distinct_conclusion_text():
     )
     report = generate_registration_report(pipeline_result)
 
-    assert "查到錠狀／膠囊食品查驗登記資料" in report["conclusion_text"]
+    assert "錠狀／膠囊食品登記紀錄" in report["conclusion_text"]
     assert "不代表已核准保健功效" in report["conclusion_text"]
 
 

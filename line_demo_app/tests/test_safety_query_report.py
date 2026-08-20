@@ -229,7 +229,7 @@ def test_low_severity_interaction_evidence_still_shows_warning_not_safe_conclusi
         assert phrase not in report["ai_summary"]
     assert report["conclusion_text"] != INSUFFICIENT_EVIDENCE_MESSAGE
     assert report["conclusion_text"] != SAFETY_QUERY_PRODUCT_FOUND_NO_RISK_EVIDENCE_MESSAGE
-    assert "交互作用" in report["conclusion_text"]
+    assert "需要留意" in report["conclusion_text"]
 
 
 def test_claim_analysis_and_general_intents_still_use_unwrapped_generate_demo_report():

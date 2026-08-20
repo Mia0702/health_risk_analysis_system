@@ -202,7 +202,7 @@ def test_lutein_with_zero_production_effects_is_not_found():
     assert report["effect_status"] == "not_found"
     assert report["effects"] == []
     assert "葉黃素" in report["conclusion_text"]
-    assert "尚未找到足夠" in report["conclusion_text"]
+    assert "尚未收錄足夠" in report["conclusion_text"]
 
 
 # ---------------------------------------------------------------------------
@@ -245,7 +245,7 @@ def test_effect_found_does_not_show_not_found_wording():
     flex_text = _flex_text(flex)
 
     assert "目前知識庫尚未找到足夠資料" not in flex_text
-    assert "尚未找到足夠的" not in flex_text
+    assert "尚未收錄足夠的" not in flex_text
 
 
 # ---------------------------------------------------------------------------
@@ -258,7 +258,7 @@ def test_effect_not_found_uses_fixed_honest_wording_only():
     pipeline_result = _pipeline_result(_NOT_FOUND_STAGE, query_ingredient="葉黃素")
     report = generate_effect_report(pipeline_result)
 
-    assert report["not_found_note"] == "這不代表此成分一定沒有其他作用，而是目前系統尚無足夠可驗證資料。"
+    assert report["not_found_note"] == "這不代表此成分沒有其他作用，而是目前系統資料仍有限。"
     assert report["scope_note"] is None
     assert report["source_note"] is None
 
@@ -349,10 +349,16 @@ def test_effect_found_does_not_claim_official_approved_efficacy():
     flex = build_effect_flex(report)
     flex_text = _flex_text(flex)
 
-    assert "官方核准" not in flex_text
+    # 這些是「肯定宣稱」用語，不得出現；負面表述（例如「不代表官方核准功效」
+    # 這種誠實免責聲明）允許出現，見 Answer-First, Compact UX Patch Task E。
+    assert "官方功效" not in flex_text
+    assert "官方驗證" not in flex_text
+    assert "官方資料顯示" not in flex_text
+    assert "已驗證的功效" not in flex_text
+    assert "可驗證的功效資料" not in flex_text
+    assert "研究證實" not in flex_text
     assert "衛福部認證" not in flex_text
-    assert "核准功效" not in flex_text
-    assert "不代表含有此成分的所有產品皆取得健康食品功效許可" in flex_text
+    assert "不代表官方核准功效或醫療證據" in flex_text
 
 
 # ---------------------------------------------------------------------------
