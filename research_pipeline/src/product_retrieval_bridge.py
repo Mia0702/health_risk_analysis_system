@@ -77,6 +77,43 @@ def _first_reasonable_brand_entity(entities: dict) -> str | None:
     return None
 
 
+# Professor Release Round B.2.9 Task A：泛用成分／類別詞彙不得單獨當作
+# 「特定產品身分」送進 Product Retrieval——語意萃取有時會把使用者問題裡
+# 提到的泛用成分（例如「還需要另外吃魚油嗎？」的「魚油」）誤放進
+# entities.products，而不是 entities.ingredients。這類詞彙本身沒有辨識度，
+# 拿去查產品資料庫時常常同時比對到多筆完全不相關的商業產品（見
+# knowledge_retrieval_service.py::retrieve_product_info() 對每個來源都是
+# "第一個候選就當作 found"），若沒有品牌陪同，就不能代表使用者在問某一個
+# 特定商品。這裡刻意只列常見的泛用成分／類別詞彙，不是任何特定品牌／
+# 產品名稱，也不是在建立醫療知識庫——與 main.py 內同名常數必須保持同步
+# （見該檔案對應註解）。
+_GENERIC_INGREDIENT_OR_CATEGORY_TERMS = {
+    "魚油", "深海魚油", "omega-3", "omega3", "omega 3",
+    "葉黃素", "紅麴", "紅曲",
+    "維生素d", "維他命d", "維生素c", "維他命c", "維生素b", "維他命b",
+    "dha", "epa", "益生菌", "膠原蛋白", "葡萄糖胺",
+}
+
+
+def _is_specific_product_identity(brand_name: str | None, product_name: str | None) -> bool:
+    """product_name 是否足以代表「特定產品身分」，可以放心送進 Product
+    Retrieval 當作查詢目標。
+
+    只在完全沒有 brand_name 陪同、且 product_name 正規化後剛好等於已知的
+    泛用成分／類別詞彙時，才視為不足以代表特定產品——這種情況通常是語意
+    萃取把使用者問題裡的成分詞彙誤放進 entities.products，而不是使用者
+    真的在問某個特定商品。只要有品牌陪同（例如「威望魚油」），或
+    product_name 本身不是這類泛用詞彙，都視為足夠具體，交由既有 Product
+    Retrieval／候選判斷機制處理，不另外攔截。
+    """
+    if brand_name and brand_name.strip():
+        return True
+    if not product_name:
+        return False
+    normalized = product_name.strip().lower()
+    return normalized not in _GENERIC_INGREDIENT_OR_CATEGORY_TERMS
+
+
 def extract_brand_and_product(semantic_result: dict, combined_semantic_result: dict | None) -> tuple[str | None, str | None]:
     """依優先使用合併後（圖文合併）語意結果，取出品牌與產品名稱，供 Retriever 查詢使用。
 
@@ -89,6 +126,13 @@ def extract_brand_and_product(semantic_result: dict, combined_semantic_result: d
     Priority 2：只有 Priority 1 真的是空的，才 fallback 用 entities.products
     的第一筆當作查詢目標；不得使用 entities.ingredients（成分不是產品查詢
     目標），也不 hardcode 任何特定產品名稱，純粹是通用的欄位優先權邏輯。
+
+    Round B.2.9 Task A：Priority 2 這個 fallback 額外加上
+    _is_specific_product_identity() 判斷——entities.products 第一筆若是
+    泛用成分／類別詞彙（例如「魚油」）且沒有品牌陪同，視為不足以代表特定
+    產品身分，維持 product_name 為 None（Product Retrieval 正確 skip），
+    不得誤送進資料庫查詢、比對到不相關的商業產品。Priority 1（label_information.
+    product_name）完全不受影響，仍然一律採用。
     """
     source = combined_semantic_result if combined_semantic_result else (
         semantic_result.get("extracted_information", {}) if isinstance(semantic_result, dict) else {}
@@ -106,7 +150,9 @@ def extract_brand_and_product(semantic_result: dict, combined_semantic_result: d
 
     if not product_name:
         entities = _entities_from_source(source)
-        product_name = _first_reasonable_product_entity(entities)
+        candidate_product_name = _first_reasonable_product_entity(entities)
+        if candidate_product_name and _is_specific_product_identity(brand_name, candidate_product_name):
+            product_name = candidate_product_name
 
     return brand_name, product_name
 

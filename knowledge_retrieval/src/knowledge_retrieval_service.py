@@ -157,6 +157,65 @@ def retrieve_product_info(
     attempted_sources: list[str] = []
     any_source_connected = False
 
+    def _select_found_or_ambiguous(matches: list[dict], source_key: str) -> dict | None:
+        """Professor Release Round B.2.9 Task A（Rule 2）：完全沒有
+        brand_name 陪同、且這次查詢回傳一筆以上候選、卻沒有唯一一筆
+        product_name 完全相符（正規化後）時，不得直接 candidates[0]→found
+        ——這種情況通常代表 product_name 其實是泛用詞彙（例如「魚油」），
+        字串部分比對／模糊比對到多筆完全不相關的商業產品，若直接採用第一筆，
+        等於替使用者「選」了一個他從未問過的具體商品。
+
+        只在沒有品牌陪同時才收緊，因為品牌陪同的查詢（例如「威望」+「魚油」）
+        已經有額外的辨識線索，交由既有 adapter 的品牌比對邏輯處理，不在這裡
+        重複判斷；只有唯一一筆候選、或找得到唯一一筆完全相符名稱的候選，
+        仍照既有行為回傳 found，不影響任何既有的精確查詢情境（例如「威望
+        身寶寧」）。
+        """
+        if not matches:
+            return None
+        if len(matches) == 1 or brand_name:
+            return {
+                "status": "found",
+                "source": source_key,
+                "product": matches[0],
+                "candidates": matches,
+                "query": query,
+                "attempted_sources": attempted_sources + [source_key],
+            }
+        normalized_query = _normalize_identity_text(product_name)
+        exact_matches = [
+            m for m in matches
+            if _normalize_identity_text(
+                m.get("matched_product_name")
+                or m.get("product_name")
+                or m.get("name_zh")
+                or m.get("name_en")
+                or m.get("中文品名")
+            )
+            == normalized_query
+        ] if normalized_query else []
+        if len(exact_matches) == 1:
+            return {
+                "status": "found",
+                "source": source_key,
+                "product": exact_matches[0],
+                "candidates": matches,
+                "query": query,
+                "attempted_sources": attempted_sources + [source_key],
+            }
+        return {
+            "status": "confirmation_required",
+            "source": source_key,
+            "product": None,
+            "candidates": matches,
+            "query": query,
+            "attempted_sources": attempted_sources + [source_key],
+            "message": (
+                f"查到 {len(matches)} 筆與「{product_name}」相關的候選產品，"
+                "但沒有品牌資訊可以進一步確認是哪一項，無法直接判定為單一商品。"
+            ),
+        }
+
     if not brand_name and not product_name:
         return {
             "status": "skipped",
@@ -174,15 +233,9 @@ def retrieve_product_info(
             any_source_connected = True
             matches = neo4j_adapter.find_health_food_product(brand_name, product_name, debug=debug)
             _debug_log_product_search("Neo4j Product", brand_name, product_name, f"已連線，找到 {len(matches)} 筆資料")
-            if matches:
-                return {
-                    "status": "found",
-                    "source": "neo4j_product",
-                    "product": matches[0],
-                    "candidates": matches,
-                    "query": query,
-                    "attempted_sources": attempted_sources + ["neo4j_product"],
-                }
+            selected = _select_found_or_ambiguous(matches, "neo4j_product")
+            if selected:
+                return selected
             attempted_sources.append("neo4j_product(connected_no_match)")
         else:
             attempted_sources.append("neo4j_product(not_connected)")
@@ -201,15 +254,9 @@ def retrieve_product_info(
             any_source_connected = True
             matches = neo4j_adapter.find_supplement_product(brand_name, product_name, debug=debug)
             _debug_log_product_search("Neo4j SupplementProduct", brand_name, product_name, f"已連線，找到 {len(matches)} 筆資料")
-            if matches:
-                return {
-                    "status": "found",
-                    "source": "neo4j_supplement_product",
-                    "product": matches[0],
-                    "candidates": matches,
-                    "query": query,
-                    "attempted_sources": attempted_sources + ["neo4j_supplement_product"],
-                }
+            selected = _select_found_or_ambiguous(matches, "neo4j_supplement_product")
+            if selected:
+                return selected
             attempted_sources.append("neo4j_supplement_product(connected_no_match)")
         else:
             attempted_sources.append("neo4j_supplement_product(not_connected)")
@@ -228,15 +275,9 @@ def retrieve_product_info(
             any_source_connected = True
             matches = tfda_adapter.find_product(brand_name, product_name, debug=debug)
             _debug_log_product_search("TFDA", brand_name, product_name, f"已連線，找到 {len(matches)} 筆資料")
-            if matches:
-                return {
-                    "status": "found",
-                    "source": "tfda",
-                    "product": matches[0],
-                    "candidates": matches,
-                    "query": query,
-                    "attempted_sources": attempted_sources + ["tfda"],
-                }
+            selected = _select_found_or_ambiguous(matches, "tfda")
+            if selected:
+                return selected
             attempted_sources.append("tfda(connected_no_match)")
         else:
             attempted_sources.append("tfda(not_connected)")

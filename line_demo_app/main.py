@@ -1,5 +1,8 @@
+import re
 import sys
+import time
 import traceback
+import unicodedata
 import uuid
 from datetime import datetime
 
@@ -40,6 +43,7 @@ from report_agent import (
     extract_claims_and_evidence_mentions,
     extract_page_context_claims_and_evidence,
     build_url_product_data_view,
+    build_ingredient_effect_summaries,
 )
 from templates import (
     build_risk_report_flex,
@@ -61,8 +65,29 @@ from templates import (
     build_interaction_detail_flex,
     build_url_detailed_analysis_flex,
     build_url_product_data_flex,
+    build_multimodal_image_receipt_flex,
+    build_multimodal_image_receipt_text,
+    build_multimodal_question_recorded_flex,
+    build_multimodal_question_recorded_text,
+    build_multimodal_start_analysis_wait_text,
+    build_multimodal_still_processing_text,
+    build_multimodal_ready_flex,
+    build_multimodal_ready_text,
+    build_multimodal_partial_failure_notice,
+    build_multimodal_all_images_failed_text,
+    build_multimodal_auto_start_all_failed_text,
+    build_multimodal_max_images_flex,
+    build_multimodal_identity_conflict_flex,
+    build_multimodal_hard_conflict_flex,
+    build_compact_insufficient_flex,
+    build_usage_first_flex,
+    build_general_supplement_need_flex,
+    build_clarification_ask_again_flex,
+    build_ingredient_effects_detail_flex,
 )
 import analysis_context
+import pending_multimodal_bundle
+import multimodal_merge
 
 try:
     from app_config import LINE_DEMO_INPUT_DIR
@@ -76,7 +101,7 @@ try:
         push_flex,
     )
     from researcher_agent import (
-        analyze_user_image,
+        analyze_user_image_semantic_only,
         analyze_user_speech,
         analyze_user_text_or_link,
         find_similar_brand_candidates,
@@ -85,6 +110,7 @@ try:
         run_exact_product_ingredient_enrichment,
         run_ingredient_effect_retrieval,
         run_registration_candidate_suggestion,
+        run_knowledge_retrieval,
     )
     import user_profile_repository as profile_repo
     from profile_input_parser import parse_profile_list_input
@@ -101,7 +127,7 @@ except ImportError:
         push_flex,
     )
     from .researcher_agent import (
-        analyze_user_image,
+        analyze_user_image_semantic_only,
         analyze_user_speech,
         analyze_user_text_or_link,
         find_similar_brand_candidates,
@@ -110,6 +136,7 @@ except ImportError:
         run_exact_product_ingredient_enrichment,
         run_ingredient_effect_retrieval,
         run_registration_candidate_suggestion,
+        run_knowledge_retrieval,
     )
     from . import user_profile_repository as profile_repo
     from .profile_input_parser import parse_profile_list_input
@@ -125,10 +152,14 @@ ERROR_REPLY_TEXT = '分析時發生問題，請稍後再試。若是圖片或語
 # 而不是整段時間都沒有任何回應。純文字訊息也一律先回覆等待訊息，
 # 因為文字訊息同樣要經過意圖判斷＋語意萃取＋知識庫查詢，不是瞬間完成。
 WAITING_MESSAGES = {
-    "image": (
-        "📷 呷安心小助教正在分析照片，請稍候…\n"
-        "AI 正在辨識包裝內容並查詢資料庫，預計需要 5~10 秒。"
-    ),
+    # Round B.1 Task 1／2：這則訊息是收到圖片當下「同步」立即回覆的 ack，
+    # 這時候後端還不知道使用者是不是還要繼續傳照片（Pending Multimodal
+    # Bundle collecting 階段），措辭刻意保守中性，不得宣稱「正在分析」「AI
+    # 正在查詢資料庫」——那句話本輪真實 LINE 測試發現會讓使用者誤以為正式
+    # 分析已經開始，因而困惑「我照片都還沒傳完，為什麼已經開始分析？」。
+    # 真正「已收到第 X 張照片」的明確 receipt 由背景工作完成 OCR 後另外送出
+    # （見 _handle_multimodal_image_receipt()）。
+    "image": "📷 照片已收到，正在整理中，請稍候一下下…",
     "speech": (
         "🎤 呷安心小助教正在分析語音，請稍候…\n"
         "AI 正在將語音轉成文字並查詢資料庫，預計需要 5~10 秒。"
@@ -166,6 +197,635 @@ PENDING_SPEECH_CANDIDATES: dict[str, dict] = {}
 SPEECH_CANDIDATE_TTL_SECONDS = 5 * 60
 SPEECH_CANDIDATE_ACTIONS = {"confirm_speech_candidate", "decline_speech_candidate"}
 SPEECH_CANDIDATE_EXPIRED_MESSAGE = "這則建議已失效，請重新用語音或文字查詢一次。"
+
+
+# ---------------------------------------------------------------------------
+# Round B.2.2 Task 9-15：Pending Clarification State——真實 LINE 測試發現：
+# 系統剛顯示「這些照片看起來不是同一項產品」，使用者自然回「一樣」，但這
+# 句話不是一個新的保健食品問題，直接丟進 classify_intent()／語意萃取／
+# Risk Analysis 會產生「目前資訊不足」這種答非所問的結果。
+#
+# 這裡刻意只做「短期、明確、UI-driven」的暫存狀態，不是通用聊天記憶——
+# 只有系統真的主動提出一個「需要使用者確認」的問題時才會建立（目前只有
+# multimodal_identity_conflict 這一種），且只認非常有限、高信心的 literal
+# 回覆（一樣／是／對／不是...），完全不做語意層面的猜測或自由對話。
+# 與 PENDING_DISAMBIGUATION（候選產品清單）／PENDING_SPEECH_CANDIDATES
+# （語音誤聽建議）同一慣例：memory-only、有 TTL、owner isolation。
+# ---------------------------------------------------------------------------
+PENDING_CLARIFICATIONS: dict[str, dict] = {}
+CLARIFICATION_TTL_SECONDS = 8 * 60
+
+# Task 12：只允許非常有限、高信心的 literal reply mapping，不建立通用聊天
+# NLP engine——用「完全相等」比對（去頭尾空白後），不是子字串／關鍵字比對，
+# 避免誤攔截使用者其他正常輸入。
+_CLARIFICATION_CONFIRM_REPLIES = {
+    "一樣", "是", "對", "同一個", "同一樣", "是同一個", "就是同一個產品", "一樣的", "是的", "沒錯",
+}
+_CLARIFICATION_REJECT_REPLIES = {
+    "不是", "不一樣", "不同", "分開", "不是同一個", "不一樣的", "不同產品",
+}
+# Task 13：語意不明但看起來像是在回應剛才問題的短句——重新問一次，不跑
+# 正式分析。
+_CLARIFICATION_AMBIGUOUS_REPLIES = {"嗯", "那個", "怎麼辦", "不知道", "蛤", "什麼"}
+
+CLARIFICATION_ASK_AGAIN_TEXT = "您是要確認這些照片是同一個產品嗎？"
+
+
+def _create_clarification(owner_line_user_id: str, clarification_type: str, payload: dict) -> None:
+    """Task 10：只有系統真的提出一個需要使用者確認的問題時才建立，不是
+    每一則回覆都建立。同一個使用者同時只會有一筆待確認狀態（新的會覆蓋
+    舊的，沿用 PENDING_DISAMBIGUATION 同一套「最新一筆才算數」慣例）。
+    """
+    now = datetime.now()
+    PENDING_CLARIFICATIONS[owner_line_user_id] = {
+        "clarification_id": uuid.uuid4().hex,
+        "type": clarification_type,
+        "payload": payload,
+        "created_at": now,
+    }
+
+
+def _get_active_clarification(owner_line_user_id: str | None) -> dict | None:
+    if not owner_line_user_id:
+        return None
+    pending = PENDING_CLARIFICATIONS.get(owner_line_user_id)
+    if pending is None:
+        return None
+    age_seconds = (datetime.now() - pending["created_at"]).total_seconds()
+    if age_seconds > CLARIFICATION_TTL_SECONDS:
+        # Task 25-18：過期的待確認狀態不可以再被拿來回答，直接清掉。
+        PENDING_CLARIFICATIONS.pop(owner_line_user_id, None)
+        return None
+    return pending
+
+
+def _clear_clarification(owner_line_user_id: str | None) -> None:
+    if owner_line_user_id:
+        PENDING_CLARIFICATIONS.pop(owner_line_user_id, None)
+
+
+def _classify_clarification_reply(text: str) -> str | None:
+    """回傳 "confirm"／"reject"／"ambiguous"／None（完全無法辨識，交由
+    呼叫端決定要不要當成一般文字繼續往下處理，例如使用者其實已經換了個
+    新問題，見 Section 23：real health question still enters pipeline）。
+    """
+    stripped = (text or "").strip()
+    if not stripped:
+        return None
+    if stripped in _CLARIFICATION_CONFIRM_REPLIES:
+        return "confirm"
+    if stripped in _CLARIFICATION_REJECT_REPLIES:
+        return "reject"
+    if stripped in _CLARIFICATION_AMBIGUOUS_REPLIES:
+        return "ambiguous"
+    return None
+
+
+# Task 15：短句、非行動性內容——沒有 pending clarification 時，使用者單獨
+# 輸入這類詞彙也不該觸發完整 Product Retrieval／Interaction／Risk
+# Analysis（那樣一定會得到「目前資訊不足」這種答非所問的結果）。刻意用
+# 「完全相等」比對，不是子字串／關鍵字比對——「魚油可以嗎」「這個有登記
+# 嗎」這類真正的問題都不在這個集合裡，不會被誤攔截。
+_NON_ACTIONABLE_CONTEXTUAL_TEXTS = (
+    _CLARIFICATION_CONFIRM_REPLIES
+    | _CLARIFICATION_REJECT_REPLIES
+    | _CLARIFICATION_AMBIGUOUS_REPLIES
+    | {"好", "知道了", "謝謝", "可以", "了解", "OK", "ok", "好的", "喔", "嗯嗯"}
+)
+
+
+def _is_non_actionable_contextual_text(text: str) -> bool:
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    return stripped in _NON_ACTIONABLE_CONTEXTUAL_TEXTS
+
+
+NON_ACTIONABLE_CONTEXTUAL_REPLY_TEXT = (
+    "我還不確定您指的是哪一項。如果是接著剛才的產品，可以告訴我「同一個產品」或重新傳照片。"
+)
+
+
+# ---------------------------------------------------------------------------
+# Professor Release Round — Rich Menu Integration Patch Task A：LINE OA
+# Rich Menu「直接問問題」／「語音詢問」兩個文字入口，OA Manager 固定送出
+# 的 payload 文字（使用者點按鈕才會送出，不是自己輸入的自然句子）。這裡
+# 只需要顯示簡短使用說明，絕對不能進入 classify_intent()／語意萃取／
+# Product Retrieval／Interaction Retrieval／Risk Analysis／LLM report
+# generation，也不得建立新的 Analysis Context、不得清除既有 Recent
+# Analysis Context 或 Pending Multimodal Bundle（見下方 callback() 內
+# 呼叫點：刻意放在文字訊息 routing 最前段，比 profile／onboarding／
+# disambiguation／clarification／Pending Bundle／Recent Analysis
+# Follow-up 都早，確保這兩個固定 payload 永遠不會被其他狀態化流程攔截、
+# 誤判、或觸發任何副作用）。
+#
+# Task B：只用「完全相等」比對（前後 strip whitespace），不得使用
+# contains／關鍵字／fuzzy matching——「我想問魚油」「我想詢問魚油和
+# 紅麴」「我想使用語音問魚油」（使用者自己輸入的自然句子）都不在這個
+# mapping 裡，完全不受影響，仍會走既有分析流程。
+RICH_MENU_TEXT_ACTIONS = {
+    "我想詢問保健食品問題": (
+        "可以直接問我喔！\n"
+        "例如：\n"
+        "・魚油可以跟紅麴一起吃嗎？\n"
+        "・這個保健食品怎麼吃？\n"
+        "・葉黃素有什麼作用？\n"
+        "也可以直接貼產品名稱或網址給我。"
+    ),
+    "我想使用語音詢問": (
+        "可以直接傳一段語音給我 🎙\n"
+        "例如說：\n"
+        "『魚油可以跟紅麴一起吃嗎？』\n"
+        "『這個產品怎麼吃？』\n"
+        "我會先把語音轉成文字，再幫您查詢。"
+    ),
+}
+
+
+def _match_rich_menu_text_action(user_text: str) -> str | None:
+    """回傳固定的使用說明文字，找不到相符的 Rich Menu payload 時回傳
+    None——呼叫端只有拿到非 None 才會攔截，找不到就完全不影響既有行為。
+    """
+    if not isinstance(user_text, str):
+        return None
+    return RICH_MENU_TEXT_ACTIONS.get(user_text.strip())
+
+
+# ---------------------------------------------------------------------------
+# Round B.2.4 Task 17-30：Recent Analysis Follow-up Context——刻意不是通用
+# 聊天記憶。Pending Multimodal Bundle 只負責收集照片，分析完成後 bundle
+# 就 finalized；但使用者常常會自然地接著問「那一天吃幾顆？」「有什麼要
+# 注意？」「那這個跟紅麴呢？」，這裡只記住「最近一次成功分析結果的
+# analysis_id」（owner_line_user_id／analysis_id／created_at，不複製 raw
+# OCR、完整健康檔案或完整對話），真正資料仍然只存在 analysis_context
+# store 裡；TTL 不得長於 ANALYSIS_CONTEXT_TTL_SECONDS（直接沿用同一個
+# 常數，不另外訂一個可能更長的值）。
+# ---------------------------------------------------------------------------
+RECENT_ANALYSIS_BY_OWNER: dict[str, dict] = {}
+RECENT_ANALYSIS_TTL_SECONDS = analysis_context.ANALYSIS_CONTEXT_TTL_SECONDS
+
+
+def _set_recent_analysis(owner_line_user_id: str | None, analysis_id: str | None) -> None:
+    """Task 19：只有正式成功建立 Analysis Context（Product Verification／
+    Ingredient Risk 依附的 Product Verification context／Interaction／URL
+    Analysis）時才會被呼叫——hard conflict／cancel／all image
+    failed／true insufficient 這幾種情況本來就不會走到會呼叫這裡的
+    程式碼路徑（見 _build_outgoing_message()／
+    _finalize_multimodal_bundle_and_push() 的呼叫點），不需要另外判斷。
+    """
+    if not owner_line_user_id or not analysis_id:
+        return
+    RECENT_ANALYSIS_BY_OWNER[owner_line_user_id] = {
+        "analysis_id": analysis_id,
+        "created_at": datetime.now(),
+    }
+
+
+def _clear_recent_analysis(owner_line_user_id: str | None) -> None:
+    """Task 29：Context Reset——新 bundle 開始收圖／新 URL／取消重來／hard
+    conflict 時呼叫，避免上一個主題被誤帶到下一次查詢。"""
+    if owner_line_user_id:
+        RECENT_ANALYSIS_BY_OWNER.pop(owner_line_user_id, None)
+
+
+def _get_recent_analysis_context(owner_line_user_id: str | None) -> dict | None:
+    """Task 18／30：同時檢查 pointer 本身的 TTL，以及底層 analysis_context
+    是否仍然存在、未過期、owner 相符（analysis_context.get_analysis_context()
+    本身已經做 owner 驗證，這裡再疊一層 pointer TTL，確保不長於
+    ANALYSIS_CONTEXT_TTL_SECONDS）。任一邊過期／不存在都视為沒有可用的
+    recent analysis，並順手清掉這個過期的 pointer。
+    """
+    if not owner_line_user_id:
+        return None
+    pointer = RECENT_ANALYSIS_BY_OWNER.get(owner_line_user_id)
+    if pointer is None:
+        return None
+    age_seconds = (datetime.now() - pointer["created_at"]).total_seconds()
+    if age_seconds > RECENT_ANALYSIS_TTL_SECONDS:
+        RECENT_ANALYSIS_BY_OWNER.pop(owner_line_user_id, None)
+        return None
+    context = analysis_context.get_analysis_context(pointer["analysis_id"], owner_line_user_id)
+    if context is None:
+        RECENT_ANALYSIS_BY_OWNER.pop(owner_line_user_id, None)
+        return None
+    return context
+
+
+# Task 20-27：只做非常有限的關鍵字比對分類，不建立通用聊天 NLP engine、也
+# 不靠 GPT 猜「這是不是在問上一個產品」——follow-up 類型分類本身完全
+# deterministic；只有「interaction」follow-up 需要額外抽取問題裡提到的
+# 新成分名稱（例如「紅麴」）時，才重用既有的
+# _extract_question_semantic_entities()（與 Pending Bundle 問題語意萃取
+# 共用同一個函式，不是新增的猜測邏輯，語意萃取本身的職責一直都只是「抽取
+# 這句話提到的實體」，不是「判斷這兩張照片是不是同一產品」）。
+_FOLLOWUP_FULL_INGREDIENTS_KEYWORDS = ["全部成分", "完整成分", "所有成分", "完整標示", "全部的成分"]
+_FOLLOWUP_INGREDIENTS_KEYWORDS = [
+    "有哪些成分", "成分有哪些", "什麼成分", "有什麼成分", "成分是什麼", "主要成分",
+    "成分作用", "有什麼作用", "作用是什麼",
+]
+_FOLLOWUP_USAGE_KEYWORDS = [
+    "怎麼吃", "怎麼使用", "如何使用", "怎麼服用", "怎麼喝", "用法", "用量",
+    "吃幾顆", "服用方式", "食用方式", "怎麼保存", "如何保存", "保存方式", "劑量",
+]
+_FOLLOWUP_WARNINGS_KEYWORDS = [
+    "注意事項", "要注意", "禁忌", "副作用", "過敏", "警語", "要小心", "不適合", "需要注意",
+]
+_FOLLOWUP_SOURCES_KEYWORDS = ["資料來源", "來源呢", "哪裡來的", "根據什麼", "怎麼知道", "有根據嗎", "查看來源"]
+
+# Round B.2.5 Task 2-6：Elliptical Interaction Follow-up——搭配詢問連接詞
+# 本身就是「詢問兩項東西搭配」的強訊號，即使句子完全省略主詞／代名詞
+# （例如「跟紅麴一起呢？」，中文口語很常見同時省略主詞和動詞），只要同時
+# 符合 Recent Analysis Context 存在、沒有 active bundle、沒有 pending
+# clarification（呼叫端 main.py 文字流程已經確保這三項），且既有語意萃取
+# 能從句子裡找到至少一個「新的搭配項目」，就視為
+# elliptical_interaction_followup——不強制要求句子裡另外出現「這個」這類
+# 代名詞（那是給 usage／warnings／ingredients／sources 這類「可能是全新
+# 主題」的句型判斷用，見 _is_follow_up_new_topic()；pairing connector 存在
+# 時，句子在文法上就已經不可能是單獨、獨立的新主題，不需要再靠代名詞
+# 佐證）。
+_ELLIPTICAL_PAIR_CONNECTORS = ["跟", "和", "與", "搭", "一起"]
+
+# Round B.2.8 Task A：General Supplement Need Answer-first——真實 LINE 發現
+# 「我平常有吃魚，還需要另外吃魚油嗎？」這類問題，因為沒有命中
+# intent_classifier.py 任何關鍵字（沒有具體品牌／產品名稱，也沒有
+# 「保健食品／保健品」這類泛用詞），會落到 general intent，套用完整的
+# generate_demo_report()／build_risk_report_flex() 風險報告卡，答非所問
+# 又過長。這裡刻意不修改 classify_intent()、不新增 intent taxonomy——只是
+# 一個非常窄的 presentation-routing 前置判斷：句子裡同時出現「已經／平常
+# 有在攝取某種食物」的線索，與「是否還需要額外補充」的疑問，才視為這類
+# 問題。兩個 pattern 都是通用詞彙組合，不是針對任何單一句子 hardcode。
+_ALREADY_CONSUMING_DIET_PATTERN = re.compile(r"(?:已經|已经|平常|原本|本來|一直).{0,10}(?:有吃|有在吃|吃)")
+_SUPPLEMENT_NECESSITY_QUESTION_PATTERN = re.compile(r"(?:還需要|還要|需不需要|要不要|有需要|需要)")
+
+
+def _is_general_supplement_need_question(text: str) -> bool:
+    """回傳 True 只代表「這句話同時符合兩個通用語意線索」，呼叫端還要另外
+    確認沒有具體產品身分（見 _build_outgoing_message() 呼叫端），避免
+    誤攔截「這個保健食品需要另外補充維生素嗎」這類其實有具體產品的問題。
+    """
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    return bool(
+        _ALREADY_CONSUMING_DIET_PATTERN.search(stripped)
+        and _SUPPLEMENT_NECESSITY_QUESTION_PATTERN.search(stripped)
+    )
+
+
+# Professor Release Round B.2.9 Task A：真實 LINE E2E 發現「我平常有在吃
+# 魚，還需要另外吃魚油嗎？」這句話，語意萃取有時會把「魚油」放進
+# entities.products（而不是 entities.ingredients），導致
+# _has_reasonable_product_identity() 誤判成「已辨識到具體產品身分」而跳過
+# 上方的一般保健諮詢攔截，最終讓 Product Retrieval 用「魚油」查到多筆不相關
+# 候選、選第一筆當作 retrieved_product（例如「威望高濃度魚油」），答非所問
+# 又像是替使用者做了它從未問過的品牌推薦。這裡與
+# research_pipeline/src/product_retrieval_bridge.py 的同名常數保持同步
+# （純粹是泛用成分／類別詞彙清單，不是任何特定品牌，也不是醫療知識庫）。
+_GENERIC_INGREDIENT_OR_CATEGORY_TERMS = {
+    "魚油", "深海魚油", "omega-3", "omega3", "omega 3",
+    "葉黃素", "紅麴", "紅曲",
+    "維生素d", "維他命d", "維生素c", "維他命c", "維生素b", "維他命b",
+    "dha", "epa", "益生菌", "膠原蛋白", "葡萄糖胺",
+}
+
+
+def _has_only_generic_ingredient_product_signal(label_info: dict, entities: dict) -> bool:
+    """entities.products／label_info 是否「只」含有泛用成分／類別詞彙（沒有
+    品牌陪同、也沒有 label_information 明確辨識出的產品名稱）。
+
+    不修改 _has_reasonable_product_identity() 本身（該函式同時供
+    _is_multimodal_analysis_insufficient()／_build_image_ordinary_food_notice()
+    使用，改動範圍過大），只在一般保健諮詢攔截這個特定判斷點，額外排除
+    「entities.products 全部都是泛用成分／類別詞彙」的情況——這種情況下
+    _has_reasonable_product_identity() 雖然回傳 True，但實際上並沒有辨識到
+    任何具體商品，不該因此放棄攔截、讓問題掉進完整風險報告。
+    """
+    if label_info.get("brand_name") or label_info.get("product_name"):
+        return False
+    brands = entities.get("brands")
+    if isinstance(brands, list) and any(isinstance(v, str) and v.strip() for v in brands):
+        return False
+    products = entities.get("products")
+    if not isinstance(products, list):
+        return False
+    reasonable_products = [v.strip() for v in products if isinstance(v, str) and v.strip()]
+    if not reasonable_products:
+        return False
+    return all(
+        v.lower() in _GENERIC_INGREDIENT_OR_CATEGORY_TERMS for v in reasonable_products
+    )
+
+
+# Task 20：判斷「明確新主題」用的上下文參照詞——句子裡出現這些詞時，代表
+# 問題是承接剛才的分析結果，不是在問一個全新、獨立命名的產品／成分。與
+# 既有 _DEICTIC_PRODUCT_TERMS（Round B.2 專用於 Product Retrieval 查詢
+# 字串本身的指示代名詞過濾，語意相近但用途不同）刻意分開一份常數，避免
+# 兩處互相牽動。
+_FOLLOWUP_CONTEXT_REFERENCE_TERMS = {
+    "這個", "這些", "這款", "它", "該產品", "這項產品", "這款產品", "這個產品",
+    "那個", "剛剛", "剛才",
+}
+
+
+def _classify_follow_up_question(user_text: str) -> str | None:
+    """回傳 "usage"／"warnings"／"ingredients_full"／"ingredients"／
+    "interaction"，或 None（不是任何已知的 follow-up 類型）。只做關鍵字
+    命中判斷，不代表最終一定會被當成 follow-up 處理——呼叫端還要另外
+    確認不是「明確新主題」（見 _is_follow_up_new_topic()）。
+
+    Round B.2.5：interaction 的偵測改成獨立的 elliptical pair connector
+    前置判斷（見 _handle_follow_up_question() 開頭），這裡不再處理——原本
+    「classify_intent()==interaction_query」與「句子裡有跟／和」兩條規則
+    合併進那個更完整的判斷（同時涵蓋完全省略主詞的省略句，例如「跟紅麴
+    一起呢？」），避免兩處邏輯分裂、互相打架。
+    """
+    stripped = (user_text or "").strip()
+    if not stripped:
+        return None
+    if any(keyword in stripped for keyword in _FOLLOWUP_FULL_INGREDIENTS_KEYWORDS):
+        return "ingredients_full"
+    if any(keyword in stripped for keyword in _FOLLOWUP_USAGE_KEYWORDS):
+        return "usage"
+    if any(keyword in stripped for keyword in _FOLLOWUP_WARNINGS_KEYWORDS):
+        return "warnings"
+    if any(keyword in stripped for keyword in _FOLLOWUP_SOURCES_KEYWORDS):
+        return "sources"
+    if any(keyword in stripped for keyword in _FOLLOWUP_INGREDIENTS_KEYWORDS):
+        return "ingredients"
+    return None
+
+
+def _is_follow_up_new_topic(user_text: str) -> bool:
+    """Task 20：明確新主題判斷——句子包含明確的上下文參照詞時，一定是
+    承接上一個主題（例如「這些成分有什麼作用？」）；否則才用既有語意
+    萃取確認問題裡有沒有另外命名一個獨立的新產品／成分（例如「葉黃素有
+    什麼作用？」），有的話代表使用者已經換了主題，不應該被當成上一個
+    產品的 follow-up、也不得把上一個產品的 context 悄悄帶進這次回答。
+    """
+    stripped = (user_text or "").strip()
+    if any(term in stripped for term in _FOLLOWUP_CONTEXT_REFERENCE_TERMS):
+        return False
+    entities = _extract_question_semantic_entities(stripped)
+    return bool(entities.get("products") or entities.get("ingredients"))
+
+
+def _handle_follow_up_usage(reply_token: str, context: dict) -> None:
+    """Task 23：只使用 context 裡既有的 label_usage，不自行推算劑量。"""
+    usage = context.get("label_usage")
+    if usage:
+        text = f"包裝標示：{usage}\n\n請以實際產品包裝標示為準。"
+    else:
+        text = "我剛才沒有辨識到清楚的食用方式，可以補拍用法／食用方式標示。"
+    reply_text(reply_token, text)
+
+
+def _handle_follow_up_warnings(reply_token: str, context: dict) -> None:
+    """Task 24：只使用 label_warnings／allergen_info／interaction_warnings，
+    不得 LLM 自行補醫療建議。"""
+    items = _dedupe_evidence_list(
+        list(context.get("label_warnings") or []) + list(context.get("label_allergen_info") or [])
+    )
+    for warning in (context.get("interaction_warnings") or [])[:3]:
+        if not isinstance(warning, dict):
+            continue
+        subject = warning.get("subject")
+        obj = warning.get("object")
+        if subject and obj:
+            items.append(f"{subject}與{obj}可能有交互作用，建議留意")
+    items = items[:3]
+    if items:
+        text = "根據先前辨識到的資訊，需要留意：\n" + "\n".join(f"• {item}" for item in items)
+    else:
+        text = "先前的分析沒有辨識到明確的警語或過敏原標示，建議仍以實際包裝標示為準。"
+    reply_text(reply_token, text)
+
+
+def _handle_follow_up_ingredients(reply_token: str, context: dict, *, full: bool) -> None:
+    """Task 25：「有哪些成分？」用 analysis ingredients（≤5，Task 22）；
+    「全部成分呢？」改用 full-label ingredients。"""
+    if full:
+        items = context.get("label_ingredients") or []
+        if items:
+            shown = items[:15]
+            text = "完整成分標示：" + "、".join(shown)
+            if len(items) > len(shown):
+                text += f"\n（共 {len(items)} 項，如需完整清單可按先前卡片上的「查看完整標示」。）"
+        else:
+            text = "先前沒有辨識到完整的成分標示，可以補拍成分表照片。"
+    else:
+        items = list(context.get("label_active_ingredients") or context.get("verified_ingredients") or [])[:5]
+        if items:
+            text = "主要成分：" + "、".join(items) + "\n如需完整標示可按先前卡片上的「查看完整標示」。"
+        else:
+            text = "先前沒有辨識到明確的主要成分。"
+    reply_text(reply_token, text)
+
+
+def _handle_follow_up_sources(reply_token: str, context: dict) -> None:
+    """Task 27：完全沿用既有 _build_evidence_source_sections()，不重新跑
+    整個 product pipeline。"""
+    sections = _build_evidence_source_sections(context)
+    if sections:
+        reply_text(reply_token, "\n\n".join(sections))
+    else:
+        reply_text(reply_token, NO_VERIFIED_PRODUCT_SOURCE_MESSAGE)
+
+
+def _run_follow_up_interaction_and_push(
+    user_id: str, context: dict, new_terms: list[str], user_text: str, is_contextual_pair_query: bool = False
+) -> None:
+    """Task 26／Round B.2.5 Task 5-7：背景工作——重用最近產品的「成分證據」
+    （不是 display product_name 本身，見下方）＋這次追問裡新萃取到的成分／
+    產品（例如「紅麴」），組成 combined_semantic_result 交給既有
+    run_knowledge_retrieval()／interaction_checker.py 判斷，不修改
+    interaction_checker.py、不重新設計交互作用引擎。
+
+    Round B.2.5 Task 7：product_ingredients 只從 context 既有的
+    label_active_ingredients／verified_ingredients／ingredient_evidence
+    取（例如 Omega-3／挪威高濃度魚油／rTG魚油／魚油），不是直接把
+    「配方時代85%高濃度頂級魚油」這個 display 名稱當成分——沿用既有
+    alias／interaction retrieval 機制自己找出 canonical 魚油，這裡不新增
+    任何「品牌＝成分」的 hardcode。
+
+    new_terms 放進 entities.supplements（既有 schema 欄位，
+    query_builder.build_knowledge_query() 本來就會讀取當 objects），不是
+    合併進 entities.ingredients（那是 subjects）——結構化地把「這是在問
+    搭配對象」表達出來，不需要仰賴 raw_text 掃描才找得到 object。
+    raw_content.text 仍然放使用者這句追問的原文（不自己合成句子，
+    B.2 Task 11 的教訓：合成句子會引入 ENTITY_ALIASES 誤判的新錯誤）。
+    """
+    try:
+        product_ingredients = list(
+            context.get("label_active_ingredients")
+            or context.get("verified_ingredients")
+            or context.get("ingredient_evidence")
+            or []
+        )
+        combined_semantic_result = {
+            "label_information": {
+                "product_name": context.get("product_name"),
+                "brand_name": context.get("brand_name"),
+                "active_or_key_ingredients": product_ingredients,
+            },
+            "entities": {
+                "ingredients": list(product_ingredients),
+                "products": [],
+                "brands": [],
+                "supplements": list(new_terms),
+            },
+            "claims": [],
+            "evidence_mentions": [],
+            "raw_content": {"text": user_text or ""},
+        }
+        pipeline_result = {
+            "pipeline": {"input_type": context.get("input_type") or "text"},
+            "original_input": {},
+            "tool_stage": {"tool_name": "followup_interaction", "tool_result": {}, "analysis_text": ""},
+            "combined_semantic_result": combined_semantic_result,
+            "product_retrieval_stage": {
+                "status": "skipped", "source": None, "product": None, "attempted_sources": [],
+            },
+        }
+        try:
+            knowledge_result = run_knowledge_retrieval(semantic_input=combined_semantic_result, save_outputs=False)
+            knowledge_result = _apply_contextual_pair_override(
+                knowledge_result, new_terms, is_contextual_pair_query
+            )
+            pipeline_result["knowledge_retrieval_stage"] = {
+                "enabled": True,
+                "status": knowledge_result.get("knowledge_status", "unavailable"),
+                "result": knowledge_result,
+                "error": None,
+            }
+        except Exception as exc:
+            print("追問交互作用查詢時發生錯誤：", type(exc).__name__)
+            pipeline_result["knowledge_retrieval_stage"] = {
+                "enabled": True, "status": "failed", "result": None,
+                "error": {"type": type(exc).__name__, "message": str(exc)},
+            }
+        # Round B.2.5 Task 10B：這是接續既有 Recent Analysis Context 的
+        # follow-up，不是一次獨立的新分析。_push_pipeline_report_with_intent()
+        # 內部仍會依 B.2.4 既有規則替這次臨時的 interaction_query 建立一筆
+        # 新的 analysis_context 並嘗試更新 recent pointer（這對「使用者
+        # 直接問魚油跟紅麴會怎樣」這種獨立查詢是正確行為）——但這裡是
+        # 追問，pointer 不應該因此從「產品」悄悄換成這次臨時的交互作用
+        # 查詢，否則接下來「這個有哪些成分？」會找不到原本的產品成分。
+        # 呼叫前後保留原本的 pointer，讓 recent context 繼續指回同一個
+        # 產品。
+        preserved_pointer = RECENT_ANALYSIS_BY_OWNER.get(user_id) if user_id else None
+        _push_pipeline_report_with_intent(user_id, pipeline_result, "interaction_query")
+        if user_id and preserved_pointer is not None:
+            RECENT_ANALYSIS_BY_OWNER[user_id] = preserved_pointer
+    except Exception as exc:
+        print("追問交互作用時發生錯誤：", exc)
+        traceback.print_exc()
+        if user_id:
+            push_text(user_id, ERROR_REPLY_TEXT)
+
+
+def _apply_contextual_pair_override(
+    knowledge_result: dict, new_terms: list[str], is_contextual_pair_query: bool
+) -> dict:
+    """Round B.2.5 Task 5／6：Structured Pair Override。
+
+    只在 is_contextual_pair_query=True（呼叫端已經結構化判斷出這是一句
+    elliptical interaction follow-up，見 _handle_follow_up_question()）時
+    才可能生效；如果 run_knowledge_retrieval() 本身（透過既有
+    interaction_context_classifier.py 對 raw_text 的語氣標記判斷）已經
+    正確得出 pair_query／confirmed_co_use，這裡完全是 no-op——不覆蓋既有
+    正確結果，避免「這個可以跟紅麴一起吃嗎？」這種完整問句的既有行為被
+    改壞（Task 8）。
+
+    只有 interaction_context_classifier.py 因為看不懂省略句（例如「那這個
+    跟紅麴呢？」沒有「嗎／一起吃」這類標記）而保守判成 product_only／
+    uncertain 時，才由這裡告訴下游 wrapper「這是一個詢問搭配的
+    query」——不 fabricate 任何交互作用結果／severity／evidence／
+    relation：assessed_interactions 直接沿用 potential_interactions（這批
+    資料是 run_knowledge_retrieval() 剛剛用 subjects=recent product
+    ingredients、objects=new_terms 做的真實查詢結果，severity 是既有
+    interaction_checker.py 算好的，這裡只是決定要不要把它算進「已確認
+    搭配」），完全不呼叫、不修改 interaction_checker.py／
+    interaction_context_classifier.py 本身。查無資料時保持空清單，不覆蓋
+    成任何看起來「安全」的結果（Task 9：No assessed interaction != safe）。
+    """
+    if not is_contextual_pair_query or not new_terms:
+        return knowledge_result
+    if knowledge_result.get("interaction_context_status") in ("pair_query", "confirmed_co_use"):
+        return knowledge_result
+    potential = knowledge_result.get("interaction_results") or knowledge_result.get("potential_interactions") or []
+    if not potential:
+        return knowledge_result
+    overridden = dict(knowledge_result)
+    overridden["interaction_context_status"] = "pair_query"
+    overridden["interaction_risk_scope"] = "combination"
+    overridden["requested_pair_items"] = list(new_terms)
+    overridden["assessed_interactions"] = potential
+    return overridden
+
+
+def _handle_follow_up_question(
+    user_id: str | None,
+    user_text: str,
+    reply_token: str | None,
+    background_tasks: "BackgroundTasks",
+    context: dict,
+) -> bool:
+    """Task 20-27／Round B.2.5 Task 2-6：Follow-up 主要 dispatch。回傳 True
+    代表這則訊息已經處理完畢（呼叫端應該 continue，不再往下走一般
+    pipeline）；回傳 False 代表不是可辨識的 follow-up（可能是明確新主題，
+    或完全無法辨識），呼叫端應該讓這則訊息繼續走原本的流程。
+
+    Elliptical Interaction Follow-up（Section 2）優先判斷，跳過一般
+    _is_follow_up_new_topic() 檢查——句子裡出現搭配連接詞（跟／和／與／
+    搭／一起）本身在文法上就已經排除「這是一句獨立新主題」的可能性，即使
+    完全省略主詞（「跟紅麴一起呢？」），也不需要另外出現「這個」這類
+    代名詞佐證。
+    """
+    stripped = (user_text or "").strip()
+    if not stripped:
+        return False
+
+    if any(connector in stripped for connector in _ELLIPTICAL_PAIR_CONNECTORS):
+        entities = _extract_question_semantic_entities(stripped)
+        new_terms = _dedupe_evidence_list(
+            list(entities.get("ingredients") or []) + list(entities.get("products") or [])
+        )
+        if new_terms:
+            if not reply_token:
+                return True
+            # Task 22／26：interaction 屬於「複雜 structured result」，允許
+            # 用既有 Interaction Flex，但仍先回覆等待訊息＋背景執行，與其他
+            # 需要查詢知識庫的既有流程一致，不阻塞 webhook。
+            reply_text(reply_token, WAITING_MESSAGES["text"])
+            background_tasks.add_task(
+                _run_follow_up_interaction_and_push, user_id, context, new_terms, user_text, True
+            )
+            return True
+        # 有搭配連接詞，但語意萃取抽不到任何具體成分／產品名稱（例如
+        # 「那這個呢？」根本沒有指名任何搭配對象），不是可執行的 follow-up，
+        # 交回一般流程處理，繼續往下嘗試其他 follow-up 類型／既有 pipeline。
+
+    follow_up_kind = _classify_follow_up_question(user_text)
+    if follow_up_kind is None:
+        return False
+    if _is_follow_up_new_topic(user_text):
+        # Task 20：例如「葉黃素有什麼作用？」——有明確、獨立命名的新主題，
+        # 不得把上一個產品（例如魚油）的 context 帶進這次回答。
+        return False
+    if not reply_token:
+        return True
+
+    if follow_up_kind == "usage":
+        _handle_follow_up_usage(reply_token, context)
+    elif follow_up_kind == "warnings":
+        _handle_follow_up_warnings(reply_token, context)
+    elif follow_up_kind == "ingredients_full":
+        _handle_follow_up_ingredients(reply_token, context, full=True)
+    elif follow_up_kind == "ingredients":
+        _handle_follow_up_ingredients(reply_token, context, full=False)
+    elif follow_up_kind == "sources":
+        _handle_follow_up_sources(reply_token, context)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1033,6 +1693,15 @@ def _create_product_verification_analysis_context(
     # 取得的 OCR／Vision／語意萃取證據。
     ingredient_evidence, ingredient_evidence_source = resolve_ingredient_evidence(pipeline_result, report)
 
+    # Round B.2.9 Task E：15 分鐘內的追問（例如看完產品卡後接著問「這算是
+    # 保健食品嗎？功效是什麼」）需要用到包裝本身標示的宣稱內容與這次官方
+    # 產品查詢的實際狀態，不能只在 url_claim_query（_create_url_claim_analysis_context()
+    # 既有欄位）才保存，Product Verification 這條路徑也要一併保存，供
+    # 追問時判斷「有沒有查到官方紀錄」「包裝本身寫了什麼」，不需要重新
+    # 分析一次。
+    claims, _evidence_mentions = extract_claims_and_evidence_mentions(pipeline_result)
+    official_record_found = product_stage.get("status") == "found"
+
     # registration_query 本身不執行交互作用檢索（見 INTENTS_WITHOUT_INTERACTION_CHECK），
     # 這裡不額外重跑一次知識庫查詢，只在 pipeline_result 本身已經含有交互作用
     # 資料（product_query／health_food_query）時才讀取既有計分結果；
@@ -1073,6 +1742,24 @@ def _create_product_verification_analysis_context(
         label_net_content=(label_info.get("net_content") or None),
         entity_ingredients=_dedupe_evidence_list(entities.get("ingredients")),
         input_type=pipeline_result.get("pipeline", {}).get("input_type"),
+        # Round B.2.1 Task 6／20：包裝辨識到的字號候選（只有 Bundle 流程
+        # 才有，見 multimodal_bundle_stage）／真的比對到官方資料的那一筆
+        # （若 product_retrieval_stage 是透過 _try_official_identifier_lookup()
+        # 命中），供「查看資料來源」（Task 20-25）呈現使用，不影響既有
+        # Product Verification 語意。
+        package_identifiers=(pipeline_result.get("multimodal_bundle_stage") or {}).get("package_identifiers") or [],
+        matched_package_identifier=product_stage.get("matched_package_identifier"),
+        # Round B.2.8 Task C／Section 6：只有 Bundle（多圖）流程才有值，見
+        # multimodal_merge._extract_foreign_regulatory_observation()——純
+        # OCR 觀察，不是官方驗證，供「查看資料來源」／主卡誠實顯示使用。
+        foreign_product_evidence=(pipeline_result.get("multimodal_bundle_stage") or {}).get(
+            "foreign_product_evidence"
+        ),
+        # Round B.2.9 Task E：包裝本身的宣稱內容與這次官方查詢狀態，供 15
+        # 分鐘內的追問（例如「這算是保健食品嗎？功效是什麼」）判斷用，見
+        # 上方呼叫前的說明。
+        claims=claims,
+        official_record_found=official_record_found,
     )
 
 
@@ -1231,6 +1918,24 @@ def _build_outgoing_message(pipeline_result: dict, intent: str, user_id: str | N
     ).get("input_type") == "link":
         intent = "general"
 
+    # Round B.2.8 Task A：General Supplement Need Answer-first——只在
+    # intent 已經落到 general、輸入是純文字（不是 URL 頁面內容／圖片辨識
+    # 結果，避免誤判到不相關的文字）、且完全沒有辨識到具體品牌／產品身分
+    # 時才生效；一旦有具體產品身分（例如「大研生醫魚油需要額外補充嗎」），
+    # 就不攔截，讓既有 pipeline 正常處理該產品。
+    if intent == "general" and (pipeline_result.get("pipeline") or {}).get("input_type") == "text":
+        label_info, entities = _extract_pipeline_identity_signals(pipeline_result)
+        # Round B.2.9 Task A：entities.products 只含泛用成分／類別詞彙（例如
+        # 「魚油」，沒有品牌陪同）時，即使 _has_reasonable_product_identity()
+        # 因為欄位非空而回傳 True，仍視為沒有具體產品身分，維持攔截，見
+        # _has_only_generic_ingredient_product_signal() 完整說明。
+        if not _has_reasonable_product_identity(label_info, entities) or _has_only_generic_ingredient_product_signal(
+            label_info, entities
+        ):
+            question_text = _extract_pipeline_analysis_text(pipeline_result)
+            if _is_general_supplement_need_question(question_text):
+                return ("flex", "一般保健諮詢", build_general_supplement_need_flex())
+
     if intent == "ingredient_query":
         _attach_similar_brand_candidates(pipeline_result)
         _attach_ingredient_enrichment(pipeline_result)
@@ -1262,14 +1967,21 @@ def _build_outgoing_message(pipeline_result: dict, intent: str, user_id: str | N
         analysis_id = _create_product_verification_analysis_context(pipeline_result, report, intent, user_id)
         if analysis_id:
             report["analysis_id"] = analysis_id
+            # Round B.2.4 Task 19：Product Verification（Ingredient Risk 也
+            # 依附在同一份 context）成功建立時，才更新 recent analysis
+            # pointer——hard conflict／cancel／all failed／true insufficient
+            # 本來就不會走到這裡（見呼叫端說明），不需要另外排除。
+            _set_recent_analysis(user_id, analysis_id)
     elif intent == "interaction_query":
         analysis_id = _create_interaction_analysis_context(report, user_id)
         if analysis_id:
             report["analysis_id"] = analysis_id
+            _set_recent_analysis(user_id, analysis_id)
     elif intent in URL_CLAIM_QUERY_INTENTS and report.get("input_type") == "link":
         analysis_id = _create_url_claim_analysis_context(pipeline_result, report, user_id)
         if analysis_id:
             report["analysis_id"] = analysis_id
+            _set_recent_analysis(user_id, analysis_id)
 
     flex_content = flex_fn(report)
     return ("flex", alt_text, flex_content)
@@ -1482,6 +2194,31 @@ def _has_reasonable_ingredient_identity(label_info: dict, entities: dict) -> boo
     return False
 
 
+def _is_multimodal_analysis_insufficient(pipeline_result: dict) -> bool:
+    """Round B.2.4 Task 7：processing_not_ready vs analysis_insufficient 的
+    明確區分——這裡只負責後者。呼叫端必須先透過 readiness barrier（見
+    _finalize_multimodal_bundle_and_push() 開頭的 is_bundle_ready() 檢查）
+    確保所有照片都已經處理完成，才能呼叫這裡；這裡本身完全不管「還在
+    整理中」這件事，只單純判斷「全部處理完成後，證據是否真的不足」：
+    沒有 product identity、沒有 meaningful ingredients、沒有 claims、沒有
+    warnings、沒有 usage，任何一項存在就不算 insufficient。
+    """
+    label_info, entities = _extract_pipeline_identity_signals(pipeline_result)
+    if _has_reasonable_product_identity(label_info, entities):
+        return False
+    if _has_reasonable_ingredient_identity(label_info, entities):
+        return False
+    semantic_source = pipeline_result.get("combined_semantic_result") or {}
+    claims = semantic_source.get("claims") if isinstance(semantic_source, dict) else None
+    if isinstance(claims, list) and claims:
+        return False
+    if label_info.get("warnings"):
+        return False
+    if label_info.get("usage"):
+        return False
+    return True
+
+
 def _has_supplement_signal(pipeline_result: dict) -> bool:
     """Task J：判斷這次語意萃取結果有沒有『保健食品』常見的結構性訊號
     （警語、用法用量、主要機能成分、任何宣稱），純粹依標示內容本身的欄位
@@ -1617,38 +2354,319 @@ def _resolve_link_intent(pipeline_result: dict) -> str:
     return "general"
 
 
-def _run_image_analysis_and_push(user_id: str | None, message_id: str) -> None:
-    """背景工作：下載使用者傳送的照片、跑完整分析流程，最後推播結果。"""
+# ---------------------------------------------------------------------------
+# Round B.2.1 Task 6／7／8：Package Identifier Preservation。
+#
+# semantic_result.label_information 目前沒有「產品字號」欄位——即使 OCR
+# 正確辨識出包裝上的「衛部健食字第 XXXXX 號」，語意萃取（GPT）也沒有結構
+# 化欄位可以保存它，導致 Product Retrieval not_found 時，使用者連包裝上
+# 原本就印著的字號都看不到。
+#
+# 這裡刻意選擇「對現有 production 侵入性較低」的作法（Section 8 明確要求）：
+# 不修改 semantic_extraction 的 GPT prompt／schema（那會影響所有既有輸入
+# 類型的既有行為），改成針對 OCR raw text 的 deterministic regex 抽取器，
+# 完全不靠 GPT 臆測（Section 8：「不可由 GPT invent identifier」）。只有
+# 明確帶有官方 context 關鍵字（衛部健食字／衛署健食字／健康食品許可／
+# 登記字號／查驗登記／許可字號／食品字號）的字號才歸類成
+# health_food_permit_candidate／registration_candidate；其餘（No./批號／
+# lot／製造編號 這類普通序號）一律 unknown_package_identifier，不得自動
+# 宣稱官方（Section 7）。
+# ---------------------------------------------------------------------------
+
+_OFFICIAL_PERMIT_CONTEXT_PATTERN = re.compile(
+    r"(衛部健食字|衛署健食字|健康食品許可證?|登記字號|查驗登記(?:字號)?|許可字號|食品字號)"
+    r"[^\S\r\n]*(?:第)?[^\S\r\n]*([A-Za-z0-9]{1,4}-?\d{3,8})[^\S\r\n]*號?"
+)
+
+_HEALTH_FOOD_PERMIT_KEYWORDS = ("衛部健食字", "衛署健食字", "健康食品許可")
+
+# Section 7：普通序號（No./批號/lot/製造編號）——不得自動宣稱官方，一律
+# unknown_package_identifier，只是保留起來供使用者自行核對，不拿去做
+# official lookup。
+_GENERIC_IDENTIFIER_PATTERN = re.compile(
+    r"(No\.?|批號|LOT|Lot|製造編號)[^\S\r\n]*[:：]?[^\S\r\n]*([A-Za-z0-9\-]{3,20})"
+)
+
+
+def _extract_package_identifiers(raw_text: str) -> list[dict]:
+    """從單張圖片的 OCR raw text 抽取包裝字號候選（deterministic regex，
+    不使用 GPT）。回傳 [{raw_value, normalized_value, identifier_type,
+    verification_status}]——source_index 由呼叫端（bundle item 本身已經
+    知道自己的 source_index）或 multimodal_merge.py 合併時另外填入，這裡
+    只負責單張圖片文字本身的擷取。verification_status 固定是
+    "observed_on_package"（純粹包裝辨識，尚未跟官方資料比對），只有真的
+    比對到官方資料庫時才會在別處升級成 "officially_matched"（見
+    _try_official_identifier_lookup()）。
+    """
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        return []
+    identifiers: list[dict] = []
+    matched_spans: list[tuple[int, int]] = []
+    for match in _OFFICIAL_PERMIT_CONTEXT_PATTERN.finditer(raw_text):
+        keyword = match.group(1)
+        value = match.group(2)
+        identifier_type = (
+            "health_food_permit_candidate"
+            if any(keyword.startswith(k) for k in _HEALTH_FOOD_PERMIT_KEYWORDS)
+            else "registration_candidate"
+        )
+        identifiers.append(
+            {
+                "raw_value": match.group(0).strip(),
+                "normalized_value": value.upper(),
+                "identifier_type": identifier_type,
+                "verification_status": "observed_on_package",
+            }
+        )
+        matched_spans.append(match.span())
+
+    for match in _GENERIC_IDENTIFIER_PATTERN.finditer(raw_text):
+        # 同一段文字如果已經被官方 context pattern 吃掉（例如「登記字號
+        # No.12345」這種罕見混合措辭），不要再重複算一筆普通序號。
+        if any(start <= match.start() < end for start, end in matched_spans):
+            continue
+        identifiers.append(
+            {
+                "raw_value": match.group(0).strip(),
+                "normalized_value": match.group(2).upper(),
+                "identifier_type": "unknown_package_identifier",
+                "verification_status": "observed_on_package",
+            }
+        )
+    return identifiers
+
+
+def _run_image_analysis_and_push(
+    user_id: str | None, message_id: str, bundle_id: str, item_id: str
+) -> None:
+    """背景工作：下載使用者傳送的照片、跑 semantic-only 擷取，把結果填入
+    webhook 同步階段已經保留好的 item（見 pending_multimodal_bundle.
+    reserve_image_slot()）。
+
+    Round B.2 Task 1／2：不再在這裡才建立／append 新的 bundle item——
+    source_index／item_count 在 webhook 同步階段（reserve_image_slot()）
+    就已經確定，不受這裡的 OCR 完成先後順序影響，這是本輪修正「同時傳
+    兩張照片時收據卡片數字/順序混亂」的核心（見
+    pending_multimodal_bundle.py 的完整說明）。
+
+    Round B.2 Task 5：改呼叫 analyze_user_image_semantic_only()（只做
+    OCR/Vision＋語意萃取），不再呼叫 analyze_user_image()（那個無條件執行
+    Product Retrieval／Interaction Retrieval，collecting 階段不應該執行）。
+
+    Round B.2 Task 3／4：成功／失敗都只是靜默更新這個 item 的
+    processing_status（ready／failed），不主動推播——是否有照片整理失敗，
+    只在使用者按「開始分析」時才明確告知（見
+    _handle_multimodal_bundle_postback() 的 guard），不得讓使用者誤以為
+    某張照片憑空消失，但也不需要每張都額外跳一則訊息。
+    """
+    if not user_id:
+        return
+    bundle = pending_multimodal_bundle.get_bundle(bundle_id, user_id)
+    if bundle is None:
+        # bundle 已過期／被取消，這張遲到的照片沒有地方可以填，安全放棄。
+        return
+    pending_multimodal_bundle.mark_item_processing(bundle, item_id)
     try:
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         image_path = LINE_DEMO_INPUT_DIR / f'line_image_{timestamp}.jpg'
         saved_image_path = download_line_message_content(message_id, image_path)
 
-        pipeline_result = analyze_user_image(str(saved_image_path))
+        pipeline_result = analyze_user_image_semantic_only(str(saved_image_path))
 
-        ordinary_food_notice = _build_image_ordinary_food_notice(pipeline_result)
-        if ordinary_food_notice:
-            if user_id:
-                push_text(user_id, ordinary_food_notice)
-            return
+        label_information, entities = extract_label_information_and_entities(pipeline_result)
+        semantic_result = pipeline_result.get("combined_semantic_result")
+        if not isinstance(semantic_result, dict):
+            semantic_result = (
+                pipeline_result.get("semantic_extraction_stage", {})
+                .get("semantic_result", {})
+                .get("extracted_information", {})
+            )
+        raw_analysis_text = (pipeline_result.get("tool_stage") or {}).get("analysis_text") or ""
+        package_identifiers = _extract_package_identifiers(raw_analysis_text)
 
-        intent = _resolve_image_intent(pipeline_result)
-        _push_pipeline_report_with_intent(user_id, pipeline_result, intent)
+        pending_multimodal_bundle.fill_reserved_image_item(
+            bundle,
+            item_id,
+            semantic_result=semantic_result if isinstance(semantic_result, dict) else {},
+            label_information=label_information,
+            entities=entities,
+            raw_analysis_text=raw_analysis_text,
+            package_identifiers=package_identifiers,
+        )
     except Exception as exc:
-        print('圖片分析時發生錯誤：', exc)
+        print('圖片整理時發生錯誤：', exc)
         traceback.print_exc()
-        if user_id:
-            push_text(user_id, ERROR_REPLY_TEXT)
+        pending_multimodal_bundle.mark_item_processing_failed(bundle, item_id)
+    finally:
+        _maybe_auto_start_or_notify_ready(user_id, bundle)
+
+
+def _maybe_auto_start_or_notify_ready(user_id: str, bundle: dict) -> None:
+    """Round B.2.1 Task 3／4：一張圖片整理完成（不論成功或失敗）之後呼叫，
+    這是「最後一張圖片完成整理」時真正觸發自動開始分析／已整理完成通知
+    的地方。
+
+    check_and_consume_auto_start()／check_and_consume_ready_notification()
+    本身互斥且各自只會回傳 True 一次（idempotency guard 在
+    pending_multimodal_bundle.py 裡用同一把 per-owner lock 保證），這裡不
+    需要再額外判斷「是不是我這個執行緒該做」。
+    """
+    if pending_multimodal_bundle.check_and_consume_auto_start(bundle):
+        # Task 3：使用者已經按過「開始分析」，這是所有圖片整理完成的
+        # 那一刻，自動觸發正式分析，不需要使用者再按一次。
+        #
+        # Round B.2.4 Task 13：使用者按「開始分析」時已經收到過「還有 N
+        # 張正在整理」的訊息，這裡整理完成、自動接手時，先送一則簡短的
+        # 「開始整合」進度訊息，讓使用者知道系統確實接手了，不是憑空跳出
+        # 最終結果；不再額外附「已整理完成」Flex（Task 13：ready Flex 與
+        # auto-start 互斥，start_requested=True 時不送 ready 通知）。
+        push_text(user_id, MULTIMODAL_AUTO_START_PROGRESS_TEXT)
+        _finalize_multimodal_bundle_and_push(user_id, bundle["bundle_id"], bundle.get("question_intent"))
+        return
+    if pending_multimodal_bundle.check_and_consume_all_failed_after_start_requested(bundle):
+        # Task 5：已經承諾「整理完成後自動開始」，但全部照片都失敗，
+        # 沒有東西可以分析——明確告知，不能讓承諾悄悄落空。
+        push_text(user_id, build_multimodal_auto_start_all_failed_text())
+        return
+    if pending_multimodal_bundle.check_and_consume_ready_notification(bundle):
+        # Round B.2.4 Task 13：Message Economy——使用者還沒按過「開始
+        # 分析」，但照片都整理完成了，改回覆純文字，不再附一次「開始
+        # 分析／取消重來」Flex（第 1 張收圖 Flex 已經有這兩顆按鈕）。
+        status_counts = pending_multimodal_bundle.get_item_status_counts(bundle)
+        push_text(
+            user_id,
+            build_multimodal_ready_text(status_counts["ready"], status_counts["failed"]),
+        )
+
+
+def _build_multimodal_image_ack(item_count: int, bundle_id: str, user_id: str | None = None) -> tuple[str, object]:
+    """Round B.2 Task 3：立即 ack 只依 reserve_image_slot() 當下就已知的
+    source_index／item_count 組字，不等待 OCR 完成——第 1 張用完整 Flex
+    （含開始分析／取消重來按鈕），第 2～5 張改用簡短文字 receipt，不再每張
+    都跳一張大 Flex。回傳 (kind, payload)，kind 為 "flex" 或 "text"。
+
+    Round B.2.4 Task 29／Round B.2.5：item_count==1 代表這是一個新 bundle
+    收到的第 1 張照片（成功開始收圖），視為新主題，先清掉上一個 recent
+    analysis pointer，避免舊產品的 follow-up context 被誤帶進這次多圖
+    分析。集中放在這裡（而不是各自的呼叫端），讓真實 webhook 路徑與
+    _handle_multimodal_image_receipt()（測試用的同步便利函式）共用同一份
+    邏輯，不會只有其中一條路徑會清除。
+    """
+    if item_count == 1:
+        _clear_recent_analysis(user_id)
+    if item_count <= 1:
+        return "flex", build_multimodal_image_receipt_flex(item_count, bundle_id)
+    return "text", build_multimodal_image_receipt_text(item_count)
+
+
+def _handle_multimodal_image_receipt(
+    user_id: str,
+    pipeline_result: dict,
+    *,
+    received_at: float | None = None,
+    line_message_id: str | None = None,
+) -> None:
+    """同步便利函式：一次做完 reserve_image_slot()＋fill_reserved_image_item()
+    ＋ack，等同「已經拿到 OCR 結果」情境下的簡化流程，供既有測試延續使用
+    同一種「傳一個完整 pipeline_result 進來，直接得到已 ready 的 bundle
+    item」呼叫方式。
+
+    真實 webhook 路徑不會呼叫這裡——ack 在 reserve_image_slot() 完成的當下
+    就送出（見 callback() 的 image 分支使用 _build_multimodal_image_ack()），
+    OCR 是背景執行的 _run_image_analysis_and_push()，兩者刻意分開
+    （Round B.2 Task 1／3：ack 不得等待、也不得依賴 OCR 完成順序）。
+    """
+    label_information, entities = extract_label_information_and_entities(pipeline_result)
+    semantic_result = pipeline_result.get("combined_semantic_result")
+    if not isinstance(semantic_result, dict):
+        semantic_result = (
+            pipeline_result.get("semantic_extraction_stage", {})
+            .get("semantic_result", {})
+            .get("extracted_information", {})
+        )
+    raw_analysis_text = (pipeline_result.get("tool_stage") or {}).get("analysis_text") or ""
+    package_identifiers = _extract_package_identifiers(raw_analysis_text)
+
+    bundle, reservation = pending_multimodal_bundle.reserve_image_slot(
+        user_id, line_message_id=line_message_id, received_at=received_at
+    )
+    if not reservation["accepted"]:
+        push_flex(user_id, "多張圖片整理中", build_multimodal_max_images_flex(bundle["bundle_id"]))
+        return
+
+    pending_multimodal_bundle.fill_reserved_image_item(
+        bundle,
+        reservation["item_id"],
+        semantic_result=semantic_result if isinstance(semantic_result, dict) else {},
+        label_information=label_information,
+        entities=entities,
+        raw_analysis_text=raw_analysis_text,
+        package_identifiers=package_identifiers,
+    )
+
+    kind, payload = _build_multimodal_image_ack(reservation["item_count"], bundle["bundle_id"], user_id)
+    if kind == "flex":
+        push_flex(user_id, "已收到照片", payload)
+    else:
+        push_text(user_id, payload)
+
+
+MULTIMODAL_SPEECH_UNCLEAR_MESSAGE = "這段語音我沒有聽清楚，可以再說一次，或直接輸入文字。"
+MULTIMODAL_BUNDLE_EXPIRED_MESSAGE = "剛才的照片已經過期，請重新傳送要一起分析的照片。"
+MULTIMODAL_SUPPLEMENTAL_TEXT_MESSAGE = "已加入您的補充說明。如果還有照片可以繼續傳，或按「開始分析」。"
+
+# Task 6：收到明確查詢意圖時立即 finalize bundle，其餘一律視為補充說明
+# （Task 7），不自行 invent 新的 intent classifier——沿用既有
+# classify_intent() 的既有分類結果本身。
+#
+# Round B.2.5：真實 LINE E2E 發現 usage_query 沒有被列進來——使用者傳完
+# 照片後問「這個怎麼吃」，classify_intent() 正確判斷成 usage_query，但這個
+# 集合漏了它，導致問題被當成一般補充說明存進 supplemental_texts（回覆
+# 「已加入您的補充說明」），使用者按「開始分析」後 bundle.question_intent
+# 是 None，intent 退回 _resolve_image_intent() 的預設 routing（通常是
+# product_query），完全沒有回答「怎麼吃」——這不是 intent 分類器的錯，是
+# 這個集合沒有跟著新增的 usage_query 同步。新增
+# _is_multimodal_question_intent() 當唯一的判斷入口，往後新增查詢意圖時
+# 只需要同步這一個集合，不會再漏掉。
+MULTIMODAL_FINALIZE_INTENTS = {
+    "registration_query",
+    "product_query",
+    "health_food_query",
+    "effect_query",
+    "ingredient_query",
+    "interaction_query",
+    "safety_query",
+    "claim_analysis_query",
+    "usage_query",
+}
+
+
+def _is_multimodal_question_intent(intent: str | None) -> bool:
+    """Round B.2.5：Pending Multimodal Bundle 收到文字時，判斷這是不是一個
+    「明確在問上一組照片」的查詢意圖的唯一入口——沿用既有
+    MULTIMODAL_FINALIZE_INTENTS，不建立第二套 intent 分類邏輯。"""
+    return intent in MULTIMODAL_FINALIZE_INTENTS
 
 
 def _run_speech_analysis_and_push(user_id: str | None, message_id: str) -> None:
-    """背景工作：下載使用者傳送的語音、跑完整分析流程，最後推播結果。"""
+    """背景工作：下載使用者傳送的語音、跑完整分析流程，最後推播結果。
+
+    Task 8：pending bundle 存在時，語音轉文字成功且是明確查詢意圖才會
+    finalize；STT 失敗／空白，或轉出文字但不是明確查詢意圖，一律不
+    finalize，請使用者再說一次或改用文字（不自行猜測語音真正想問什麼）。
+    """
     try:
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         audio_path = LINE_DEMO_INPUT_DIR / f'line_audio_{timestamp}.m4a'
         saved_audio_path = download_line_message_content(message_id, audio_path)
 
         pipeline_result = analyze_user_speech(str(saved_audio_path))
+
+        active_bundle = pending_multimodal_bundle.get_active_bundle_for_owner(user_id) if user_id else None
+        if active_bundle is not None:
+            _handle_multimodal_speech_result(user_id, pipeline_result, active_bundle)
+            return
+
         intent = _resolve_speech_intent(pipeline_result)
         _push_pipeline_report_with_intent(user_id, pipeline_result, intent, allow_speech_candidate_recovery=True)
     except Exception as exc:
@@ -1656,6 +2674,719 @@ def _run_speech_analysis_and_push(user_id: str | None, message_id: str) -> None:
         traceback.print_exc()
         if user_id:
             push_text(user_id, ERROR_REPLY_TEXT)
+
+
+def _handle_multimodal_speech_result(user_id: str, pipeline_result: dict, bundle: dict) -> None:
+    """Round B.1 Task 4／16：pending bundle 存在時收到語音轉出的文字，行為
+    與 _handle_multimodal_text_message() 對齊——明確查詢意圖只記下問題，
+    不自動 finalize，一樣要跑過既有 text semantic extraction（不只是
+    classify_intent()），否則語音問題裡的成分實體（例如「紅麴」）一樣會在
+    finalize 階段消失（見 _extract_question_semantic_entities()）。"""
+    transcript = _extract_pipeline_analysis_text(pipeline_result)
+    if not transcript:
+        push_text(user_id, MULTIMODAL_SPEECH_UNCLEAR_MESSAGE)
+        return
+    intent = classify_intent(transcript)
+    if intent not in MULTIMODAL_FINALIZE_INTENTS:
+        # 轉出文字了，但不是明確查詢意圖：視同一般補充說明（與文字訊息同一套
+        # 判斷結果，不另外複製一套語音專用規則）。
+        pending_multimodal_bundle.append_supplemental_text(bundle, transcript)
+        push_text(user_id, MULTIMODAL_SUPPLEMENTAL_TEXT_MESSAGE)
+        return
+    pending_multimodal_bundle.set_question(bundle, text=transcript, input_type="speech", intent=intent)
+    item_count = len(bundle.get("items") or [])
+    push_flex(
+        user_id,
+        "已記下您的問題",
+        build_multimodal_question_recorded_flex(transcript, item_count, bundle["bundle_id"]),
+    )
+
+
+# Task 22：只有這三種「宣稱已驗證產品身分」的意圖，遇到 identity_conflicts
+# 才需要改用誠實的「不一致」提示，取代原本看似精確的查詢結果；
+# interaction_query／effect_query／ingredient_query／safety_query／
+# claim_analysis_query 仍是以成分為主的分析，不因品牌／產品名稱不一致而
+# 失去意義，維持既有 report_fn／flex_fn 走法。
+MULTIMODAL_IDENTITY_SENSITIVE_INTENTS = {"registration_query", "product_query", "health_food_query"}
+
+
+def _extract_question_semantic_entities(question_text: str | None) -> dict:
+    """Round B.1 Task 14／16：Pending Bundle 的問題（文字或語音轉出的文字）
+    必須沿用既有 text semantic extraction（analyze_user_text_or_link()，
+    include_knowledge_retrieval=False 只做語意萃取、不重複查一次知識庫），
+    不能只做 classify_intent()——否則問題裡的成分實體（例如「這個跟紅麴
+    一起吃可以嗎？」的「紅麴」）在 finalize 階段會整個消失（見 Section 0
+    問題 D）。
+
+    沒有問題文字，或語意萃取本身失敗（例如 OpenAI 逾時），安全降級回傳
+    全空結構，不得讓例外往外逃逸中斷整個 finalize 流程。
+    """
+    empty = {"products": [], "brands": [], "ingredients": []}
+    if not question_text or not question_text.strip():
+        return empty
+    try:
+        question_pipeline_result = analyze_user_text_or_link(question_text, include_knowledge_retrieval=False)
+    except Exception as exc:
+        print("多圖分析問題語意萃取時發生錯誤：", type(exc).__name__)
+        return empty
+    _, entities = extract_label_information_and_entities(question_pipeline_result)
+    return {
+        "products": _dedupe_evidence_list(entities.get("products")),
+        "brands": _dedupe_evidence_list(entities.get("brands")),
+        "ingredients": _dedupe_evidence_list(entities.get("ingredients")),
+    }
+
+
+# Round B.2 Task 6／7：純指示代名詞（deictic reference）——指向目前 bundle
+# 的產品本身，不是使用者提出的新產品名稱，永遠不得成為 product_name／
+# brand_name 或 Product Retrieval 查詢字串。
+_DEICTIC_PRODUCT_TERMS = {"這個", "這款", "它", "該產品", "這項產品", "這款產品", "這個產品"}
+
+
+def _strip_deictic_reference(text: str | None) -> str:
+    """真實 LINE E2E 發現：使用者問「這個有登記嗎」時，registration_query
+    的完整品名 fallback（report_agent.derive_registration_fallback_product_query()）
+    會在既有結構化查詢 not_found 時，把「去除查詢語氣詞彙後的原始問句」
+    當作全新的 product_name 重新查一次——這個既有機制原本是為了處理
+    「單純文字輸入、完全沒有辨識出品牌／品名」的情境，但 Bundle 的問題
+    文字（例如「這個有登記嗎」）去除語氣詞彙後往往只剩下純指示代名詞
+    「這個」，被當成一個從未出現過的新產品名稱送去查詢，等於用垃圾字串
+    覆蓋掉圖片已經正確辨識出的產品身分。
+
+    這裡在問句「開頭」就是純指示代名詞時直接回傳空字串，讓
+    derive_registration_fallback_product_query() 既有的
+    `if not fallback_query: return` 提早結束、不觸發這次多餘且錯誤的查詢
+    ——不修改該函式本身，只是不讓 Bundle 把指示代名詞問句送進它的輸入來源
+    （見 _build_pipeline_result_from_merged_stage() 的 safe_original_text）。
+    句子開頭不是指示代名詞時原樣保留，讓使用者真的另外提到一個新產品名稱
+    的情境（Task 8 Priority 2）仍可被既有 fallback 機制使用。
+    """
+    if not isinstance(text, str):
+        return ""
+    stripped = text.strip()
+    if not stripped:
+        return ""
+    for term in _DEICTIC_PRODUCT_TERMS:
+        if stripped == term or stripped.startswith(term):
+            return ""
+    return stripped
+
+
+# Professor Release Round B.2.9 Task B：B.2.8 只在句子含有 _DEICTIC_PRODUCT_TERMS
+# 這 3 種指示代名詞時才把 effect_query 導回 health_food_query，但真實使用者
+# 常常不用「這個／這款／它」，而是直接省略主詞問「這算是保健食品嗎？功效是
+# 什麼」「那功效呢」「有什麼效果」——這裡刻意不新增一套 intent taxonomy，
+# 只補一份更廣的、依賴上下文的問句 pattern，供同一個 routing 判斷點使用。
+_CONTEXTUAL_PRODUCT_EFFECT_QUESTION_PATTERNS = [
+    re.compile(r"保健食品嗎"),
+    re.compile(r"功效是什麼"),
+    re.compile(r"有什麼功效"),
+    re.compile(r"是做什麼的"),
+    re.compile(r"那功效呢"),
+    re.compile(r"有什麼效果"),
+    re.compile(r"效果(?:如何|怎樣)"),
+    re.compile(r"是什麼(?:產品|東西)"),
+]
+
+
+def _question_introduces_new_entity_beyond_bundle(merged: dict, pipeline_result: dict) -> bool:
+    """Round B.2.9 Task B：追問句子是否另外點名了一個 bundle 本身沒有的
+    具體成分／產品（例如「紅麴的功效是什麼」其實在問紅麴，不是在問這個
+    bundle 的產品本身）。沿用 _build_pipeline_result_from_merged_stage()
+    已經算好、union 過問題實體的 entities（見該函式 docstring），不重複
+    呼叫語意萃取，只要新增的項目都已經是 bundle 自己的品牌／品名／主要
+    成分，就不算「另外點名」。
+    """
+    entities = (pipeline_result.get("combined_semantic_result") or {}).get("entities") or {}
+    combined = _dedupe_evidence_list(
+        list(entities.get("ingredients") or []) + list(entities.get("products") or [])
+    )
+    bundle_own = _dedupe_evidence_list(
+        list(merged.get("active_or_key_ingredients") or [])
+        + list(merged.get("product_candidates") or [])
+        + list(merged.get("brand_candidates") or [])
+    )
+    bundle_own_normalized = {v.strip().lower() for v in bundle_own if isinstance(v, str) and v.strip()}
+    for item in combined:
+        if isinstance(item, str) and item.strip() and item.strip().lower() not in bundle_own_normalized:
+            return True
+    return False
+
+
+def _is_contextual_product_level_question(
+    question_text: str | None, merged: dict, pipeline_result: dict
+) -> bool:
+    """Round B.2.9 Task B：是否有充分理由把這句追問視為在問「目前這個產品
+    本身」，而不是在問某個成分作用——只有本身就是指示代名詞（既有
+    _DEICTIC_PRODUCT_TERMS），或符合上方更廣的依賴上下文問句 pattern、且
+    沒有另外點名 bundle 之外的具體成分／產品時，才回傳 True。呼叫端仍需
+    另外確認 has_bundle_product_identity（見呼叫處），這裡只判斷句子本身。
+    """
+    text = (question_text or "").strip()
+    if not text:
+        return False
+    if any(term in text for term in _DEICTIC_PRODUCT_TERMS):
+        return True
+    if not any(pattern.search(text) for pattern in _CONTEXTUAL_PRODUCT_EFFECT_QUESTION_PATTERNS):
+        return False
+    return not _question_introduces_new_entity_beyond_bundle(merged, pipeline_result)
+
+
+def _build_bundle_question_interaction_scope(merged: dict, question_entities: dict) -> dict:
+    """Round B.2 Task 10／12：把「bundle 已知的成分／產品」（來自圖片）與
+    「使用者在問題裡明確提到的另一項成分／產品」，轉成結構化的
+    bundle_question_interaction_scope，明確標出 requested_pair_items，不再
+    只是把問題實體 append 進一個籠統的 ingredients 清單、間接依賴
+    interaction_checker.py 的 raw_text regex clause 比對剛好命中原始問句
+    措辭（原始問句可能只講「這個跟紅麴一起吃可以嗎」，「這個」不是該
+    classifier 認得的具體詞彙）。
+
+    只取 bundle 端「一個」代表性的成分（優先 active_or_key_ingredients 的
+    第一項，通常是最主要的機能成分；完全沒有成分資料時退回
+    merged_product_identity）作為 anchor，與問題端明確提到的項目配對——
+    不對產品標示上所有成分做笛卡兒積（Task 12 明確禁止），也不建立任何
+    新的 alias dictionary（既有 ENTITY_ALIASES／LocalCsvAdapter 的別名比對
+    完全不變，這裡只負責組出「要問哪兩個東西」）。
+    """
+    bundle_items = _dedupe_evidence_list(merged.get("active_or_key_ingredients") or [])
+    if not bundle_items and merged.get("merged_product_identity"):
+        bundle_items = [merged["merged_product_identity"]]
+    question_items = _dedupe_evidence_list(
+        list(question_entities.get("ingredients") or []) + list(question_entities.get("products") or [])
+    )
+    requested_pair_items: list[str] = []
+    if bundle_items and question_items:
+        anchor = bundle_items[0]
+        requested_pair_items = _dedupe_evidence_list([anchor] + question_items)
+    return {
+        "bundle_items": bundle_items,
+        "explicit_question_items": question_items,
+        "requested_pair_items": requested_pair_items,
+    }
+
+
+_OFFICIAL_IDENTIFIER_TYPES = ("health_food_permit_candidate", "registration_candidate")
+
+
+def _select_recognized_package_identifier(package_identifiers: list) -> dict | None:
+    """Round B.2.1 Task 9：只有明確帶有官方 context 的候選
+    （health_food_permit_candidate／registration_candidate）才可以拿去做
+    official lookup；unknown_package_identifier（普通 No./批號/lot/製造
+    編號）一律不用，不得自動宣稱官方（Section 7）。多筆候選時取
+    source_index 最小（最早出現、通常是正面／主要標示位置）的那一筆，不做
+    任何模糊挑選。
+    """
+    candidates = [
+        item
+        for item in (package_identifiers or [])
+        if isinstance(item, dict) and item.get("identifier_type") in _OFFICIAL_IDENTIFIER_TYPES
+    ]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item.get("source_index") if item.get("source_index") is not None else 0)
+    return candidates[0]
+
+
+def _try_official_identifier_lookup(merged: dict) -> dict | None:
+    """Round B.2.1 Task 9：Product Retrieval Priority 1——包裝辨識到明確的
+    官方 context 字號候選時，先用既有的「精確字號查詢」
+    （run_exact_product_ingredient_enrichment()，內部
+    _tfda_exact_lookup()／_neo4j_exact_lookup() 本來就支援
+    permit_number-only 精確查詢，見 `if permit_number:` 分支——不需要
+    product_name／applicant 也能查，不修改 Neo4j／TFDA 任何查詢邏輯本身），
+    不做任何 fuzzy match；沒有候選、或候選查無資料時，回傳 None，呼叫端
+    fallback 回既有的 brand+product 查詢（Priority 2）。
+    """
+    candidate = _select_recognized_package_identifier(merged.get("package_identifiers"))
+    if candidate is None:
+        return None
+    try:
+        result = run_exact_product_ingredient_enrichment(
+            permit_number=candidate["normalized_value"],
+            product_name=merged.get("merged_product_identity") or "",
+            applicant=merged.get("merged_brand_identity"),
+        )
+    except Exception as exc:
+        print("多圖分析 finalize 時官方字號查詢發生錯誤：", type(exc).__name__)
+        return None
+    if result.get("status") != "found":
+        return None
+    # Task 10：真的比對到官方資料時，這個候選才能升級成
+    # "officially_matched"，供 user-facing 措辭區分「包裝標示字號」與
+    # 「官方許可／登記字號」（見 report_agent／templates 對應的顯示邏輯）。
+    matched_identifier = {**candidate, "verification_status": "officially_matched"}
+    return {
+        "status": "found",
+        "source": result.get("selected_source"),
+        "product": result.get("product"),
+        "query": {
+            "brand_name": merged.get("merged_brand_identity"),
+            "product_name": merged.get("merged_product_identity"),
+        },
+        "attempted_sources": result.get("sources_attempted") or [],
+        "match_basis": result.get("match_basis"),
+        "matched_package_identifier": matched_identifier,
+    }
+
+
+def _build_pipeline_result_from_merged_stage(merged: dict) -> dict:
+    """Task 21：把 merged_multimodal_stage 轉成既有 production pipeline 可以
+    使用的 pipeline_result 形狀，盡量重用既有 retrieval／report_agent／
+    templates，不寫平行的 MultiImageRiskEngine。
+
+    Task 13／14／22：identity_conflicts 存在時，product_retrieval_stage
+    直接標記 confirmation_required，不拿任一個衝突候選去查詢、假裝精確
+    驗證到某個品牌。沒有衝突時，正常重用既有 run_product_retrieval()
+    （brand_name／product_name 皆為 None 時，該函式本身就會回傳
+    status="skipped"，不需要在這裡另外判斷）。
+
+    Round B.1 Task 15／Round B.2.1 Task 15：問題裡的實體（例如「紅麴」）
+    只 union 進 entities.ingredients／entities.products，確保知識庫查詢的
+    subjects 清單（見
+    knowledge_retrieval/src/query_builder.py::build_knowledge_query()，
+    subjects 同時讀 label_information.active_or_key_ingredients 與
+    entities.ingredients／entities.products 兩邊）不會漏掉問題裡提到的
+    成分；但**不得**寫進 label_information.active_or_key_ingredients——
+    那是「這個產品本身的主要成分」的權威欄位，「紅麴」是使用者問題裡的
+    搭配對象，不是這罐魚油產品標示上的成分，混進去會讓 Ingredient Risk
+    卡片把「紅麴」也顯示成「本產品的主要分析成分」（真實 LINE E2E 發現的
+    污染問題）。「這個」代表目前 bundle 的產品本身，不需要額外處理——圖片
+    辨識到的成分已經在 merged["active_or_key_ingredients"] 裡，只要問題
+    實體有進到 entities.ingredients／products，interaction_checker.py 既有的
+    cross-subject fallback（objects 是空、subjects≥2 項時，把全部 subjects
+    互相配對比對）就會自然把「魚油」×「紅麴」配對起來，不需要修改
+    interaction_checker.py 本身。
+    """
+    question_entities = _extract_question_semantic_entities(merged.get("question_text"))
+    question_ingredient_like = _dedupe_evidence_list(
+        list(question_entities["ingredients"]) + list(question_entities["products"])
+    )
+    # Task 10：結構化的 bundle target × explicit question pair，見
+    # _build_bundle_question_interaction_scope() 的完整說明。
+    interaction_scope = _build_bundle_question_interaction_scope(merged, question_entities)
+
+    label_information = {
+        "product_name": merged["merged_product_identity"],
+        "brand_name": merged["merged_brand_identity"],
+        "ingredients": merged["ingredients"],
+        # Task 15：只用 bundle／圖片本身的 active_or_key_ingredients，不
+        # union 問題實體——這個欄位是「本產品的主要成分」的權威來源，見
+        # 上方 docstring 的完整說明。
+        "active_or_key_ingredients": list(merged["active_or_key_ingredients"]),
+        "usage": merged["usage"],
+        "net_content": merged["net_content"],
+        "warnings": merged["warnings"],
+        "allergen_info": merged["allergens"],
+    }
+    entities = {
+        "products": _dedupe_evidence_list(list(merged["product_candidates"]) + question_entities["products"]),
+        "brands": merged["brand_candidates"],
+        # 這裡刻意 union 問題實體——entities.ingredients 只用於知識庫查詢的
+        # subjects 建構（query_builder.py），不是「本產品成分」的顯示來源，
+        # 混入「紅麴」這類 question-side 項目在這裡是安全、且必要的（否則
+        # 紅麴無法進入 interaction pair 比對）。
+        "ingredients": _dedupe_evidence_list(list(merged["active_or_key_ingredients"]) + question_ingredient_like),
+    }
+    claims = [
+        item.get("claim")
+        for item in (merged.get("claims") or [])
+        if isinstance(item, dict) and isinstance(item.get("claim"), dict)
+    ]
+    combined_semantic_result = {
+        "label_information": label_information,
+        "entities": entities,
+        "claims": claims,
+        "evidence_mentions": [],
+        # Task 15：raw_content.text 用問題原文——讓知識庫查詢的 object 掃描
+        # （見 query_builder.py::_find_object_terms_in_texts()）也能對到
+        # 問題原文，與 text-only 輸入（analyze_user_text_or_link()）的既有
+        # 行為一致。
+        #
+        # Round B.2 Task 11 的教訓：曾經嘗試改用「合成」的
+        # 「A和B可以一起吃嗎？」句子取代問題原文，理論上更明確，但實際會
+        # 引入新的錯誤——合成句子裡放的成分名稱（例如 anchor 選到
+        # "Omega-3"）可能剛好是 ENTITY_ALIASES 裡另一個 canonical 詞彙
+        # （例如「魚油」）的別名，而該 canonical 詞彙本身並沒有字面出現在
+        # subjects 清單中，於是被 _find_object_terms_in_texts() 誤判成
+        # objects，反而讓 pair_query 配對到錯誤的項目、assessed_interactions
+        # 掉回 0。問題原文本身已經足夠（見 interaction_checker.py 既有的
+        # cross-subject fallback：objects 為空、subjects≥2 時，把全部
+        # subjects 互相配對），不需要、也不應該合成 raw_text。
+        "raw_content": {"text": merged.get("question_text") or ""},
+    }
+
+    if merged["identity_conflicts"]:
+        product_retrieval_stage = {
+            "status": "confirmation_required",
+            "source": None,
+            "product": None,
+            "query": {
+                "brand_name": merged["merged_brand_identity"],
+                "product_name": merged["merged_product_identity"],
+            },
+            "attempted_sources": [],
+            "candidates": [],
+            "message": "多張照片辨識到不一致的品牌或產品名稱，無法確認為單一產品。",
+        }
+    else:
+        # Task 9：Priority 1——包裝上有明確官方 context 字號候選時，先試
+        # 精確字號查詢，不做 fuzzy match；沒有候選或查無資料才 fallback
+        # 回 Priority 2（既有 brand+product 查詢）。
+        product_retrieval_stage = _try_official_identifier_lookup(merged)
+        if product_retrieval_stage is None:
+            try:
+                product_retrieval_stage = run_product_retrieval(
+                    brand_name=merged["merged_brand_identity"],
+                    product_name=merged["merged_product_identity"],
+                )
+            except Exception as exc:
+                print("多圖分析 finalize 時產品查詢發生錯誤：", type(exc).__name__)
+                product_retrieval_stage = {
+                    "status": "unavailable",
+                    "source": None,
+                    "product": None,
+                    "query": {
+                        "brand_name": merged["merged_brand_identity"],
+                        "product_name": merged["merged_product_identity"],
+                    },
+                    "attempted_sources": [],
+                    "message": "產品資料來源本次發生錯誤，暫時無法查證官方產品資料庫；語意萃取結果不受影響。",
+                }
+
+    # Task 21：重用既有 run_knowledge_retrieval()（與單一輸入 pipeline 完全
+    # 同一套函式，不重新設計 Interaction engine／risk scoring），輸入用同一份
+    # combined_semantic_result，讓 interaction_query／ingredient_query 等既有
+    # 交互作用判斷邏輯可以直接沿用多圖合併後的成分資訊。
+    try:
+        knowledge_result = run_knowledge_retrieval(semantic_input=combined_semantic_result, save_outputs=False)
+        knowledge_retrieval_stage = {
+            "enabled": True,
+            "status": knowledge_result.get("knowledge_status", "unavailable"),
+            "result": knowledge_result,
+            "error": None,
+        }
+    except Exception as exc:
+        print("多圖分析 finalize 時知識庫查詢發生錯誤：", type(exc).__name__)
+        knowledge_retrieval_stage = {
+            "enabled": True,
+            "status": "failed",
+            "result": None,
+            "error": {"type": type(exc).__name__, "message": str(exc)},
+        }
+
+    # tool_stage.analysis_text／original_input.text 只作為既有其他函式
+    # （例如 registration_query 的完整品名 fallback、語音候選挽回、除錯
+    # log）的 fallback 純文字欄位，不是 identity／ingredients 的權威來源
+    # （那些一律來自上面已經 structured merge 過的 combined_semantic_result，
+    # 見 multimodal_merge.py 的說明——這裡刻意不做 Task 11 禁止的
+    # all_ocr_text 字串拼接當唯一 truth）。
+    #
+    # Round B.2 Task 6／7／8：真實 LINE E2E 發現，這個欄位如果直接放使用者
+    # 問句原文（例如「這個有登記嗎」），report_agent.
+    # derive_registration_fallback_product_query() 去除查詢語氣詞彙後往往
+    # 只剩下純指示代名詞「這個」，會被 main.py::_attach_registration_
+    # fallback_retrieval() 當成一個從未出現過的新產品名稱重新查詢，等於
+    # 用垃圾字串覆蓋掉圖片已經正確辨識出的產品身分（Section C 已確認的
+    # 真實 bug）。Priority 1：bundle 已有 image-derived identity 時，直接
+    # 用該 identity（就算真的觸發 fallback 重試，也只是查到同一個身分，
+    # 無害）；Priority 2：沒有 identity 時，把問句開頭的純指示代名詞去掉
+    # （_strip_deictic_reference()），保留使用者真的另外提到的產品名稱；
+    # 兩者都沒有才 fallback 回原始 OCR 文字拼接（既有行為，供除錯與其他
+    # 用途使用）。
+    resolved_identity_text = merged.get("merged_product_identity") or merged.get("merged_brand_identity")
+    if resolved_identity_text:
+        safe_original_text = resolved_identity_text
+    else:
+        safe_original_text = _strip_deictic_reference(merged.get("question_text")) or " ".join(
+            item.get("raw_analysis_text", "")
+            for item in (merged.get("source_items") or [])
+            if item.get("raw_analysis_text")
+        )
+
+    return {
+        "pipeline": {"input_type": "image"},
+        "original_input": {
+            "image_path": None,
+            "multimodal_bundle_id": merged.get("bundle_id"),
+            "text": safe_original_text,
+        },
+        "tool_stage": {"tool_name": "multimodal_bundle", "tool_result": {}, "analysis_text": safe_original_text},
+        "combined_semantic_result": combined_semantic_result,
+        "product_retrieval_stage": product_retrieval_stage,
+        "knowledge_retrieval_stage": knowledge_retrieval_stage,
+        # 額外附加，不影響既有 report_agent／templates 對 pipeline_result 既有
+        # 欄位的讀取方式；供本輪 identity-conflict 呈現與除錯使用。
+        "multimodal_bundle_stage": merged,
+        # Task 10：供除錯／未來延伸使用；目前 interaction 判定實際生效的
+        # 管道是上面 combined_semantic_result.raw_content.text（見
+        # _build_pair_query_raw_text()），這裡是結構化紀錄本身。
+        "bundle_question_interaction_scope": interaction_scope,
+    }
+
+
+HARD_CONFLICT_CONFIRM_DECLINE_TEXT = (
+    "收到，不過目前照片辨識到的品名與成分差異很大。"
+    "為避免把不同產品資料混在一起，我先不合併分析。"
+    "請重新傳同一產品的照片。"
+)
+
+
+def _build_hard_conflict_source_summaries(merged: dict) -> list[str]:
+    """Round B.2.3 Task 6：Hard Conflict 卡片「本次辨識」清單——逐張照片
+    列出「照片 N：品牌 產品名稱」，不做任何跨照片合併，讓使用者一眼看出
+    系統是依據什麼判斷這是兩個不同產品。
+    """
+    summaries: list[str] = []
+    for item in merged.get("source_items") or []:
+        label_info = item.get("label_information") or {}
+        idx = item.get("source_index")
+        photo_no = idx + 1 if isinstance(idx, int) else "?"
+        brand = label_info.get("brand_name")
+        product = label_info.get("product_name")
+        parts = [p.strip() for p in (brand, product) if isinstance(p, str) and p.strip()]
+        display = " ".join(parts) if parts else "本次未能辨識出明確名稱"
+        summaries.append(f"照片 {photo_no}：{display}")
+    return summaries
+
+
+def _finalize_multimodal_bundle_and_push(
+    user_id: str | None,
+    bundle_id: str,
+    explicit_intent: str | None = None,
+    force_same_product: bool = False,
+) -> None:
+    """Task 5／21：使用者按下「開始分析」（或問出明確查詢意圖後，由「開始
+    分析」觸發，見 _handle_multimodal_bundle_postback()）才會呼叫這裡——
+    merge → 轉成 pipeline_result →（identity 衝突時先給誠實提示，否則）
+    重用既有 _push_pipeline_report_with_intent() 走完整既有流程。
+
+    Round B.1 Task 4：intent 判斷優先順序改成 explicit_intent（呼叫端明確
+    指定，例如既有測試直接呼叫）→ bundle 自己存的 question_intent（使用者
+    在 collecting 階段問過的明確查詢意圖，見 pending_multimodal_bundle.
+    set_question()）→ 完全沒有問題時才 fallback 用 _resolve_image_intent()
+    既有的保守預設 routing。
+
+    Round B.2.2 Task 11：force_same_product——使用者在 identity conflict
+    clarification 卡片上明確點擊「是，同一產品」後，
+    _handle_multimodal_clarification_postback() 會用這個參數再呼叫一次
+    這裡，重新 merge 時直接採用較完整的 display name，不再視為 conflict
+    （見 multimodal_merge.merge_bundle_items() 的完整說明）。bundle 這時候
+    通常已經是 finalized 狀態，finalize_bundle() 再呼叫一次是安全的
+    no-op。
+    """
+    try:
+        if not user_id:
+            return
+        bundle = pending_multimodal_bundle.get_bundle(bundle_id, user_id)
+        if bundle is None:
+            push_text(user_id, MULTIMODAL_BUNDLE_EXPIRED_MESSAGE)
+            return
+
+        # Round B.2.4 Task 2／3／31：Readiness Barrier——belt-and-suspenders。
+        # 正常呼叫路徑（postback 的 start_multimodal_analysis／背景 OCR
+        # 完成觸發的 check_and_consume_auto_start()）在呼叫這裡之前，都已
+        # 經透過 pending_multimodal_bundle.request_start_analysis()／
+        # check_and_consume_auto_start() 的 atomic 判斷確保所有照片都已經
+        # 是 ready／failed 終態，理論上不會走到這裡還有 reserved／
+        # processing 的照片。這裡多一層明確檢查，任何 bundle 只要還存在
+        # processing_status in {reserved, processing}，一律不得進入下面的
+        # Product Retrieval／Interaction Retrieval／Risk Analysis／
+        # Flex final report——這是真實 LINE 案例（Section 1：finalize 比
+        # image semantic processing 更早執行，導致「目前資訊不足」在資料
+        # 其實可以正常辨識前就被送出）的直接防線，不依賴呼叫端永遠正確。
+        if not pending_multimodal_bundle.is_bundle_ready(bundle):
+            return
+
+        merged = multimodal_merge.merge_bundle_items(bundle, force_same_product=force_same_product)
+
+        # Task 26：不論走哪個分支，成功 finalize 後都要清掉 collecting／
+        # analyzing 狀態，下一張新圖片一定會建立新的 bundle，不會自動接到
+        # 上一個產品。搬到 hard conflict 分支之前，確保三個分支都適用。
+        pending_multimodal_bundle.finalize_bundle(bundle)
+
+        # Round B.2.3 Task 14：Hard Conflict 一律不執行 Product
+        # Retrieval／Interaction Retrieval／Risk Analysis Agent，不管這次
+        # 查詢意圖是什麼——已經有強證據顯示這是兩個不同的產品（見
+        # multimodal_merge._classify_identity_conflict_level()），任何把
+        # 兩邊資料合併分析的結果都是誤導（真實案例：配方時代魚油
+        # vs SINSTON-GPH 山楂萃取物）。只顯示衝突解決 UI，不提供「是，
+        # 同一產品」選項；即使使用者接下來輸入「一樣」，
+        # _handle_multimodal_clarification_postback() 也會依 payload 裡的
+        # conflict_level 拒絕合併（見該處說明），這裡先建立好對應的
+        # pending clarification 讓文字回覆有東西可以比對。
+        if merged.get("identity_conflict_level") == "hard":
+            # Round B.2.4 Task 29：hard conflict 視為主題中斷，清掉 recent
+            # analysis pointer，避免使用者接下來的追問意外接回上一次成功
+            # 分析的舊產品（這次的衝突照片本身不會建立新的 pointer，見
+            # Task 19，這裡是清掉「更早之前」可能還存在的舊 pointer）。
+            _clear_recent_analysis(user_id)
+            clarification_id = None
+            if user_id:
+                _create_clarification(
+                    user_id,
+                    "multimodal_identity_conflict",
+                    {"bundle_id": bundle_id, "explicit_intent": explicit_intent, "conflict_level": "hard"},
+                )
+                clarification_id = PENDING_CLARIFICATIONS[user_id]["clarification_id"]
+            flex_content = build_multimodal_hard_conflict_flex(
+                _build_hard_conflict_source_summaries(merged), bundle_id
+            )
+            push_flex(user_id, "照片看起來是不同產品", flex_content)
+            return
+
+        pipeline_result = _build_pipeline_result_from_merged_stage(merged)
+        intent = explicit_intent or merged.get("question_intent") or _resolve_image_intent(pipeline_result)
+
+        # Round B.2.8 Task B：Product-level Query Must Remain Product-level
+        # ——真實 LINE 案例：兩張照片已經辨識到明確產品身分（品牌／產品
+        # 名稱），使用者問「這個算是保健食品嗎？功效是什麼？」，
+        # classify_intent() 的關鍵字命中數平手時依 INTENT_PRIORITY 判成
+        # effect_query（優先序高於 health_food_query），導致
+        # generate_effect_report() 呼叫
+        # _extract_query_ingredient_for_effect()，把這個 bundle 的「第一個
+        # 成分」（例如「アスペルギルス・オリゼーNK菌培養末」）當成查詢
+        # 對象，完全沒有回答「這個產品」本身，使用者只會看到一句「XXX
+        # 成分目前沒有作用資料」，答非所問。這裡不修改 classify_intent()
+        # 本身（intent taxonomy 不變），只在「這個 bundle 已經有明確產品
+        # 身分」且「使用者問題本身是用指示代名詞問這個產品」（沿用既有
+        # _DEICTIC_PRODUCT_TERMS，不新增一套判斷）兩個條件同時成立時，把
+        # 呈現層 routing 改回 health_food_query（既有 compact 產品卡，
+        # not_found 時的措辭已經是誠實的 boundary answer，見
+        # generate_product_query_report()）。成分功效資訊仍然可以透過
+        # 既有「查看成分風險」按鈕延伸取得，不是被刪除，只是不再取代
+        # product-level 的 primary answer。
+        # Round B.2.9 Task B：B.2.8 只認 _DEICTIC_PRODUCT_TERMS 這 3 種指示
+        # 代名詞，真實案例顯示使用者常省略主詞（「這算是保健食品嗎？功效是
+        # 什麼」「那功效呢」），改用 _is_contextual_product_level_question()
+        # 這個更廣、但仍會排除「另外點名其他成分」情況的判斷（見該函式
+        # docstring），不新增 intent taxonomy，判斷結果一致時仍是同一套
+        # health_food_query 呈現層 routing。
+        has_bundle_product_identity = bool(
+            merged.get("merged_product_identity") or merged.get("merged_brand_identity")
+        )
+        if (
+            intent == "effect_query"
+            and has_bundle_product_identity
+            and _is_contextual_product_level_question(
+                merged.get("question_text"), merged, pipeline_result
+            )
+        ):
+            intent = "health_food_query"
+
+        # Round B.1 Section 6／Task 6：UCC 一般食品保守判斷延後到這裡（正式
+        # 開始分析時）才檢查，不在 collecting 的每張圖片 receipt 階段就先
+        # 下結論——真實 LINE 測試發現使用者會誤以為「照片都還沒傳完，系統
+        # 就已經對它下結論」。只有使用者完全沒有問出明確問題時才適用，
+        # 有明確問題（例如「這個有登記嗎？」）代表使用者已經想清楚要問
+        # 什麼，仍應嘗試回答，不用一般食品提示打斷。
+        if not merged.get("question_text"):
+            ordinary_food_notice = _build_image_ordinary_food_notice(pipeline_result)
+            if ordinary_food_notice:
+                push_text(user_id, ordinary_food_notice)
+                return
+
+        # Round B.2.4 Task 7／8：analysis_insufficient——走到這裡代表
+        # readiness barrier 已經確認全部照片都處理完成（不是還在整理中），
+        # 但 _resolve_image_intent() 判斷不出任何 product／ingredient
+        # identity，且 pipeline_result 本身也確實沒有 claims／warnings／
+        # usage 可用（見 _is_multimodal_analysis_insufficient()）——這時才
+        # 是真正的「資料還不夠完整」，改用精簡卡片，不套用
+        # generate_demo_report()／build_risk_report_flex() 那套完整風險
+        # 報告版面（Task 8-11：避免超長內容、避免「已成功辨識您上傳的
+        # 產品！」這種與 product_identified=False 矛盾的文案、避免暴露
+        # Supabase／Neo4j 等技術名稱）。
+        if intent == "general" and _is_multimodal_analysis_insufficient(pipeline_result):
+            flex_content = build_compact_insufficient_flex(bundle_id)
+            push_flex(user_id, "資料還不夠完整", flex_content)
+            return
+
+        if merged["identity_conflicts"] and intent in MULTIMODAL_IDENTITY_SENSITIVE_INTENTS:
+            # 走到這裡代表 identity_conflict_level 是 soft（hard 已在上面
+            # 提早 return）——Round B.2 Task 19／20：不再建立跨產品成分
+            # 混合的 Analysis Context，也不提供「查看成分風險」按鈕——
+            # per-image 的成分證據仍保留在 merged["source_items"]（供除錯
+            # ／未來延伸使用），但不得把不同產品的成分 union 後包裝成單一
+            # 產品的成分風險分析。
+            #
+            # Round B.2.2 Task 9／10：只有這裡（系統真的提出一個需要使用者
+            # 確認的問題）才建立 pending clarification，讓使用者接下來回
+            # 「一樣」／「不是」時，不會被誤判成一個新的保健食品問題。
+            conflict = merged["identity_conflicts"][0]
+            clarification_id = None
+            if user_id:
+                _create_clarification(
+                    user_id,
+                    "multimodal_identity_conflict",
+                    {"bundle_id": bundle_id, "explicit_intent": explicit_intent, "conflict_level": "soft"},
+                )
+                clarification_id = PENDING_CLARIFICATIONS[user_id]["clarification_id"]
+            flex_content = build_multimodal_identity_conflict_flex(conflict["candidates"], clarification_id)
+            push_flex(user_id, "品牌／產品名稱不一致", flex_content)
+            return
+
+        if intent == "usage_query":
+            # Round B.2.5 Task 2：Question-First Final Response——使用者在
+            # collecting 階段已經明確問過「這個怎麼吃」（question_intent==
+            # usage_query，見 MULTIMODAL_FINALIZE_INTENTS），Primary
+            # Response 必須先回答這個問題，不是先丟一張完整 Product
+            # Verification 卡再讓使用者自己找食用方式。仍在背景正常建立
+            # Analysis Context（沿用既有 generate_ingredient_report()／
+            # _create_product_verification_analysis_context()，讓「查看
+            # 成分風險」「查看完整標示」「查看資料來源」延伸查詢可用），
+            # 只是實際送出的 primary flex 換成精簡的食用方式卡。
+            report = generate_ingredient_report(pipeline_result)
+            analysis_id = _create_product_verification_analysis_context(
+                pipeline_result, report, "usage_query", user_id
+            )
+            if analysis_id:
+                _set_recent_analysis(user_id, analysis_id)
+            usage_flex = build_usage_first_flex(
+                merged.get("usage"),
+                bool(merged.get("usage_conflict")),
+                analysis_id,
+                merged.get("usage_secondary_note"),
+            )
+            push_flex(user_id, "食用方式", usage_flex)
+            return
+
+        _push_pipeline_report_with_intent(user_id, pipeline_result, intent)
+    except Exception as exc:
+        print("多圖分析 finalize 時發生錯誤：", exc)
+        traceback.print_exc()
+        if user_id:
+            push_text(user_id, ERROR_REPLY_TEXT)
+
+
+def _handle_multimodal_text_message(
+    user_id: str,
+    user_text: str,
+    bundle: dict,
+    reply_token: str | None,
+    background_tasks: "BackgroundTasks",
+) -> None:
+    """Round B.1 Task 4／6／7：pending bundle 存在時收到文字，先
+    classify_intent()——明確查詢意圖只記下問題（question_text／
+    question_intent），不再自動 finalize；其餘一律視為補充說明，存入
+    supplemental_texts。真正的 finalize 只由使用者明確按「開始分析」
+    postback 觸發（見 _handle_multimodal_bundle_postback()）——這是本輪對
+    Round B 舊行為最重要的變更：真實 LINE 測試發現，使用者傳完圖片後隨口
+    問一句「這個有登記嗎？」就立即觸發正式分析，會讓使用者誤以為「我還沒
+    確認要分析，怎麼就開始了」。background_tasks 參數保留給呼叫端既有簽章
+    相容，這裡不再需要它（不 finalize 就不需要背景工作）。
+    """
+    intent = classify_intent(user_text)
+    if _is_multimodal_question_intent(intent):
+        pending_multimodal_bundle.set_question(bundle, text=user_text, input_type="text", intent=intent)
+        # Round B.2.4 Task 14：Message Economy——改回覆純文字，不再附一份
+        # 「開始分析／取消重來」Flex（第 1 張收圖 Flex 已經有這兩顆按鈕，
+        # 不需要每次記下問題都重複附一份）。
+        if reply_token:
+            reply_text(reply_token, build_multimodal_question_recorded_text(user_text))
+        return
+
+    pending_multimodal_bundle.append_supplemental_text(bundle, user_text)
+    if reply_token:
+        reply_text(reply_token, MULTIMODAL_SUPPLEMENTAL_TEXT_MESSAGE)
 
 
 def _run_link_analysis_and_push(user_id: str | None, user_text: str) -> None:
@@ -1762,6 +3493,103 @@ ANALYSIS_EXPIRED_MESSAGE = "此分析已失效，請重新查詢產品。"
 # （見 Product Verification Presentation Cleanup Task D）。
 NO_VERIFIED_PRODUCT_SOURCE_MESSAGE = "本次尚未取得可驗證的產品資料來源。"
 
+# Round B.2.1 Task 24：目前 interaction 資料只有這一個 adapter，不要直接
+# 顯示 internal filename／技術名稱（"local_health_interaction_csv"），翻成
+# 使用者看得懂的說法。
+_INTERACTION_SOURCE_DISPLAY_NAME = {"local_health_interaction_csv": "系統整理的交互作用資料集"}
+
+
+def _build_evidence_source_sections(context: dict) -> list[str]:
+    """Round B.2.1 Task 20-25：Evidence Source Model——依這次分析實際用到
+    的 evidence，動態組出「官方產品資料／包裝辨識／成分作用／交互作用」
+    幾個獨立區塊，只顯示真的有用到的區塊（Task 25：沒有用到的 section
+    不要顯示），完全沿用 context 裡既有欄位，不重新查詢、不新增資料來源。
+    """
+    sections: list[str] = []
+
+    # 1. 官方產品資料（Task 21）：source_summary 只有在真的查到官方
+    # provenance 時才有內容（見 _build_verification_source_summary()），
+    # 有內容就一定顯示；沒有內容時，只有這次確實嘗試過官方查證（有品牌／
+    # 產品名稱可查）才顯示「未取得官方紀錄」，避免對完全沒有身分的查詢也
+    # 硬要講一句官方紀錄相關的話。
+    #
+    # Round B.2.2 Task 20：真實 LINE E2E 發現的 mislabel bug——
+    # _create_interaction_analysis_context()（interaction_query 專用）也會
+    # 把 source_summary 設成 INTERACTION_SOURCE_SUMMARY（「本結果來自系統
+    # 整理的交互作用資料...」），這不是官方產品 provenance，只是 source_summary
+    # 這個欄位名稱剛好被兩種完全不同語意的呼叫端共用。intent=="interaction_query"
+    # 時，即使 source_summary 有內容，也絕對不能被當成官方產品資料顯示——
+    # 交互作用證據只能出現在下面的【交互作用資料】區塊（見 Task 4）。
+    is_interaction_only_context = context.get("intent") == "interaction_query"
+    official_lines = context.get("source_summary") or [] if not is_interaction_only_context else []
+    has_identity_search_attempt = bool(
+        not is_interaction_only_context
+        and (
+            context.get("product_name")
+            or context.get("brand_name")
+            or context.get("semantic_product_name")
+            or context.get("semantic_brand_name")
+        )
+    )
+    if official_lines:
+        sections.append("【官方產品資料】\n" + "\n".join(official_lines))
+    elif has_identity_search_attempt:
+        sections.append("【官方產品資料】\n目前未取得相符的官方產品紀錄。")
+
+    # 2. 包裝辨識（Task 22）：只有 Bundle（多圖）流程才會有
+    # package_identifiers／語意萃取到的 label 資訊；純文字／URL 查詢沒有
+    # 「照片」可以引用，不顯示這個區塊。
+    package_identifiers = context.get("package_identifiers") or []
+    has_package_observation = bool(
+        package_identifiers or context.get("semantic_product_name") or context.get("semantic_brand_name")
+    )
+    if has_package_observation and context.get("input_type") == "image":
+        lines = ["【產品包裝辨識】"]
+        source_indexes = sorted(
+            {
+                (item.get("source_index") + 1)
+                for item in package_identifiers
+                if isinstance(item, dict) and isinstance(item.get("source_index"), int)
+            }
+        )
+        if source_indexes:
+            joined = "、".join(f"第 {n} 張" for n in source_indexes)
+            lines.append(f"來源：您提供的{joined}照片")
+        if context.get("semantic_product_name"):
+            lines.append(f"辨識到的產品名稱：{context['semantic_product_name']}")
+        if context.get("semantic_brand_name"):
+            lines.append(f"辨識到的品牌：{context['semantic_brand_name']}")
+        for identifier in package_identifiers:
+            if not isinstance(identifier, dict):
+                continue
+            # Task 10：明確區分「只是包裝上看到」與「已經跟官方資料比對過」。
+            if identifier.get("verification_status") == "officially_matched":
+                lines.append(f"官方許可／登記字號：{identifier.get('normalized_value')}")
+            else:
+                lines.append(f"包裝標示字號：{identifier.get('raw_value')}（目前尚未完成官方資料比對）")
+        lines.append("以上為包裝內容辨識結果，不代表官方資料驗證。")
+        sections.append("\n".join(lines))
+
+    # 3. 成分作用（Task 23）：只有這次真的有成分證據可以查 HAS_EFFECT 時
+    # 才顯示，實際的每筆來源在「查看全部成分與作用」卡片上顯示（有
+    # source_url 才顯示，沒有不得 invent），這裡只說明資料性質。
+    if has_sufficient_ingredient_data(context):
+        sections.append(
+            "【成分作用資料】\n以上成分作用來自系統知識庫既有收錄整理，"
+            "僅供一般資訊參考，不代表官方核准功效或醫療證據。"
+        )
+
+    # 4. 交互作用（Task 24）：只有這次真的有 interaction_warnings 才顯示。
+    interaction_warnings = context.get("interaction_warnings") or []
+    if interaction_warnings:
+        source_name = _INTERACTION_SOURCE_DISPLAY_NAME.get(
+            "local_health_interaction_csv", "系統整理的交互作用資料"
+        )
+        sections.append(f"【交互作用資料】\n來源：{source_name}\n僅供參考，不代表官方醫療建議。")
+
+    return sections
+
+
 INGREDIENT_RISK_EXTENSION_ACTIONS = {
     "analyze_ingredient_risk",
     "view_sources",
@@ -1769,11 +3597,63 @@ INGREDIENT_RISK_EXTENSION_ACTIONS = {
     "view_interaction_detail",
     "view_detailed_analysis",
     "view_product_data",
+    "view_ingredient_effects",
 }
 
 
+# Round B.2 Task 16：Ingredient Effect Lookup 安全機械式正規化——只處理
+# Unicode 正規化／首尾空白／全半形空白／尾端濃度或劑量標示（例如「5%」
+# 「0.25%」「0.1%」「200mg」），不做任何語意層面的別名替換。像
+# 「UC-II → 膠原蛋白」「Omega-3 → 魚油」「黑大豆種皮萃取物 → 花青素」這類
+# 需要 curated alias／實際證據佐證的對應，留給未來的 Data Enrichment
+# round，本輪只修「同一個成分因為包裝標示帶了劑量／百分比就查不到」這種
+# 純機械式問題（真實案例：包裝辨識「葉黃素5%」，但 Neo4j Ingredient 節點
+# 是「葉黃素」，直接查 raw 字串會誤判成 not_found）。
+_INGREDIENT_CONCENTRATION_SUFFIX_PATTERN = re.compile(
+    r"[\s　]*\d+(?:\.\d+)?\s*(?:%|％|mg|mcg|μg|ug|g|iu|IU)\s*$", re.IGNORECASE
+)
+
+
+def _normalize_ingredient_query_name(raw_name: str) -> str:
+    """把包裝標示原文（display 用途，完全不變）轉成拿去查 Neo4j Ingredient
+    節點用的安全正規化字串；正規化後變成空字串時，保守 fallback 回原始
+    字串（避免把整個查詢條件清空）。"""
+    if not isinstance(raw_name, str):
+        return raw_name
+    text = unicodedata.normalize("NFKC", raw_name).strip()
+    text = _INGREDIENT_CONCENTRATION_SUFFIX_PATTERN.sub("", text).strip()
+    text = text.strip(" 　-－·、,")
+    return text or raw_name
+
+
+def _fetch_top_ingredient_effects(ingredients: list, limit: int = 3) -> dict:
+    """Round B.1 Task 20：為 Ingredient Risk 卡片的主要成分各自查詢
+    HAS_EFFECT（重用既有 run_ingredient_effect_retrieval()，不建立新資料、
+    不影響 risk_level 計分——Effect 只用來解釋「這個成分通常做什麼」，見
+    report_agent.build_ingredient_effect_summaries()）。單一成分查詢失敗
+    不得影響其他成分，安全降級成 status="unavailable"（沿用既有
+    _attach_ingredient_effect_retrieval() 同一套容錯原則）。
+
+    Round B.2 Task 16：查詢字串經過 _normalize_ingredient_query_name()
+    安全正規化（去除尾端濃度／劑量標示等），結果字典仍以「原始包裝標示
+    字串」為 key（供 build_ingredient_effect_summaries() 對應回 display
+    名稱），只有送去查詢的字串本身被正規化。
+    """
+    results: dict = {}
+    for ingredient in (ingredients or [])[:limit]:
+        if not isinstance(ingredient, str) or not ingredient.strip():
+            continue
+        query_name = _normalize_ingredient_query_name(ingredient)
+        try:
+            results[ingredient] = run_ingredient_effect_retrieval(query_name)
+        except Exception as exc:
+            print("Ingredient Risk 卡片查詢成分作用時發生錯誤：", type(exc).__name__)
+            results[ingredient] = {"status": "unavailable", "effects": [], "matched_ingredient_name": None}
+    return results
+
+
 def _handle_analysis_extension_postback(
-    action: str, analysis_id: str, user_id: str | None, reply_token: str | None
+    action: str, analysis_id: str, user_id: str | None, reply_token: str | None, page: str | None = None
 ) -> None:
     """Product Verification 卡的延伸查詢：「查看成分風險」／「查看資料來源」。
 
@@ -1805,18 +3685,65 @@ def _handle_analysis_extension_postback(
             reply_flex(reply_token, "資料不足", flex_content)
             return
         risk_view = build_ingredient_risk_view(context)
-        flex_content = build_ingredient_risk_flex(risk_view)
+        # Task 20／21：Top 3 主要成分的作用摘要，main.py 負責查詢（沿用既有
+        # run_ingredient_effect_retrieval()），report_agent.py 只負責格式化，
+        # 完全不影響上面已經算好的 risk_view["risk_level"]。
+        effect_results = _fetch_top_ingredient_effects(risk_view.get("analysis_ingredients"))
+        effect_summaries = build_ingredient_effect_summaries(
+            risk_view.get("analysis_ingredients"), effect_results, context.get("interaction_warnings") or []
+        )
+        flex_content = build_ingredient_risk_flex(risk_view, effect_summaries=effect_summaries, analysis_id=analysis_id)
         reply_flex(reply_token, "成分風險摘要", flex_content)
+    elif action == "view_ingredient_effects":
+        # Round B.2.1 Task 17／18／19：「查看全部成分與作用」與「查看完整
+        # 標示」職責分開——這裡只顯示 analysis_ingredients（拿去做
+        # interaction／effect lookup／風險摘要的主要成分），跟主卡
+        # build_ingredient_risk_view() 用同一套 ingredient_evidence／
+        # verified_ingredients 優先序，不像舊版借用 build_full_label_view()
+        # （那個會 fallback 到完整標示成分表，真實案例「39 項主要分析
+        # 成分」的根因——完整配方表被錯當成「分析成分」清單）。完整配方表
+        # 仍然完整存在，只是要透過「查看完整標示」（view_full_label）查看。
+        analysis_ingredients_all = _dedupe_evidence_list(
+            context.get("ingredient_evidence") or context.get("verified_ingredients") or []
+        )
+        # Task 18：每頁最多 6 個成分，只為「這一頁」查詢 HAS_EFFECT，不對
+        # 整份清單都查一次（節省不必要的 Neo4j 查詢）。
+        try:
+            current_page = max(1, int(page)) if page else 1
+        except (TypeError, ValueError):
+            current_page = 1
+        page_size = 6
+        total_pages = max(1, (len(analysis_ingredients_all) + page_size - 1) // page_size)
+        current_page = min(current_page, total_pages)
+        start = (current_page - 1) * page_size
+        page_ingredients = analysis_ingredients_all[start : start + page_size]
+
+        effect_results = _fetch_top_ingredient_effects(page_ingredients, limit=len(page_ingredients) or 1)
+        items = build_ingredient_effect_summaries(
+            page_ingredients,
+            effect_results,
+            context.get("interaction_warnings") or [],
+            limit=len(page_ingredients) or 1,
+        )
+        flex_content = build_ingredient_effects_detail_flex(
+            {
+                "product_name": context.get("product_name"),
+                "items": items,
+                "total_count": len(analysis_ingredients_all),
+                "current_page": current_page,
+                "total_pages": total_pages,
+                "analysis_id": analysis_id,
+            }
+        )
+        reply_flex(reply_token, "全部成分與作用", flex_content)
     elif action == "view_sources":
-        # Product Verification Presentation Cleanup：source_summary 現在存放
-        # 的是真實官方 provenance（衛福部食藥署公開資料集／資料集編號／
-        # InfoId／官方連結，見 _build_verification_source_summary()），不再是
-        # 「產品資料庫」這種籠統文字；沒有可驗證來源時（例如 not_found／
-        # unavailable）誠實顯示，不得顯示 Neo4j／Supabase／attempted_sources
-        # 原始內容／analysis_id／database error 等內部資訊。
-        sources = context.get("source_summary") or []
-        if sources:
-            reply_text(reply_token, "資料來源：\n" + "\n".join(sources))
+        # Round B.2.1 Task 20-25：Evidence Source Model——依本次實際使用到
+        # 的 evidence 動態顯示「官方產品資料／包裝辨識／成分作用／交互
+        # 作用」幾個區塊，沒有用到的區塊不顯示（不是固定一句「系統知識
+        # 庫」）。仍完全沿用 context 裡既有欄位，不重新查詢。
+        sections = _build_evidence_source_sections(context)
+        if sections:
+            reply_text(reply_token, "\n\n".join(sections))
         else:
             reply_text(reply_token, NO_VERIFIED_PRODUCT_SOURCE_MESSAGE)
     elif action == "view_full_label":
@@ -1907,6 +3834,148 @@ def _handle_speech_candidate_postback(action: str, token: str, user_id: str | No
         reply_text(reply_token, ERROR_REPLY_TEXT)
 
 
+MULTIMODAL_BUNDLE_POSTBACK_ACTIONS = {"start_multimodal_analysis", "cancel_multimodal_bundle"}
+MULTIMODAL_BUNDLE_CANCELLED_MESSAGE = "已清除剛才的照片，可以重新傳送。"
+MULTIMODAL_INSUFFICIENT_RETRY_TEXT = "好的，請直接傳送更清晰的產品照片（正面／成分或注意事項標示皆可），我會重新幫您整理分析。"
+# Round B.2.4 Task 13：start_requested=True 時，最後一張圖片整理完成、
+# 自動接手觸發正式分析前，唯一一則進度訊息——不是 ready Flex，也不是
+# 「開始分析」等待訊息（那則使用者已經在按下按鈕當下收到過）。
+MULTIMODAL_AUTO_START_PROGRESS_TEXT = "✅ 照片都整理好了，正在為您產生分析結果，請稍候…"
+
+
+def _handle_multimodal_bundle_postback(
+    action: str,
+    bundle_id: str,
+    user_id: str | None,
+    reply_token: str | None,
+    background_tasks: BackgroundTasks,
+) -> None:
+    """Task 9／10／28：「開始分析」／「取消重來」。
+
+    postback data 只帶 action＋不透光的 bundle_id；找不到／已過期／不是
+    原本的 LINE user，一律顯示同一句「已過期」，不區分原因（沿用
+    analysis_context.py／pending_multimodal_bundle.py 同一套原則）。
+    """
+    if not reply_token:
+        return
+    bundle = pending_multimodal_bundle.get_bundle(bundle_id, user_id)
+    if bundle is None:
+        reply_text(reply_token, MULTIMODAL_BUNDLE_EXPIRED_MESSAGE)
+        return
+
+    if action == "cancel_multimodal_bundle":
+        # Task 10：只清這一個 bundle，不動 Analysis Context／Profile／其他
+        # 使用者的 bundle（cancel_bundle() 內部只操作這一筆）。
+        pending_multimodal_bundle.cancel_bundle(bundle)
+        # Round B.2.4 Task 29：取消重來視為使用者明確放棄目前主題，順手清掉
+        # recent analysis pointer，避免之後模糊的追問意外接回舊產品。
+        _clear_recent_analysis(user_id)
+        reply_text(reply_token, MULTIMODAL_BUNDLE_CANCELLED_MESSAGE)
+        return
+
+    # action == "start_multimodal_analysis"
+    # Round B.2.1 Task 2／3：atomic 判斷現在是不是已經 ready（TOCTOU-safe，
+    # 與背景 OCR 完成時呼叫的 check_and_consume_auto_start() 共用同一把
+    # per-owner lock，見 pending_multimodal_bundle.request_start_analysis()
+    # 的完整說明）。還沒 ready 時只標記 start_requested=True，不要求使用者
+    # 稍後重新按一次——最後一張圖片整理完成時會自動接手觸發分析。
+    result = pending_multimodal_bundle.request_start_analysis(bundle)
+    status_counts = result["counts"]
+
+    if not result["ready"]:
+        still_processing = status_counts["reserved"] + status_counts["processing"]
+        reply_text(reply_token, build_multimodal_still_processing_text(still_processing))
+        return
+
+    if result["all_failed"]:
+        # 全部照片都整理失敗，不能假裝可以繼續分析；bundle 保持
+        # collecting，讓使用者可以重新傳送清楚的照片或取消重來。
+        reply_text(reply_token, build_multimodal_all_images_failed_text())
+        return
+
+    if not result["just_started"]:
+        # 已經被別的執行緒（例如背景自動開始）搶先轉成 analyzing／
+        # finalized，這裡保守視同已過期，避免重複 finalize。
+        reply_text(reply_token, MULTIMODAL_BUNDLE_EXPIRED_MESSAGE)
+        return
+
+    ready_count = status_counts["ready"]
+    failed_count = status_counts["failed"]
+    has_question = bool(bundle.get("question_text"))
+    wait_text = build_multimodal_start_analysis_wait_text(ready_count, has_question)
+    if failed_count > 0:
+        # Task 4：有圖片整理失敗時明確告知，不得 silent drop。
+        wait_text += "\n" + build_multimodal_partial_failure_notice(failed_count, ready_count)
+    reply_text(reply_token, wait_text)
+    background_tasks.add_task(
+        _finalize_multimodal_bundle_and_push, user_id, bundle_id, bundle.get("question_intent")
+    )
+
+
+MULTIMODAL_CLARIFICATION_ACTIONS = {"confirm_same_multimodal_product", "reject_same_multimodal_product"}
+MULTIMODAL_CLARIFICATION_REJECT_TEXT = "好的，已維持分開處理。如果要重新分析，請一次只上傳同一產品的照片。"
+MULTIMODAL_CLARIFICATION_CONFIRM_WAIT_TEXT = "好的，已確認是同一產品，正在重新整理分析結果，請稍候…"
+
+
+def _handle_multimodal_clarification_postback(
+    action: str,
+    clarification_id: str,
+    user_id: str | None,
+    reply_token: str | None,
+    background_tasks: BackgroundTasks,
+) -> None:
+    """Round B.2.2 Task 11：identity conflict 卡片的「是，同一產品」／
+    「不是，分開處理」按鈕。找不到／過期／不是原本的 LINE user 一律顯示
+    同一句「已過期」，不區分原因（沿用既有 PENDING_DISAMBIGUATION／
+    analysis_context 同一套原則）。
+    """
+    if not reply_token:
+        return
+    pending = _get_active_clarification(user_id)
+    if pending is None or pending.get("clarification_id") != clarification_id:
+        reply_text(reply_token, MULTIMODAL_BUNDLE_EXPIRED_MESSAGE)
+        return
+
+    payload = pending.get("payload") or {}
+    _clear_clarification(user_id)
+
+    if action == "reject_same_multimodal_product":
+        # Task 11：使用者明確表示不是同一產品，維持既有的「請分開分析」
+        # 結果，不重新 merge。
+        reply_text(reply_token, MULTIMODAL_CLARIFICATION_REJECT_TEXT)
+        return
+
+    # action == "confirm_same_multimodal_product"
+    #
+    # Round B.2.3 Task 7／15：Hard Conflict Safety Boundary——這是最後一道
+    # 防線。build_multimodal_hard_conflict_flex() 本來就不會提供
+    # 「是，同一產品」按鈕，文字回覆的入口（_classify_clarification_reply
+    # 的「一樣／是／對」等）在 main.py 文字流程也只會轉呼叫這個 action，
+    # 但不管使用者是怎麼觸發到這個 action 的（誤按舊卡片、重送 postback、
+    # 手動打字），只要這筆 pending clarification 當初是因為 hard conflict
+    # 建立的，就一律拒絕合併，不執行任何 Product Retrieval／Interaction
+    # Retrieval／Risk Analysis——使用者的確認可以提供 context，但不能覆蓋
+    # 明確互相矛盾的包裝證據（見 multimodal_merge.merge_bundle_items() 裡
+    # force_same_product 的同一道防線，這裡是 UI／postback 層再守一次）。
+    if payload.get("conflict_level") == "hard":
+        reply_text(reply_token, HARD_CONFLICT_CONFIRM_DECLINE_TEXT)
+        return
+
+    bundle_id = payload.get("bundle_id")
+    bundle = pending_multimodal_bundle.get_bundle(bundle_id, user_id)
+    if bundle is None:
+        reply_text(reply_token, MULTIMODAL_BUNDLE_EXPIRED_MESSAGE)
+        return
+    reply_text(reply_token, MULTIMODAL_CLARIFICATION_CONFIRM_WAIT_TEXT)
+    background_tasks.add_task(
+        _finalize_multimodal_bundle_and_push,
+        user_id,
+        bundle_id,
+        payload.get("explicit_intent"),
+        True,  # force_same_product
+    )
+
+
 def _handle_postback_event(event, background_tasks: BackgroundTasks) -> None:
     reply_token = getattr(event, 'reply_token', None)
     user_id = getattr(event.source, 'user_id', None) if getattr(event, 'source', None) else None
@@ -1928,7 +3997,9 @@ def _handle_postback_event(event, background_tasks: BackgroundTasks) -> None:
 
     if params.get('action') in INGREDIENT_RISK_EXTENSION_ACTIONS and params.get('analysis_id'):
         try:
-            _handle_analysis_extension_postback(params['action'], params['analysis_id'], user_id, reply_token)
+            _handle_analysis_extension_postback(
+                params['action'], params['analysis_id'], user_id, reply_token, page=params.get('page')
+            )
         except Exception as exc:
             print('處理延伸查詢 postback 時發生錯誤：', exc)
             traceback.print_exc()
@@ -1944,6 +4015,50 @@ def _handle_postback_event(event, background_tasks: BackgroundTasks) -> None:
             _handle_speech_candidate_postback(params['action'], params['token'], user_id, reply_token)
         except Exception as exc:
             print('處理語音候選確認 postback 時發生錯誤：', exc)
+            traceback.print_exc()
+            if reply_token:
+                try:
+                    reply_text(reply_token, ERROR_REPLY_TEXT)
+                except Exception:
+                    pass
+        return
+
+    if params.get('action') in MULTIMODAL_BUNDLE_POSTBACK_ACTIONS and params.get('bundle_id'):
+        try:
+            _handle_multimodal_bundle_postback(
+                params['action'], params['bundle_id'], user_id, reply_token, background_tasks
+            )
+        except Exception as exc:
+            print('處理多圖分析 postback 時發生錯誤：', exc)
+            traceback.print_exc()
+            if reply_token:
+                try:
+                    reply_text(reply_token, ERROR_REPLY_TEXT)
+                except Exception:
+                    pass
+        return
+
+    if params.get('action') == 'multimodal_insufficient_retry':
+        # Round B.2.4 Task 8：「資料還不夠完整」卡片的「繼續補照片」按鈕
+        # ——bundle 這時已經 finalized，不需要（也不能）恢復成 collecting
+        # 狀態；下一張使用者傳送的新照片本來就會自動建立一個全新的
+        # bundle（見 pending_multimodal_bundle.get_active_bundle_for_owner()
+        # 的既有邏輯），這裡只需要給一句明確指引。
+        if reply_token:
+            try:
+                reply_text(reply_token, MULTIMODAL_INSUFFICIENT_RETRY_TEXT)
+            except Exception as exc:
+                print('回覆補照片提示時發生錯誤：', exc)
+                traceback.print_exc()
+        return
+
+    if params.get('action') in MULTIMODAL_CLARIFICATION_ACTIONS and params.get('clarification_id'):
+        try:
+            _handle_multimodal_clarification_postback(
+                params['action'], params['clarification_id'], user_id, reply_token, background_tasks
+            )
+        except Exception as exc:
+            print('處理同一產品確認 postback 時發生錯誤：', exc)
             traceback.print_exc()
             if reply_token:
                 try:
@@ -1999,6 +4114,22 @@ async def callback(request: Request, background_tasks: BackgroundTasks):
 
         if message_type == 'text':
             user_text = event.message.text
+
+            # Rich Menu Integration Patch Task A：最前段攔截 Rich Menu
+            # 固定 payload 文字，見 RICH_MENU_TEXT_ACTIONS／
+            # _match_rich_menu_text_action() 完整說明——必須排在所有其他
+            # 狀態化流程（profile／onboarding／disambiguation／
+            # clarification／Pending Bundle／Recent Analysis Follow-up）
+            # 之前，確保這兩個固定按鈕永遠只顯示簡短使用說明，不觸發任何
+            # 副作用、不消耗既有狀態機的處理機會。
+            rich_menu_reply_text = _match_rich_menu_text_action(user_text)
+            if rich_menu_reply_text is not None:
+                try:
+                    reply_text(reply_token, rich_menu_reply_text)
+                except Exception as exc:
+                    print('回覆 Rich Menu 使用說明時發生錯誤：', exc)
+                    traceback.print_exc()
+                continue
 
             # LINE 個人化安全設定檔 MVP：文字訊息固定依序處理——
             # (1) 全域控制命令（「取消設定」「重新填寫」，onboarding 進行中或
@@ -2075,11 +4206,127 @@ async def callback(request: Request, background_tasks: BackgroundTasks):
                     traceback.print_exc()
                 continue
 
+            # Round B.2.2 Task 9-15：Pending Clarification——系統剛提出一個
+            # 需要使用者確認的問題（目前只有 multimodal_identity_conflict）
+            # 時，優先用非常有限、高信心的 literal reply mapping 解析使用者
+            # 的回覆，不進 classify_intent()／語意萃取／Risk Analysis，避免
+            # 「一樣」這種上下文回覆被誤判成一個新的保健食品問題（Section 0
+            # 問題 B）。
+            active_clarification = _get_active_clarification(user_id)
+            if active_clarification is not None:
+                reply_kind = _classify_clarification_reply(user_text)
+                if reply_kind in ("confirm", "reject"):
+                    try:
+                        action = (
+                            "confirm_same_multimodal_product"
+                            if reply_kind == "confirm"
+                            else "reject_same_multimodal_product"
+                        )
+                        _handle_multimodal_clarification_postback(
+                            action, active_clarification["clarification_id"], user_id, reply_token, background_tasks
+                        )
+                    except Exception as exc:
+                        print('處理同一產品確認文字回覆時發生錯誤：', exc)
+                        traceback.print_exc()
+                    continue
+                if reply_kind == "ambiguous":
+                    # Task 13：語意不明但看起來是在回應剛才的問題——重新問
+                    # 一次，不跑正式風險分析。
+                    #
+                    # Round B.2.3 Task 6／7：hard conflict 的追問不能用
+                    # build_clarification_ask_again_flex()——那張卡片帶
+                    # 「是，同一產品」按鈕，hard conflict 絕對不能提供這個
+                    # 選項（見 build_multimodal_hard_conflict_flex() 的完整
+                    # 說明）。改回覆純文字，請使用者直接用原本那張衝突卡片
+                    # 上的按鈕操作。
+                    try:
+                        if (active_clarification.get("payload") or {}).get("conflict_level") == "hard":
+                            reply_text(reply_token, HARD_CONFLICT_CONFIRM_DECLINE_TEXT)
+                        else:
+                            reply_flex(
+                                reply_token,
+                                "需要您確認",
+                                build_clarification_ask_again_flex(active_clarification["clarification_id"]),
+                            )
+                    except Exception as exc:
+                        print('傳送澄清追問時發生錯誤：', exc)
+                        traceback.print_exc()
+                    continue
+                # reply_kind is None：完全無法辨識，可能使用者已經換了個
+                # 新問題（Section 23：real health question still enters
+                # pipeline）——不攔截，讓它繼續往下走正常流程；pending
+                # clarification 保留給短 TTL 內的後續回覆使用，不主動清除。
+
+            # Professor Release Round B Task 3／6／7：只有使用者已經有
+            # collecting 中的 Pending Multimodal Bundle（一定是先傳過至少
+            # 一張圖片）時，文字訊息才會走 bundle finalize／補充說明判斷；
+            # 沒有 active bundle 時，text 完全維持既有 production flow（不
+            # 得因為本輪功能而改變既有純文字行為，這是本輪最重要的 safety
+            # guard，見 pending_multimodal_bundle.get_active_bundle_for_owner()
+            # 的完整說明）。
+            active_multimodal_bundle = (
+                pending_multimodal_bundle.get_active_bundle_for_owner(user_id) if user_id else None
+            )
+            if active_multimodal_bundle is not None:
+                try:
+                    _handle_multimodal_text_message(
+                        user_id, user_text, active_multimodal_bundle, reply_token, background_tasks
+                    )
+                except Exception as exc:
+                    print('處理多圖分析文字訊息時發生錯誤：', exc)
+                    traceback.print_exc()
+                continue
+
+            # Round B.2.4 Task 17-30：Recent Analysis Follow-up——沒有
+            # active bundle、沒有 pending clarification（不論 soft／hard）
+            # 時，才允許沿用「最近一次成功分析」的 context 回答自然追問
+            # （「那一天吃幾顆？」「有什麼要注意？」「那這個跟紅麴呢？」）。
+            # recent_analysis_context 同時檢查 pointer 本身的 TTL 與底層
+            # analysis_context 是否仍然存在（owner 一致、未過期）。
+            if active_clarification is None:
+                recent_analysis_context = _get_recent_analysis_context(user_id)
+                if recent_analysis_context is not None:
+                    try:
+                        handled = _handle_follow_up_question(
+                            user_id, user_text, reply_token, background_tasks, recent_analysis_context
+                        )
+                    except Exception as exc:
+                        print('處理延續追問時發生錯誤：', exc)
+                        traceback.print_exc()
+                        handled = True
+                        if reply_token:
+                            try:
+                                reply_text(reply_token, ERROR_REPLY_TEXT)
+                            except Exception:
+                                pass
+                    if handled:
+                        continue
+
+            # Round B.2.2 Task 14／15：沒有 pending clarification、也沒有
+            # active bundle 時，使用者單獨輸入「一樣」「謝謝」這類短句、
+            # 非行動性內容，不該觸發完整 Product Retrieval／Interaction／
+            # Risk Analysis（那樣一定只會得到「目前資訊不足」這種答非所問
+            # 的結果）。用「完全相等」比對，不是關鍵字／子字串比對——
+            # 「魚油可以嗎」「這個有登記嗎」這類真正的問題不在這個集合裡，
+            # 不會被誤攔截。
+            if _is_non_actionable_contextual_text(user_text):
+                try:
+                    reply_text(reply_token, NON_ACTIONABLE_CONTEXTUAL_REPLY_TEXT)
+                except Exception as exc:
+                    print('傳送非行動性文字回覆時發生錯誤：', exc)
+                    traceback.print_exc()
+                continue
+
             input_kind = detect_text_input_type(user_text)
 
             if input_kind == 'link':
                 # 網址分析（擷取網頁＋語意分析）較耗時，先回覆等待訊息，分析完成後再推播結果。
                 try:
+                    # Round B.2.4 Task 29：Context Reset——新網址視為新主題，
+                    # 先清掉上一個 recent analysis pointer，避免舊產品的
+                    # follow-up context 被誤帶進這次網址分析（就算這次網址
+                    # 分析最後失敗／查無資料，也不該讓舊主題復活）。
+                    _clear_recent_analysis(user_id)
                     reply_text(reply_token, WAITING_MESSAGES['link'])
                     background_tasks.add_task(_run_link_analysis_and_push, user_id, user_text)
                 except Exception as exc:
@@ -2097,9 +4344,42 @@ async def callback(request: Request, background_tasks: BackgroundTasks):
                     traceback.print_exc()
         elif message_type == 'image':
             try:
-                reply_text(reply_token, WAITING_MESSAGES['image'])
+                # Round B.2 Task 1／3：在任何耗時操作（download／OCR／Vision／
+                # 語意萃取）之前，這裡（webhook 同步階段、收到這則 LINE
+                # image event 當下）就 atomic 保留一個 item slot、指派
+                # source_index，ack 直接依這個保留結果組字，不等待、也不受
+                # 背景 OCR 完成先後順序影響——這是修正真實 LINE 同時傳兩張
+                # 照片時，收據卡片數字／順序混亂的核心（見
+                # pending_multimodal_bundle.reserve_image_slot() 的完整說明）。
                 message_id = getattr(event.message, 'id')
-                background_tasks.add_task(_run_image_analysis_and_push, user_id, message_id)
+                if user_id:
+                    bundle, reservation = pending_multimodal_bundle.reserve_image_slot(
+                        user_id, line_message_id=message_id, received_at=time.time()
+                    )
+                    if reservation["accepted"]:
+                        kind, payload = _build_multimodal_image_ack(
+                            reservation["item_count"], bundle["bundle_id"], user_id
+                        )
+                        if kind == "flex":
+                            reply_flex(reply_token, "已收到照片", payload)
+                        else:
+                            reply_text(reply_token, payload)
+                        background_tasks.add_task(
+                            _run_image_analysis_and_push,
+                            user_id,
+                            message_id,
+                            bundle["bundle_id"],
+                            reservation["item_id"],
+                        )
+                    else:
+                        reply_flex(
+                            reply_token, "多張圖片整理中", build_multimodal_max_images_flex(bundle["bundle_id"])
+                        )
+                else:
+                    # 沒有 user_id（例如異常事件來源）無法安全綁定 bundle
+                    # owner，維持最低限度的既有回覆，不進入 Pending Bundle
+                    # 流程。
+                    reply_text(reply_token, WAITING_MESSAGES['image'])
             except Exception as exc:
                 print('傳送圖片等待訊息時發生錯誤：', exc)
                 traceback.print_exc()

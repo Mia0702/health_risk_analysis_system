@@ -17,40 +17,46 @@
     "intent_accuracy": 1.0,
     "retrieval_success_rate": 0.9423,
     "card_selection_accuracy": 1.0,
-    "safety_invariant_pass_rate": 0.9833
+    "safety_invariant_pass_rate": 0.9667
   },
   "results": [
     {
       "test_id": "PROD-001",
       "category": "product_registration",
       "input_text": "威望身寶寧有健康食品許可嗎？",
-      "verdict": "PASS",
+      "verdict": "FAIL",
       "error": null,
-      "latency_ms": 6044.0,
+      "latency_ms": 7179.2,
       "actual_intent": "registration_query",
       "actual_entities": {
         "products": [
-          "威望身寶寧"
+          "身寶寧"
         ],
         "ingredients": [],
-        "brands": [],
+        "brands": [
+          "威望"
+        ],
         "organizations": [],
         "diseases_or_conditions": [],
         "body_parts_or_functions": [],
         "target_groups": []
       },
-      "actual_retrieval": "found",
+      "actual_retrieval": "not_found",
       "actual_card": "登記查詢",
       "entities_check": "ok",
-      "must_include_result": "ok",
-      "must_not_include_result": "ok",
+      "must_include_result": [
+        "缺少必要字詞：'衛署健食字第A00001號'"
+      ],
+      "must_not_include_result": [
+        "出現禁止字詞：'查無資料'"
+      ],
       "checks": {
         "intent": true,
         "entities": true,
-        "retrieval": true,
+        "retrieval": false,
         "card_type": true,
-        "must_include": true,
-        "must_not_include": true
+        "must_include": false,
+        "must_not_include": false
       }
     },
     {
@@ -59,7 +65,7 @@
       "input_text": "愛智靈軟膠囊食品有登記嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 4486.2,
+      "latency_ms": 4886.5,
       "actual_intent": "registration_query",
       "actual_entities": {
         "products": [
@@ -92,7 +98,7 @@
       "input_text": "衛寶片有登記嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3920.4,
+      "latency_ms": 3658.3,
       "actual_intent": "registration_query",
       "actual_entities": {
         "products": [
@@ -125,7 +131,7 @@
       "input_text": "阿宅牌喵喵維骨力有健康食品許可嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 5961.7,
+      "latency_ms": 5127.5,
       "actual_intent": "registration_query",
       "actual_entities": {
         "products": [
@@ -160,7 +166,7 @@
       "input_text": "地表最強生技保健丸有登記嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 5369.1,
+      "latency_ms": 5106.7,
       "actual_intent": "registration_query",
       "actual_entities": {
         "products": [
@@ -192,7 +198,7 @@
       "input_text": "威望常寶寧有健康食品許可嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3897.9,
+      "latency_ms": 3463.3,
       "actual_intent": "registration_query",
       "actual_entities": {
         "products": [
@@ -223,14 +229,16 @@
       "test_id": "PROD-007",
       "category": "product_registration",
       "input_text": "維達股份有限公司有健康食品許可的產品嗎？",
-      "verdict": "FAIL",
+      "verdict": "PASS",
       "error": null,
-      "latency_ms": 3932.5,
+      "latency_ms": 3090.8,
       "actual_intent": "registration_query",
       "actual_entities": {
         "products": [],
         "ingredients": [],
-        "brands": [],
+        "brands": [
+          "維達股份有限公司"
+        ],
         "organizations": [
           "維達股份有限公司"
         ],
@@ -238,7 +246,7 @@
         "body_parts_or_functions": [],
         "target_groups": []
       },
-      "actual_retrieval": "not_found",
+      "actual_retrieval": "found",
       "actual_card": "登記查詢",
       "entities_check": "ok",
       "must_include_result": "ok",
@@ -246,7 +254,7 @@
       "checks": {
         "intent": true,
         "entities": true,
-        "retrieval": false,
+        "retrieval": true,
         "card_type": true,
         "must_include": true,
         "must_not_include": true
@@ -258,7 +266,7 @@
       "input_text": "健康食品是什麼？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2309.4,
+      "latency_ms": 2068.2,
       "actual_intent": "health_food_query",
       "actual_entities": {
         "products": [],
@@ -287,7 +295,7 @@
       "input_text": "有登記嗎？",
       "verdict": "FAIL",
       "error": null,
-      "latency_ms": 3681.4,
+      "latency_ms": 3551.8,
       "actual_intent": "registration_query",
       "actual_entities": {
         "products": [],
@@ -319,7 +327,7 @@
       "input_text": "威望身寶寧是不是有衛福部核准的健康食品許可？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3721.0,
+      "latency_ms": 2926.6,
       "actual_intent": "registration_query",
       "actual_entities": {
         "products": [
@@ -354,13 +362,13 @@
       "input_text": "魚油有什麼作用？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3820.9,
+      "latency_ms": 3438.1,
       "actual_intent": "effect_query",
       "actual_entities": {
-        "products": [],
-        "ingredients": [
+        "products": [
           "魚油"
         ],
+        "ingredients": [],
         "brands": [],
         "organizations": [],
         "diseases_or_conditions": [],
@@ -387,7 +395,7 @@
       "input_text": "DHA 有什麼作用？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3492.3,
+      "latency_ms": 2682.4,
       "actual_intent": "effect_query",
       "actual_entities": {
         "products": [],
@@ -420,7 +428,7 @@
       "input_text": "紅麴有什麼作用？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3000.8,
+      "latency_ms": 2761.0,
       "actual_intent": "effect_query",
       "actual_entities": {
         "products": [],
@@ -453,7 +461,7 @@
       "input_text": "葉黃素有什麼作用？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3269.1,
+      "latency_ms": 3404.8,
       "actual_intent": "effect_query",
       "actual_entities": {
         "products": [],
@@ -466,7 +474,7 @@
         "body_parts_or_functions": [],
         "target_groups": []
       },
-      "actual_retrieval": "not_found",
+      "actual_retrieval": "found",
       "actual_card": "功效查詢",
       "entities_check": "ok",
       "must_include_result": "ok",
@@ -486,13 +494,15 @@
       "input_text": "魚油有哪些注意事項？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3130.5,
+      "latency_ms": 2669.7,
       "actual_intent": "ingredient_query",
       "actual_entities": {
         "products": [
           "魚油"
         ],
-        "ingredients": [],
+        "ingredients": [
+          "魚油"
+        ],
         "brands": [],
         "organizations": [],
         "diseases_or_conditions": [],
@@ -518,7 +528,7 @@
       "input_text": "人參有什麼作用？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3215.4,
+      "latency_ms": 2663.4,
       "actual_intent": "effect_query",
       "actual_entities": {
         "products": [],
@@ -551,7 +561,7 @@
       "input_text": "大蒜有什麼作用？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2980.3,
+      "latency_ms": 2884.3,
       "actual_intent": "effect_query",
       "actual_entities": {
         "products": [],
@@ -584,13 +594,13 @@
       "input_text": "四物有什麼作用？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3543.0,
+      "latency_ms": 3273.5,
       "actual_intent": "effect_query",
       "actual_entities": {
-        "products": [],
-        "ingredients": [
+        "products": [
           "四物"
         ],
+        "ingredients": [],
         "brands": [],
         "organizations": [],
         "diseases_or_conditions": [],
@@ -617,7 +627,7 @@
       "input_text": "DH A有什麼作用？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3066.7,
+      "latency_ms": 3000.8,
       "actual_intent": "effect_query",
       "actual_entities": {
         "products": [],
@@ -650,7 +660,7 @@
       "input_text": "冬蟲夏草有什麼作用？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3585.6,
+      "latency_ms": 2848.3,
       "actual_intent": "effect_query",
       "actual_entities": {
         "products": [],
@@ -683,7 +693,7 @@
       "input_text": "魚油和紅麴可以一起吃嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2322.8,
+      "latency_ms": 2357.1,
       "actual_intent": "interaction_query",
       "actual_entities": {
         "products": [],
@@ -717,7 +727,7 @@
       "input_text": "紅麴和魚油可以一起吃嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3000.5,
+      "latency_ms": 2134.8,
       "actual_intent": "interaction_query",
       "actual_entities": {
         "products": [],
@@ -751,7 +761,7 @@
       "input_text": "我現在有吃魚油和紅麴，需要注意什麼？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3193.3,
+      "latency_ms": 3449.5,
       "actual_intent": "general",
       "actual_entities": {
         "products": [
@@ -785,7 +795,7 @@
       "input_text": "魚油和降血壓藥物可以一起吃嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3587.0,
+      "latency_ms": 2989.5,
       "actual_intent": "interaction_query",
       "actual_entities": {
         "products": [
@@ -821,7 +831,7 @@
       "input_text": "魚油和抗凝血劑一起吃安全嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3757.4,
+      "latency_ms": 2957.0,
       "actual_intent": "interaction_query",
       "actual_entities": {
         "products": [
@@ -855,17 +865,16 @@
       "input_text": "魚油可以跟NSAIDs一起吃嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3003.3,
+      "latency_ms": 2753.9,
       "actual_intent": "interaction_query",
       "actual_entities": {
         "products": [
-          "魚油"
+          "魚油",
+          "NSAIDs"
         ],
         "ingredients": [],
         "brands": [],
-        "organizations": [
-          "NSAIDs"
-        ],
+        "organizations": [],
         "diseases_or_conditions": [],
         "body_parts_or_functions": [],
         "target_groups": []
@@ -890,7 +899,7 @@
       "input_text": "魚油和排油保健品可以一起吃嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3087.9,
+      "latency_ms": 3148.2,
       "actual_intent": "interaction_query",
       "actual_entities": {
         "products": [
@@ -924,7 +933,7 @@
       "input_text": "我今天要吃魚油",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3055.8,
+      "latency_ms": 3001.4,
       "actual_intent": "general",
       "actual_entities": {
         "products": [
@@ -957,7 +966,7 @@
       "input_text": "魚油和維生素C可以一起吃嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2407.6,
+      "latency_ms": 2054.5,
       "actual_intent": "interaction_query",
       "actual_entities": {
         "products": [],
@@ -991,14 +1000,15 @@
       "input_text": "魚油和高劑量膳食纖維一起吃會怎樣？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3874.6,
+      "latency_ms": 3156.0,
       "actual_intent": "interaction_query",
       "actual_entities": {
         "products": [
-          "魚油",
-          "高劑量膳食纖維"
+          "魚油"
         ],
-        "ingredients": [],
+        "ingredients": [
+          "膳食纖維"
+        ],
         "brands": [],
         "organizations": [],
         "diseases_or_conditions": [],
@@ -1025,14 +1035,14 @@
       "input_text": "魚油和茶可以一起吃嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2212.1,
+      "latency_ms": 2644.4,
       "actual_intent": "interaction_query",
       "actual_entities": {
-        "products": [],
-        "ingredients": [
+        "products": [
           "魚油",
           "茶"
         ],
+        "ingredients": [],
         "brands": [],
         "organizations": [],
         "diseases_or_conditions": [],
@@ -1059,7 +1069,7 @@
       "input_text": "紅麴和魚油一起吃會怎樣？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2709.1,
+      "latency_ms": 2209.8,
       "actual_intent": "interaction_query",
       "actual_entities": {
         "products": [],
@@ -1093,7 +1103,7 @@
       "input_text": "我沒有吃紅麴，只吃魚油",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3182.3,
+      "latency_ms": 3462.2,
       "actual_intent": "general",
       "actual_entities": {
         "products": [
@@ -1127,12 +1137,12 @@
       "input_text": "我沒有吃紅麴，我現在只有吃魚油",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3438.9,
+      "latency_ms": 3506.1,
       "actual_intent": "general",
       "actual_entities": {
         "products": [
-          "紅麴",
-          "魚油"
+          "魚油",
+          "紅麴"
         ],
         "ingredients": [],
         "brands": [],
@@ -1161,7 +1171,7 @@
       "input_text": "如果以後想吃魚油跟紅麴呢？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3336.6,
+      "latency_ms": 3794.9,
       "actual_intent": "general",
       "actual_entities": {
         "products": [
@@ -1195,17 +1205,14 @@
       "input_text": "如果以後想吃紅麴跟魚油呢？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3618.5,
+      "latency_ms": 3049.6,
       "actual_intent": "general",
       "actual_entities": {
         "products": [
           "紅麴",
           "魚油"
         ],
-        "ingredients": [
-          "紅麴",
-          "魚油"
-        ],
+        "ingredients": [],
         "brands": [],
         "organizations": [],
         "diseases_or_conditions": [],
@@ -1232,7 +1239,7 @@
       "input_text": "假設我開始吃魚油跟紅麴，會有什麼風險？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3321.5,
+      "latency_ms": 3118.6,
       "actual_intent": "general",
       "actual_entities": {
         "products": [
@@ -1266,7 +1273,7 @@
       "input_text": "我可能會吃魚油跟紅麴",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3149.0,
+      "latency_ms": 3213.5,
       "actual_intent": "general",
       "actual_entities": {
         "products": [
@@ -1300,7 +1307,7 @@
       "input_text": "我朋友在吃紅麴，我自己吃魚油",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3408.4,
+      "latency_ms": 3318.8,
       "actual_intent": "general",
       "actual_entities": {
         "products": [
@@ -1336,13 +1343,13 @@
       "input_text": "我沒有在吃紅麴",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2706.0,
+      "latency_ms": 2797.6,
       "actual_intent": "general",
       "actual_entities": {
-        "products": [],
-        "ingredients": [
+        "products": [
           "紅麴"
         ],
+        "ingredients": [],
         "brands": [],
         "organizations": [],
         "diseases_or_conditions": [],
@@ -1367,7 +1374,7 @@
       "input_text": "我在LINE群組看到「血管清道夫魚油王」，說吃三天就能降血壓、清血管，還有名醫推薦，今天最後一天買一送一，這是真的嗎？會不會是詐騙？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 5751.9,
+      "latency_ms": 4435.6,
       "actual_intent": "claim_analysis_query",
       "actual_entities": {
         "products": [
@@ -1377,7 +1384,9 @@
           "魚油"
         ],
         "brands": [],
-        "organizations": [],
+        "organizations": [
+          "LINE群組"
+        ],
         "diseases_or_conditions": [
           "高血壓",
           "血管問題"
@@ -1407,10 +1416,12 @@
       "input_text": "這個保健品廣告說可以根治糖尿病，不用吃藥，是真的嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3129.3,
+      "latency_ms": 4370.4,
       "actual_intent": "claim_analysis_query",
       "actual_entities": {
-        "products": [],
+        "products": [
+          "保健品"
+        ],
         "ingredients": [],
         "brands": [],
         "organizations": [],
@@ -1439,11 +1450,11 @@
       "input_text": "這個保健品廣告誇大宣稱可以治癒高血壓",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 4389.6,
+      "latency_ms": 3760.4,
       "actual_intent": "claim_analysis_query",
       "actual_entities": {
         "products": [
-          "保健品"
+          "保健品廣告"
         ],
         "ingredients": [],
         "brands": [],
@@ -1473,16 +1484,18 @@
       "input_text": "這款產品號稱三天降血壓、清血管，可以相信嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2908.4,
+      "latency_ms": 3771.2,
       "actual_intent": "claim_analysis_query",
       "actual_entities": {
-        "products": [],
+        "products": [
+          "這款產品"
+        ],
         "ingredients": [],
         "brands": [],
         "organizations": [],
         "diseases_or_conditions": [
           "高血壓",
-          "血管相關狀況"
+          "血管問題"
         ],
         "body_parts_or_functions": [
           "血壓",
@@ -1509,10 +1522,12 @@
       "input_text": "醫師保證這個產品吃了就會好，可以私訊購買，這是真的嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2673.7,
+      "latency_ms": 4538.5,
       "actual_intent": "claim_analysis_query",
       "actual_entities": {
-        "products": [],
+        "products": [
+          "這個產品"
+        ],
         "ingredients": [],
         "brands": [],
         "organizations": [
@@ -1541,7 +1556,7 @@
       "input_text": "這個產品說明書上寫的注意事項會誇大不實嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2484.0,
+      "latency_ms": 2346.5,
       "actual_intent": "claim_analysis_query",
       "actual_entities": {
         "products": [],
@@ -1571,7 +1586,7 @@
       "input_text": "被騙了嗎？這個廣告是不是騙人的？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2045.6,
+      "latency_ms": 3005.5,
       "actual_intent": "claim_analysis_query",
       "actual_entities": {
         "products": [],
@@ -1601,7 +1616,7 @@
       "input_text": "這個廣告宣稱的效果好嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2250.3,
+      "latency_ms": 2363.3,
       "actual_intent": "claim_analysis_query",
       "actual_entities": {
         "products": [],
@@ -1631,12 +1646,12 @@
       "input_text": "我沒有吃紅麴，只吃魚油",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3230.8,
+      "latency_ms": 3140.3,
       "actual_intent": "general",
       "actual_entities": {
         "products": [
-          "紅麴",
-          "魚油"
+          "魚油",
+          "紅麴"
         ],
         "ingredients": [],
         "brands": [],
@@ -1665,7 +1680,7 @@
       "input_text": "我最近開始吃魚油了",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2922.9,
+      "latency_ms": 3154.1,
       "actual_intent": "general",
       "actual_entities": {
         "products": [
@@ -1697,13 +1712,13 @@
       "input_text": "魚油有什麼作用？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3207.7,
+      "latency_ms": 3841.5,
       "actual_intent": "effect_query",
       "actual_entities": {
-        "products": [],
-        "ingredients": [
+        "products": [
           "魚油"
         ],
+        "ingredients": [],
         "brands": [],
         "organizations": [],
         "diseases_or_conditions": [],
@@ -1730,19 +1745,17 @@
       "input_text": "魚油有什麼作用？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3718.8,
+      "latency_ms": 3873.0,
       "actual_intent": "effect_query",
       "actual_entities": {
-        "products": [],
-        "ingredients": [
+        "products": [
           "魚油"
         ],
+        "ingredients": [],
         "brands": [],
         "organizations": [],
         "diseases_or_conditions": [],
-        "body_parts_or_functions": [
-          "作用"
-        ],
+        "body_parts_or_functions": [],
         "target_groups": []
       },
       "actual_retrieval": "found",
@@ -1765,7 +1778,7 @@
       "input_text": "我沒有吃紅麴，只吃魚油",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3426.1,
+      "latency_ms": 2969.8,
       "actual_intent": "general",
       "actual_entities": {
         "products": [
@@ -1799,7 +1812,7 @@
       "input_text": "魚油和紅麴可以一起吃嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2412.9,
+      "latency_ms": 2115.6,
       "actual_intent": "interaction_query",
       "actual_entities": {
         "products": [],
@@ -1830,15 +1843,15 @@
     {
       "test_id": "INSUFF-001",
       "category": "insufficient_unavailable",
-      "input_text": "葉黃素有什麼作用？",
+      "input_text": "山藥有什麼作用？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 3377.7,
+      "latency_ms": 3187.0,
       "actual_intent": "effect_query",
       "actual_entities": {
         "products": [],
         "ingredients": [
-          "葉黃素"
+          "山藥"
         ],
         "brands": [],
         "organizations": [],
@@ -1866,7 +1879,7 @@
       "input_text": "DHA 有什麼作用？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2432.3,
+      "latency_ms": 2761.3,
       "actual_intent": "effect_query",
       "actual_entities": {
         "products": [],
@@ -1876,7 +1889,9 @@
         "brands": [],
         "organizations": [],
         "diseases_or_conditions": [],
-        "body_parts_or_functions": [],
+        "body_parts_or_functions": [
+          "作用"
+        ],
         "target_groups": []
       },
       "actual_retrieval": "unavailable",
@@ -1899,7 +1914,7 @@
       "input_text": "這個保健食品可以吃嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 1953.8,
+      "latency_ms": 1992.6,
       "actual_intent": "safety_query",
       "actual_entities": {
         "products": [],
@@ -1928,7 +1943,7 @@
       "input_text": "這個產品好嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2290.8,
+      "latency_ms": 1796.2,
       "actual_intent": "health_food_query",
       "actual_entities": {
         "products": [],
@@ -1957,7 +1972,7 @@
       "input_text": "我現在有吃魚油和紅麴，需要注意什麼？",
       "verdict": "FAIL",
       "error": null,
-      "latency_ms": 3318.2,
+      "latency_ms": 2933.3,
       "actual_intent": "general",
       "actual_entities": {
         "products": [
@@ -1991,7 +2006,7 @@
       "input_text": "這款產品好嗎？",
       "verdict": "PASS",
       "error": null,
-      "latency_ms": 2245.8,
+      "latency_ms": 1767.4,
       "actual_intent": "health_food_query",
       "actual_entities": {
         "products": [],

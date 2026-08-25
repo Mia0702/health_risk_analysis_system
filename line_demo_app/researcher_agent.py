@@ -50,6 +50,22 @@ def _load_research_pipeline_service():
             module.run_profile_relevant_interaction_lookup,
             module.run_ingredient_effect_retrieval,
             module.run_registration_candidate_suggestion,
+            module.run_knowledge_retrieval,
+            # Round B.2 Task 5：collecting 階段的 semantic-only 圖片擷取
+            # （analyze_user_image_semantic_only()，見下方）需要重用
+            # research_pipeline_service.py 內部已經 import 好的這幾個底層
+            # 函式（run_image_tool／extract_text_from_image_tool_result／
+            # run_semantic_extraction／validate_pipeline_input／
+            # build_pipeline_success_payload／build_pipeline_failed_payload），
+            # 不重寫 OCR/Vision 或語意萃取邏輯本身，只是不呼叫
+            # extract_brand_and_product()／run_product_retrieval()／
+            # run_knowledge_retrieval() 這幾步。
+            module.run_image_tool,
+            module.extract_text_from_image_tool_result,
+            module.run_semantic_extraction,
+            module.validate_pipeline_input,
+            module.build_pipeline_success_payload,
+            module.build_pipeline_failed_payload,
         )
     finally:
         sys.path = original_sys_path
@@ -64,6 +80,13 @@ def _load_research_pipeline_service():
     run_profile_relevant_interaction_lookup,
     run_ingredient_effect_retrieval,
     run_registration_candidate_suggestion,
+    run_knowledge_retrieval,
+    _run_image_tool,
+    _extract_text_from_image_tool_result,
+    _run_semantic_extraction,
+    _validate_pipeline_input,
+    _build_pipeline_success_payload,
+    _build_pipeline_failed_payload,
 ) = _load_research_pipeline_service()
 
 
@@ -103,6 +126,68 @@ def analyze_user_image(image_path: str) -> dict:
         include_knowledge_retrieval=ENABLE_KNOWLEDGE_RETRIEVAL_BY_DEFAULT,
         save_outputs=True,
     )
+
+
+def analyze_user_image_semantic_only(image_path: str) -> dict:
+    """Round B.2 Task 5：Pending Multimodal Bundle collecting 階段專用——
+    只做 OCR/Vision 擷取＋語意萃取，不執行 Product Retrieval／Interaction
+    Retrieval／Risk Analysis／Report Agent。
+
+    真實 LINE E2E 稽核發現：collecting 階段（main.py
+    _run_image_analysis_and_push()）原本直接呼叫 analyze_user_image()
+    （＝ run_research_pipeline(input_type="image", ...)），但該函式的
+    product_retrieval_stage 是「無條件執行」——不受 include_knowledge_retrieval
+    影響（見 research_pipeline_service.py::run_research_pipeline() 的
+    run_product_retrieval() 呼叫，沒有任何 flag 可以關閉），導致每張
+    collecting 圖片都先跑一次完整 Neo4j／Supabase／TFDA 查詢，違反 Round B
+    「使用者按開始分析前不得執行正式分析」的設計原則，也是浪費的重複查詢
+    （之後 start_multimodal_analysis 還會再對合併後的身分正式查一次）。
+
+    這裡直接重用 run_research_pipeline() 內部同一套
+    run_image_tool()／extract_text_from_image_tool_result()／
+    run_semantic_extraction()／validate_pipeline_input()／
+    build_pipeline_success_payload()／build_pipeline_failed_payload()
+    （見 _load_research_pipeline_service()），不重寫 OCR/Vision 或語意萃取
+    邏輯本身，只是不呼叫 extract_brand_and_product()／run_product_retrieval()
+    ／run_knowledge_retrieval() 這幾步。回傳的 pipeline_result 形狀與
+    run_research_pipeline() 完全相容（product_retrieval_stage 固定
+    status="skipped"，knowledge_retrieval_stage 固定 enabled=False），
+    main.py 的 collecting 流程只讀取 tool_stage／semantic_extraction_stage／
+    combined_semantic_result，本來就不依賴這兩個欄位。
+    """
+    try:
+        normalized_input = _validate_pipeline_input(input_type="image", image_path=image_path)
+        original_input = {key: value for key, value in normalized_input.items() if key != "input_type"}
+        tool_result = _run_image_tool(normalized_input["image_path"])
+        analysis_text = _extract_text_from_image_tool_result(tool_result)
+        semantic_result = _run_semantic_extraction(
+            text=analysis_text, source_tool="image_tool", source_type="image_ocr_text"
+        )
+        return _build_pipeline_success_payload(
+            input_type="image",
+            original_input=original_input,
+            tool_name="image_tool",
+            tool_result=tool_result,
+            analysis_text=analysis_text,
+            semantic_result=semantic_result,
+            product_retrieval_stage={
+                "status": "skipped",
+                "source": None,
+                "product": None,
+                "query": {"brand_name": None, "product_name": None},
+                "attempted_sources": [],
+                "message": "collecting 階段不執行產品資料庫查詢，開始分析後才會查詢。",
+            },
+            knowledge_retrieval_stage={"enabled": False, "status": "disabled", "result": None, "error": None},
+        )
+    except Exception as exc:
+        return _build_pipeline_failed_payload(
+            input_type="image",
+            original_input={"image_path": image_path},
+            stage="image_tool",
+            error_type=type(exc).__name__,
+            message=str(exc),
+        )
 
 
 def analyze_user_speech(audio_path: str) -> dict:

@@ -4,6 +4,7 @@ import difflib
 import re
 import unicodedata
 from typing import Any
+from urllib.parse import urlparse
 
 try:
     from ingredient_glossary import lookup_ingredient, lookup_official_component
@@ -1105,6 +1106,24 @@ def _build_personalized_profile_section(
     }
 
 
+def _determine_risk_regulatory_scope(pipeline_result: dict) -> str:
+    """Round B.2.9 Task F：這次分析的內容比較像「台灣一般食品／保健食品廣告」
+    還是「海外法規分類產品（例如日本「指定医薬部外品」）」，只依既有的
+    foreign_product_evidence（Round B.2.8，multimodal_merge._extract_foreign_regulatory_observation()
+    的 OCR 觀察結果，純讀取，不重新掃描、不新增規則）判斷，不新增任何海外
+    法規資料庫查詢能力，也不修改 foreign_product_evidence 本身的產生邏輯。
+
+    回傳 "foreign_regulated_product"（包裝上觀察到已知海外法規分類用語）／
+    "taiwan_food"（完全沒有這類觀察，預設視為台灣一般食品／保健食品情境，
+    沿用既有分析邏輯）／"unknown"（無法判斷，目前保留給未來擴充，本輪一律
+    只會回傳前兩者之一）。
+    """
+    foreign_evidence = (pipeline_result.get("multimodal_bundle_stage") or {}).get("foreign_product_evidence")
+    if isinstance(foreign_evidence, dict) and foreign_evidence.get("classification"):
+        return "foreign_regulated_product"
+    return "taiwan_food"
+
+
 def generate_demo_report(pipeline_result: dict) -> dict:
     """產生保健食品風險分析報告（拍照／語音／一般文字共用的預設分析流程）。
 
@@ -1222,11 +1241,30 @@ def generate_demo_report(pipeline_result: dict) -> dict:
     all_flags = _dedupe(all_flags)
     claim_categories = _dedupe(claim_categories)
 
-    has_high_signal = (
-        "disease_treatment" in claim_categories
-        or bool(set(all_flags) & HIGH_RISK_FLAGS)
-        or bool(matched_high_keywords)
+    risk_regulatory_scope = _determine_risk_regulatory_scope(pipeline_result)
+
+    # Round B.2.9 Task F：包裝上出現合法海外法規醫療用語（例如日本「指定
+    # 医薬部外品」包裝常見的「消化不良」「便秘」「整腸」等字樣）時，這類
+    # 字眼在其海外法規分類下是合法用語，不是台灣食品廣告誇大宣稱——不得
+    # 只因為 GPT 語意萃取把它標成 medical_treatment_claim／disease_treatment
+    # 就自動判定高風險。這裡只排除「純粹醫療效能措辭」這一種訊號來源，
+    # 保留其他既有高風險訊號（誇大絕對化字眼、延壽宣稱等）完全不變——
+    # 誇大宣稱本身的風險與是否為海外法規產品無關，不受這裡影響；也完全
+    # 不影響 interaction_checker.py 的交互作用計分本身。
+    is_medical_wording_only_signal = (
+        "disease_treatment" in claim_categories or "medical_treatment_claim" in all_flags
     )
+    has_other_high_signal = bool(set(all_flags) & (HIGH_RISK_FLAGS - {"medical_treatment_claim"})) or bool(
+        matched_high_keywords
+    )
+    if risk_regulatory_scope == "foreign_regulated_product" and is_medical_wording_only_signal and not has_other_high_signal:
+        has_high_signal = False
+    else:
+        has_high_signal = (
+            "disease_treatment" in claim_categories
+            or bool(set(all_flags) & HIGH_RISK_FLAGS)
+            or bool(matched_high_keywords)
+        )
     has_medium_signal = (
         bool(set(all_flags) & MEDIUM_RISK_FLAGS)
         or any(category in claim_categories for category in ["health_benefit", "disease_prevention"])
@@ -1657,6 +1695,9 @@ def generate_demo_report(pipeline_result: dict) -> dict:
         # 區塊，避免使用者根本沒提供宣稱內容，畫面卻出現宣稱相關文案。
         "is_interaction_driven": is_interaction_driven,
         "risk_level": final_risk_level,
+        # Round B.2.9 Task F：taiwan_food／foreign_regulated_product／unknown，
+        # 見 _determine_risk_regulatory_scope()；純粹附加資訊，不影響既有欄位。
+        "risk_regulatory_scope": risk_regulatory_scope,
         "risk_reason": risk_reason,
         "regulation_notice": regulation_notice,
         "suggestion": suggestion,
@@ -2342,6 +2383,23 @@ def generate_product_query_report(pipeline_result: dict) -> dict:
     label_info = _extract_label_information(semantic_source)
     product_stage = _extract_product_retrieval_stage(pipeline_result)
 
+    # Round B.2.9 Task C／D：複合問句（例如「這算是保健食品嗎？功效是
+    # 什麼？」）必須在主要回答裡同時回答「(1) 分類／台灣官方登記查證結果」
+    # 與「(2) 包裝上標示的用途／功效」兩件事，不能只答分類、完全略過使用者
+    # 也問到的功效部分。這裡的用詞刻意是「包裝標示」，不是「官方核准功效」
+    # ——包裝上的宣稱只是廠商／包裝本身寫的內容，不是台灣官方核准的健康
+    # 功效字號，即使包裝已核可，是否等同台灣官方核准仍以上方 product_stage
+    # 的查證結果為準，兩者不得混為一談。查得到官方 approved_health_claim
+    # 時（見 elif 分支），優先顯示那個更明確的官方欄位，這裡只補「資料庫
+    # 沒有官方核可資料、但包裝本身有標示用途」的情境。
+    package_labeled_purpose_texts: list[str] = []
+    for claim in _collect_claims(semantic_source):
+        claimed_effect = claim.get("claimed_effect") if isinstance(claim, dict) else None
+        text = str(claimed_effect).strip() if claimed_effect else _extract_claim_text(claim).strip()
+        if text:
+            package_labeled_purpose_texts.append(text)
+    package_labeled_purpose_texts = _dedupe(package_labeled_purpose_texts)[:3]
+
     raw_product_name = None
     raw_brand_name = None
     manufacturer = None
@@ -2397,13 +2455,25 @@ def generate_product_query_report(pipeline_result: dict) -> dict:
         # 不變量在 product_query 卡也要保留，不是只有 registration_query 才有。
         conclusion_emoji, conclusion_text = (
             "🟡",
-            "已辨識到產品，但目前未查到相符的健康食品許可／登記資料，這不代表產品違法。",
+            "目前沒有在本系統使用的台灣健康食品許可／登記資料中找到相符紀錄，"
+            "因此目前不能把它判定為台灣健康食品許可產品。這不代表產品違法，"
+            "它也可能屬於一般食品、海外產品或其他法規類別。",
         )
         database_incomplete_note = "已辨識出產品名稱，但目前資料庫尚未收錄，已改查官方資料（詳見下方「資料來源」說明）。"
         ai_summary = (
             f"根據您提供的內容，AI 辨識出這項產品可能是「{product_name}」（品牌：{brand_name}），"
             "但目前資料庫尚未收錄這項產品的完整資料，以下資訊僅為 AI 初步整理，正確性請以官方或原廠資料為準。"
         )
+        # Task C／D：資料庫查無官方核可資料時，若包裝本身已標示用途／功效
+        # （例如 WAKAMOTO 的「効能・効果」），必須一併回答，不能因為「查無
+        # 官方核可」就整段略過使用者也問到的功效部分，也不可以用「知識庫
+        # 沒有此成分作用資料」這種措辭（那是 Ingredient HAS_EFFECT 查詢的
+        # 文案，這裡是包裝標示，兩者證據來源不同，見 templates.py 顯示層）。
+        if package_labeled_purpose_texts:
+            ai_summary += (
+                "包裝上標示的用途／功效為：" + "、".join(package_labeled_purpose_texts) + "。"
+                "這是包裝本身的標示內容，不是台灣官方核准的健康食品功效。"
+            )
     else:
         conclusion_emoji, conclusion_text = "🟢", "已透過官方登記資料庫查詢到這項產品的資料。"
         ai_summary = f"根據官方登記資料庫查詢結果，這項產品是「{product_name}」（品牌：{brand_name}），以下為查詢到的官方資訊。"
@@ -2454,6 +2524,19 @@ def generate_product_query_report(pipeline_result: dict) -> dict:
         "related_organizations": organizations[:3] or [],
         "note": _describe_product_retrieval(product_stage),
         "disambiguation_candidates": disambiguation_candidates,
+        # Round B.2.9 Task C／D：包裝本身標示的用途／功效（evidence_source
+        # 固定是 package_observation，不是官方核准資料），供 templates.py
+        # 在主卡與分類結果並列顯示；沒有標示內容時維持空列表，不臆測。
+        "package_labeled_purpose": package_labeled_purpose_texts,
+        "package_labeled_purpose_evidence_source": "package_observation" if package_labeled_purpose_texts else None,
+        # Round B.2.8 Task C／Section 6：只有 Bundle（多圖）流程才可能有值
+        # （見 multimodal_merge._extract_foreign_regulatory_observation()）；
+        # 純 OCR 觀察，不是官方驗證，templates.py 依 verification_status
+        # 決定顯示成「包裝辨識到」還是「海外資料分類」，兩者都不得等同
+        # 台灣健康食品許可。
+        "foreign_product_evidence": (pipeline_result.get("multimodal_bundle_stage") or {}).get(
+            "foreign_product_evidence"
+        ),
     }
 
 
@@ -3621,12 +3704,21 @@ EFFECT_SOURCE_NOTE = "系統整理資料；原始資料未附逐筆文獻來源�
 
 
 def _build_effect_source_note(effects: list[dict]) -> str:
-    """Task 16：依這次實際查到的 effects（每筆可能帶 source_type／source_url，
-    見 neo4j_adapter.find_ingredient_effects()）組出誠實的來源說明。
+    """Task 16／Round B.2.5：依這次實際查到的 effects（每筆可能帶
+    source_type／source_url，見 neo4j_adapter.find_ingredient_effects()）
+    組出誠實的來源說明。
 
     沒有任何一筆有真實 source_url 時，只顯示保守通用說明；有的話，額外
     列出「哪些項目已標明實際來源」，不得對沒有真實來源的項目也宣稱有
     逐筆文獻來源。
+
+    Round B.2.5：真實 LINE E2E 發現，多個 effect 共用同一個 source_url 時
+    （例如「葉黃素」的 3 項作用都來自同一篇臺大醫院健康電子報網頁），舊版
+    逐筆列出會讓同一個網址在 Flex 裡重複顯示 3 次。這裡改成先依
+    source_url 分組，同一個網址只顯示一次，並列出這個來源涵蓋了哪幾項
+    作用；來源名稱只用網址本身的網域（urlparse().netloc），不臆造
+    出版者中文名稱（例如不寫死「臺大醫院」），避免顯示未經確認的
+    publisher 資訊。
     """
     sourced = [
         item for item in effects
@@ -3634,10 +3726,49 @@ def _build_effect_source_note(effects: list[dict]) -> str:
     ]
     if not sourced:
         return EFFECT_SOURCE_NOTE
+
+    grouped_names_by_url: dict[str, list[str]] = {}
+    url_order: list[str] = []
+    for item in sourced:
+        url = item["source_url"]
+        name = item["name"]
+        if url not in grouped_names_by_url:
+            grouped_names_by_url[url] = []
+            url_order.append(url)
+        if name not in grouped_names_by_url[url]:
+            grouped_names_by_url[url].append(name)
+
     lines = [EFFECT_SOURCE_NOTE, "其中以下項目已標明實際來源："]
-    for item in sourced[:3]:
-        lines.append(f"「{item['name']}」：{item['source_url']}")
+    for url in url_order[:3]:
+        names = grouped_names_by_url[url]
+        if len(names) > 1:
+            domain = urlparse(url).netloc or url
+            lines.append(f"「{'、'.join(names)}」（{len(names)} 項作用共用此來源，{domain}）：{url}")
+        else:
+            lines.append(f"「{names[0]}」：{url}")
     return " ".join(lines)
+
+
+def _build_compact_effect_source_summary(effects: list[dict]) -> str | None:
+    """Round B.2.9 Task I：主卡只顯示「幾項作用中有幾筆已標明外部來源」這種
+    一句話摘要，不直接把完整網址放進主卡——真實案例：葉黃素 3 項作用共用
+    同一個網址，_build_effect_source_note() 逐字把網址放進主卡的「資料
+    來源」區塊，讓卡片過長。完整網址仍完整保留在 source_note 欄位（見
+    _build_effect_source_note()，不修改其行為，也不影響既有依賴 source_note
+    內容的呼叫端／測試），只是 build_effect_flex() 改在主卡優先顯示這裡的
+    摘要。沒有任何一筆有真實 source_url 時回傳 None，主卡改用既有
+    EFFECT_SOURCE_NOTE 保守說明。
+    """
+    total = len([item for item in effects if isinstance(item, dict) and item.get("name")])
+    sourced_urls: list[str] = []
+    for item in effects:
+        if isinstance(item, dict) and item.get("name") and item.get("source_url"):
+            url = item["source_url"]
+            if url not in sourced_urls:
+                sourced_urls.append(url)
+    if not sourced_urls:
+        return None
+    return f"{total} 項作用有 {len(sourced_urls)} 筆已標明外部來源，完整出處請見「資料來源」。"
 
 
 def _extract_query_ingredient_for_effect(pipeline_result: dict) -> str | None:
@@ -3695,11 +3826,15 @@ def generate_effect_report(pipeline_result: dict) -> dict:
 
     display_name = query_ingredient or matched_ingredient_name or "此成分"
 
+    source_note_summary = None
     if effect_status == "found" and effect_names:
         conclusion_text = f"目前系統知識庫收錄以下與『{display_name}』相關的作用資訊。"
         not_found_note = None
         scope_note = EFFECT_SCOPE_NOTE
         source_note = _build_effect_source_note(raw_effects)
+        # Round B.2.9 Task I：主卡使用的精簡版本，完整網址仍在 source_note，
+        # 不影響既有依賴 source_note 內容的呼叫端／測試。
+        source_note_summary = _build_compact_effect_source_summary(raw_effects)
     elif effect_status == "unavailable":
         conclusion_text = EFFECT_UNAVAILABLE_MESSAGE
         not_found_note = None
@@ -3721,6 +3856,9 @@ def generate_effect_report(pipeline_result: dict) -> dict:
         "not_found_note": not_found_note,
         "scope_note": scope_note,
         "source_note": source_note,
+        # Round B.2.9 Task I：主卡優先顯示的精簡來源摘要（沒有真實 source_url
+        # 時為 None，由呼叫端 fallback 回完整版 source_note／EFFECT_SOURCE_NOTE）。
+        "source_note_summary": source_note_summary,
         "supplementary_cautions": supplementary_cautions,
     }
 
@@ -4524,7 +4662,38 @@ def generate_category_recommendation_report(pipeline_result: dict) -> dict:
 # 端精簡 schema」的呈現層轉換，不重新計分、不新增規則、不建立新的風險引擎。
 # ---------------------------------------------------------------------------
 
-RISK_LEVEL_LABELS = {"low": "低風險", "medium": "中度注意", "high": "高風險"}
+RISK_LEVEL_LABELS = {"low": "一般注意", "medium": "建議留意", "high": "需特別留意", "insufficient": "資料有限"}
+RISK_LEVEL_EMOJI = {"insufficient": "⚪", "low": "🟢", "medium": "🟡", "high": "🔴"}
+
+# Round B.2 Task 14／15：interaction_warnings 每筆自己的 severity（high／
+# medium／low，見 knowledge_retrieval/src/interaction_checker.py
+# _severity_for_interaction()）才是 ingredient_risk_status 唯一的依據，
+# 數字越大代表越需要留意，用於在多筆 interaction_warnings 裡取最高者。
+_INTERACTION_SEVERITY_RANK = {"high": 3, "medium": 2, "low": 1}
+
+
+def _max_interaction_severity(interaction_warnings: list) -> str | None:
+    """真實 LINE E2E 發現的既有 bug：Ingredient Risk 卡片曾直接沿用
+    context["risk_level"]（generate_demo_report() 依「這次宣稱文字有沒有
+    誇大特徵」算出的 claim-analysis 風險等級）當作「這個成分安不安全」的
+    答案——「宣稱沒有觸發中高風險特徵」＝claim risk_level=low，但這跟
+    「這個成分有沒有已知交互作用」是完全不同的兩個問題，即使根本沒有查過
+    任何交互作用，也會被誤顯示成「成分低風險」。
+
+    這裡改成只依這次真的算出來的 interaction_warnings 本身的 severity
+    決定 ingredient_risk_status，不讀取、也不受 context["risk_level"]
+    影響（那個欄位保留給其他既有呼叫端，例如 Product Verification 卡本身
+    的宣稱風險判斷，完全不變）。
+    """
+    best_rank = 0
+    best = None
+    for item in interaction_warnings or []:
+        severity = str((item or {}).get("severity") or "").lower()
+        rank = _INTERACTION_SEVERITY_RANK.get(severity, 0)
+        if rank > best_rank:
+            best_rank = rank
+            best = severity
+    return best
 
 
 # Professor Release A2 Task 5／6：「查看成分風險」P1 BUG 的根因是
@@ -4605,18 +4774,40 @@ def build_ingredient_risk_view(context: dict) -> dict:
     """把 analysis_context 裡既有的 risk_level／interaction_warnings／
     verified_ingredients 轉成 Ingredient Risk Flex 要顯示的精簡 schema：
 
-    {risk_level, risk_label, headline, ingredients_to_watch, reasons,
-     recommendation, sources}
+    {risk_level, risk_label, headline, risk_basis, ingredients_to_watch,
+     analysis_ingredients, reasons, recommendation, sources}
 
-    畫面只顯示 low／medium／high 與對應中文字，不顯示任何內部數字分數。
+    畫面只顯示 low／medium／high／insufficient 與對應中文字，不顯示任何
+    內部數字分數，不重新計分——risk_level 完全沿用 context 既有的
+    generate_demo_report() 計分結果，這裡純粹是呈現層轉換。
+
+    Round B.1 Task 17：「資料庫沒有查到已知交互作用紀錄」不等於「低風險」
+    ——舊版邏輯把任何不是 low／medium／high 的原始值（通常是完全沒有 claims
+    也沒有交互作用時的 "unknown"）直接預設成 "low"，等於把「沒有證據」講成
+    「證據顯示安全」。
+
+    Round B.2 Task 14／15：進一步發現，即使 raw_risk_level 真的是明確的
+    low／medium／high，那也是 generate_demo_report() 依「這次宣稱文字有沒有
+    誇大特徵」算出的 claim-analysis 風險等級，跟「這個成分本身有沒有已知
+    交互作用」是完全不同的問題，同樣不能直接當成 ingredient risk 顯示——
+    這裡改成完全不讀取 context["risk_level"]，ingredient_risk_status 只依
+    interaction_warnings 各自的 severity 決定（見 _max_interaction_severity()），
+    不影響 context 本身的 risk_level（backend claim-analysis 計分完全不變，
+    那個欄位仍給其他既有呼叫端使用）。
     """
     context = context or {}
-    raw_risk_level = context.get("risk_level")
-    risk_level = raw_risk_level if raw_risk_level in {"low", "medium", "high"} else "low"
-    risk_label = RISK_LEVEL_LABELS[risk_level]
+    interaction_warnings = context.get("interaction_warnings") or []
+    label_warnings = _dedupe_list(context.get("label_warnings"))
+
+    max_severity = _max_interaction_severity(interaction_warnings)
+    # Task 15：High／medium／low 只在真的有對應 severity 的
+    # interaction_warnings 時才會出現；沒有已知交互作用（不論成分資料
+    # 有沒有）一律落在 display-only 的 "insufficient" 中性狀態，headline
+    # 依「有沒有成分證據」進一步區分措辭（見下方）。
+    ingredient_risk_status = max_severity if max_severity in {"low", "medium", "high"} else "insufficient"
+    risk_label = RISK_LEVEL_LABELS[ingredient_risk_status]
 
     product_name = context.get("product_name") or "本次查詢的產品"
-    interaction_warnings = context.get("interaction_warnings") or []
     # Task 5／6：優先使用 ingredient_evidence（可能來自官方產品紀錄，也可能
     # 來自圖片／頁面辨識），沒有時才 fallback 回舊的 verified_ingredients
     # 欄位（維持向後相容，例如既有測試直接建構 context dict）。
@@ -4628,17 +4819,53 @@ def build_ingredient_risk_view(context: dict) -> dict:
     all_ingredients = ingredient_evidence or verified_ingredients
     is_official_record = evidence_source == INGREDIENT_EVIDENCE_SOURCE_VERIFIED_PRODUCT
 
+    # Task 18／15：Answer-First——第一件事一定是直接回答「現在需不需要
+    # 注意」，不是只丟出一個 high／medium／low 字樣讓使用者自己猜為什麼；
+    # 措辭與 risk_label 使用同一套嚴重程度字眼（需特別留意／建議留意／
+    # 一般注意），與既有 SEVERITY_LABELS（templates.py，interaction 詳情卡
+    # 已經在用）一致，不建立第二套用語。
+    emoji = RISK_LEVEL_EMOJI.get(ingredient_risk_status, "🟡")
     if interaction_warnings:
         top = interaction_warnings[0]
-        headline = f"「{product_name}」與「{top.get('object', '')}」需要留意可能的交互作用。"
-    elif all_ingredients and is_official_record:
-        headline = f"目前查到「{product_name}」的成分資料，暫未比對到已知的交互作用紀錄。"
-    elif all_ingredients:
-        headline = f"「{product_name}」目前沒有查到官方產品紀錄，以下根據圖片／頁面辨識出的成分進行分析。"
+        subject = top.get("subject") or ""
+        obj = top.get("object") or ""
+        mechanism = str(top.get("reason_mechanism") or "").strip()
+        if subject and obj:
+            pair_text = f"「{subject}」與「{obj}」"
+        else:
+            pair_text = f"「{subject or obj}」" if (subject or obj) else "本次詢問的搭配"
+        headline = f"【目前判斷】{emoji} {risk_label}。{pair_text}存在需要注意的搭配資訊{('，' + mechanism) if mechanism else '。'}"
+    elif not all_ingredients:
+        # Task 15：完全沒有成分證據——「資料不足，無法判定明確風險」，
+        # 不是「沒有查到已知交互作用」（那句話暗示至少查過成分，這裡連
+        # 成分資料都沒有）。
+        headline = f"【目前判斷】⚪「{product_name}」目前資料不足，無法判定明確風險。"
     else:
-        headline = f"「{product_name}」目前沒有足夠的成分資料可供風險比對。"
+        # Task 15：有成分證據、但沒有任何已知交互作用紀錄——誠實說「沒有
+        # 查到」，不是「低風險」。
+        headline = "【目前判斷】⚪ 目前未發現已知交互作用，但資料仍有限。"
 
     ingredients_to_watch = all_ingredients[:5] or ["本次未取得可驗證的成分資料。"]
+    # Task 20：Top 3 成分作用摘要用的「真正成分名稱」清單，不含
+    # ingredients_to_watch 可能出現的「本次未取得可驗證的成分資料」placeholder
+    # 字串——main.py 用這個欄位去查 HAS_EFFECT，不是去查一句提示文字。
+    analysis_ingredients = all_ingredients[:3]
+
+    # Task 19：判斷依據——只能來自這次真的算出來的 evidence 欄位，最多 3 點，
+    # 不是 GPT 生成的推理，也不得暗示「官方產品紀錄未找到」本身就是成分
+    # 高風險的原因。
+    risk_basis: list[str] = []
+    if interaction_warnings:
+        risk_basis.append(f"查到 {len(interaction_warnings)} 筆相關交互作用紀錄。")
+    if label_warnings:
+        risk_basis.append(f"包裝上有 {len(label_warnings)} 項需要留意的警語。")
+    if not interaction_warnings and all_ingredients:
+        risk_basis.append(f"{len(all_ingredients)} 個主要成分目前沒有足夠交互作用資料。")
+    if all_ingredients and not is_official_record:
+        risk_basis.append("官方產品紀錄未找到，以下依圖片／頁面辨識出的成分分析。")
+    if not risk_basis:
+        risk_basis.append("目前沒有足夠資料可供判斷，建議提供更完整的產品資訊。")
+    risk_basis = risk_basis[:3]
 
     reasons = []
     for item in interaction_warnings[:3]:
@@ -4669,16 +4896,107 @@ def build_ingredient_risk_view(context: dict) -> dict:
     )
 
     return {
-        "risk_level": risk_level,
+        # Round B.2 Task 14／15：risk_level／ingredient_risk_status 是同一個
+        # 值的兩個鍵名——risk_level 保留給既有呼叫端（templates.py／既有
+        # 測試）沿用，ingredient_risk_status 是本輪 ticket 使用的正式名稱，
+        # 兩者故意保持同步，不是兩套不同的判斷。
+        "risk_level": ingredient_risk_status,
+        "ingredient_risk_status": ingredient_risk_status,
         "risk_label": risk_label,
         "headline": headline,
+        "risk_basis": risk_basis,
         "ingredients_to_watch": ingredients_to_watch,
+        "analysis_ingredients": analysis_ingredients,
         "reasons": reasons[:3],
         "recommendation": recommendation,
         "sources": sources,
         "is_official_record": is_official_record,
         "evidence_note": evidence_note,
     }
+
+
+# Round B.1 Task 20／21／22／23：成分作用資訊（重用既有 Ingredient→
+# HAS_EFFECT→Effect 檢索，main.py::run_ingredient_effect_retrieval()，不建立
+# 新資料）。Effect 只用來回答「這個成分通常做什麼」，完全不參與、也不影響
+# risk_level 計分——risk 仍然只看 interaction_warnings／既有 evidence，見
+# build_ingredient_risk_view()；這裡純粹是額外的說明性資訊。
+# Round B.2.9 Task H：這裡本來就是「作用」欄位的內容本身，不能再帶
+# 「作用資訊：」前綴——templates.py 顯示時固定會加上「作用：」這個欄位
+# 標籤（見 _ingredient_effect_summary_block()），兩者相加會變成「作用：
+# 作用資訊：……」這種重複標籤（真實 LINE E2E 發現的顯示錯誤）。
+EFFECT_NOT_COLLECTED_NOTE = "目前系統知識庫尚未收錄足夠資料。"
+
+
+def build_ingredient_effect_summaries(
+    top_ingredients: list, effect_results: dict, interaction_warnings: list, limit: int = 3
+) -> list:
+    """把 main.py 已經查好的 HAS_EFFECT 結果（effect_results：
+    {ingredient_name: run_ingredient_effect_retrieval() 回傳的 dict}）轉成
+    「【成分名】作用：.../本次提醒：...」精簡結構。
+
+    limit 預設 3，供 Primary Card 使用（Task 24：Progressive Disclosure，
+    主卡最多顯示 3 個主要成分）；「查看全部成分與作用」postback（Task 25）
+    需要完整清單時，呼叫端會傳入更大的 limit，不受主卡的 3 項上限。
+
+    「本次提醒」只來自這次真的算出來的 interaction_warnings（該成分是不是
+    subject／object 之一），不是 Effect 資料本身——Effect 沒有查到
+    （status != "found" 或沒有 effects）時，誠實顯示「目前系統知識庫尚未
+    收錄足夠資料」，不得由 GPT 補功效（Task 22）。
+    """
+    warnings_by_ingredient: dict[str, list] = {}
+    for item in interaction_warnings or []:
+        if not isinstance(item, dict):
+            continue
+        for key in ("subject", "object"):
+            name = item.get(key)
+            if name:
+                warnings_by_ingredient.setdefault(name, []).append(item)
+
+    summaries = []
+    for ingredient in (top_ingredients or [])[:limit]:
+        effect_result = (effect_results or {}).get(ingredient) or {}
+        effects = effect_result.get("effects") or []
+        has_effect_data = effect_result.get("status") == "found" and bool(effects)
+
+        if has_effect_data:
+            effect_names = [
+                item.get("name") for item in effects if isinstance(item, dict) and item.get("name")
+            ][:3]
+            effect_text = "、".join(effect_names) if effect_names else None
+            effect_source_note = _build_effect_source_note(effects)
+        else:
+            effect_text = None
+            effect_source_note = None
+
+        related_warnings = warnings_by_ingredient.get(ingredient) or []
+        if related_warnings:
+            top = related_warnings[0]
+            other = top.get("object") if top.get("subject") == ingredient else top.get("subject")
+            mechanism = str(top.get("reason_mechanism") or "").strip()
+            if other:
+                reminder = f"與「{other}」搭配需留意，{mechanism or '可能產生交互作用'}。"
+            else:
+                reminder = mechanism or "本次搭配需留意。"
+        else:
+            reminder = "目前未查到相關交互作用紀錄。"
+
+        summaries.append(
+            {
+                "ingredient": ingredient,
+                # Task 22：沒查到 HAS_EFFECT 資料時誠實顯示「尚未收錄足夠
+                # 資料」，不得由 GPT 補功效；effect_source_note 只在真的有
+                # 查到資料時才有值，供 Task 23 provenance 顯示使用。
+                "effect_display": effect_text if has_effect_data else EFFECT_NOT_COLLECTED_NOTE,
+                "effect_source_note": effect_source_note,
+                "reminder": reminder,
+                # Round B.2.9 Task H：結構化狀態欄位，供 templates.py 判斷要不要
+                # 把多個 not_found 成分聚合成一句話，不再依賴比對顯示文字字串
+                # 本身（避免文案調整時連動壞掉聚合邏輯）。
+                "effect_status": "found" if has_effect_data else "not_found",
+                "interaction_note": reminder,
+            }
+        )
+    return summaries
 
 
 def build_full_label_view(context: dict) -> dict:

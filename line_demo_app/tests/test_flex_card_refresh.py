@@ -250,18 +250,22 @@ def test_get_analysis_context_pure_function():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("risk_level,label", [("low", "低風險"), ("medium", "中度注意"), ("high", "高風險")])
-def test_ingredient_risk_flex_shows_only_bucket_label(risk_level, label):
+@pytest.mark.parametrize("severity,label", [("low", "一般注意"), ("medium", "建議留意"), ("high", "需特別留意")])
+def test_ingredient_risk_flex_shows_only_bucket_label(severity, label):
+    """Round B.2 Task 14／15：ingredient_risk_status 只依 interaction_warnings
+    各自的 severity 決定，不再讀取 context["risk_level"]（那是 claim-analysis
+    的風險等級，跟成分本身有沒有已知交互作用是不同的問題）。"""
     risk_view = build_ingredient_risk_view(
         {
-            "risk_level": risk_level,
             "product_name": "測試魚油",
             "verified_ingredients": ["魚油"],
-            "interaction_warnings": [],
+            "interaction_warnings": [
+                {"subject": "魚油", "object": "紅麴", "severity": severity, "reason_mechanism": "可能產生交互作用"}
+            ],
             "source_summary": ["產品資料庫"],
         }
     )
-    assert risk_view["risk_level"] == risk_level
+    assert risk_view["risk_level"] == severity
     assert risk_view["risk_label"] == label
 
     flex = build_ingredient_risk_flex(risk_view)
@@ -269,9 +273,15 @@ def test_ingredient_risk_flex_shows_only_bucket_label(risk_level, label):
     assert label in flex_text
 
 
-def test_unknown_risk_level_falls_back_to_low_bucket_not_a_new_state():
+def test_unknown_risk_level_uses_insufficient_state_not_low():
+    """Round B.1 Task 17：raw_risk_level 不是 low／medium／high（例如完全
+    沒有 claims、也沒有交互作用時的 "unknown"）時，不得直接顯示「低風險」
+    ——那等於把「沒有證據」講成「證據顯示安全」。改用新的 display-only
+    "insufficient" 中性狀態，不覆寫 context 本身的 risk_level（backend
+    計分完全不變，這裡只是 user-facing presentation mapping）。"""
     risk_view = build_ingredient_risk_view({"risk_level": "unknown", "verified_ingredients": ["魚油"]})
-    assert risk_view["risk_level"] == "low"
+    assert risk_view["risk_level"] == "insufficient"
+    assert risk_view["risk_label"] == "資料有限"
 
 
 # ---------------------------------------------------------------------------

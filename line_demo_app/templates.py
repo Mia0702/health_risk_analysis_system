@@ -49,7 +49,7 @@ TEXT_PRIMARY_COLOR = "#333333"
 TEXT_SECONDARY_COLOR = "#666666"
 CARD_BACKGROUND_COLOR = "#FFFFFF"
 CARD_SECONDARY_BLOCK_COLOR = "#F6F7F8"
-RISK_LEVEL_LABEL_FALLBACK = {"low": "低風險", "medium": "中度注意", "high": "高風險"}
+RISK_LEVEL_LABEL_FALLBACK = {"low": "一般注意", "medium": "建議留意", "high": "需特別留意", "insufficient": "資料有限"}
 
 
 def _risk_style(risk_level: str) -> dict:
@@ -95,7 +95,7 @@ def _ingredient_item_lines(items: list[dict], limit: int = 6) -> list[str]:
 def _section(title: str, items: list[str], color: str, item_size: str = "md", title_size: str = "md") -> dict:
     """條列式段落。item_size/title_size 預設從 sm 提高為 md，讓長輩用戶更容易閱讀。"""
     contents = [
-        {"type": "text", "text": title, "weight": "bold", "size": title_size, "color": "#202124"}
+        {"type": "text", "scaling": True, "text": title, "weight": "bold", "size": title_size, "color": "#202124"}
     ]
     for item in items:
         contents.append(
@@ -104,8 +104,8 @@ def _section(title: str, items: list[str], color: str, item_size: str = "md", ti
                 "layout": "baseline",
                 "spacing": "sm",
                 "contents": [
-                    {"type": "text", "text": "•", "size": item_size, "color": color, "flex": 0, "weight": "bold"},
-                    {"type": "text", "text": item, "wrap": True, "size": item_size, "color": "#3C4043", "flex": 1},
+                    {"type": "text", "scaling": True, "text": "•", "size": item_size, "color": color, "flex": 0, "weight": "bold"},
+                    {"type": "text", "scaling": True, "text": item, "wrap": True, "size": item_size, "color": "#3C4043", "flex": 1},
                 ],
             }
         )
@@ -114,7 +114,7 @@ def _section(title: str, items: list[str], color: str, item_size: str = "md", ti
 
 def _build_interaction_section(interactions: list[dict]) -> dict:
     contents = [
-        {"type": "text", "text": "交互作用警示", "weight": "bold", "size": "lg", "color": "#D93025"},
+        {"type": "text", "scaling": True, "text": "交互作用警示", "weight": "bold", "size": "lg", "color": "#D93025"},
     ]
     for interaction in interactions[:3]:
         subject = _limit_text(interaction.get("subject", ""), 40)
@@ -127,9 +127,9 @@ def _build_interaction_section(interactions: list[dict]) -> dict:
                 "layout": "vertical",
                 "spacing": "xs",
                 "contents": [
-                    {"type": "text", "text": f"{subject} × {object_}", "wrap": True, "size": "lg", "color": "#D93025", "weight": "bold"},
-                    {"type": "text", "text": f"嚴重程度：{_severity_label(severity)}", "wrap": True, "size": "md", "color": "#5F6368"},
-                    {"type": "text", "text": f"可能原因：{description}", "wrap": True, "size": "md", "color": "#3C4043"},
+                    {"type": "text", "scaling": True, "text": f"{subject} × {object_}", "wrap": True, "size": "lg", "color": "#D93025", "weight": "bold"},
+                    {"type": "text", "scaling": True, "text": f"嚴重程度：{_severity_label(severity)}", "wrap": True, "size": "md", "color": "#5F6368"},
+                    {"type": "text", "scaling": True, "text": f"可能原因：{description}", "wrap": True, "size": "md", "color": "#3C4043"},
                 ],
             }
         )
@@ -159,8 +159,8 @@ def _build_interaction_context_box(report: dict) -> dict | None:
 
     color = _INTERACTION_CONTEXT_COLORS.get(status, "#5F6368")
     contents = [
-        {"type": "text", "text": section.get("title", ""), "weight": "bold", "size": "lg", "color": color},
-        {"type": "text", "text": _limit_text(section.get("summary", ""), 200), "wrap": True, "size": "md", "color": "#3C4043"},
+        {"type": "text", "scaling": True, "text": section.get("title", ""), "weight": "bold", "size": "lg", "color": color},
+        {"type": "text", "scaling": True, "text": _limit_text(section.get("summary", ""), 200), "wrap": True, "size": "md", "color": "#3C4043"},
     ]
     for item in (section.get("items") or [])[:3]:
         contents.append(
@@ -169,8 +169,8 @@ def _build_interaction_context_box(report: dict) -> dict | None:
                 "layout": "baseline",
                 "spacing": "sm",
                 "contents": [
-                    {"type": "text", "text": "•", "size": "md", "color": color, "flex": 0, "weight": "bold"},
-                    {"type": "text", "text": _limit_text(item, 160), "wrap": True, "size": "md", "color": "#3C4043", "flex": 1},
+                    {"type": "text", "scaling": True, "text": "•", "size": "md", "color": color, "flex": 0, "weight": "bold"},
+                    {"type": "text", "scaling": True, "text": _limit_text(item, 160), "wrap": True, "size": "md", "color": "#3C4043", "flex": 1},
                 ],
             }
         )
@@ -188,7 +188,7 @@ def _build_profile_alert_box(report: dict) -> dict | None:
         return None
 
     contents = [
-        {"type": "text", "text": section.get("title", "依您的設定提醒"), "weight": "bold", "size": "lg", "color": "#1A73E8"},
+        {"type": "text", "scaling": True, "text": section.get("title", "依您的設定提醒"), "weight": "bold", "size": "lg", "color": "#1A73E8"},
     ]
     for item in section["items"][:5]:
         contents.append(
@@ -197,20 +197,20 @@ def _build_profile_alert_box(report: dict) -> dict | None:
                 "layout": "baseline",
                 "spacing": "sm",
                 "contents": [
-                    {"type": "text", "text": "•", "size": "md", "color": "#1A73E8", "flex": 0, "weight": "bold"},
-                    {"type": "text", "text": _limit_text(item, 200), "wrap": True, "size": "md", "color": "#3C4043", "flex": 1},
+                    {"type": "text", "scaling": True, "text": "•", "size": "md", "color": "#1A73E8", "flex": 0, "weight": "bold"},
+                    {"type": "text", "scaling": True, "text": _limit_text(item, 200), "wrap": True, "size": "md", "color": "#3C4043", "flex": 1},
                 ],
             }
         )
     contents.append(
-        {"type": "text", "text": _limit_text(section.get("source_note", ""), 120), "wrap": True, "size": "xs", "color": "#5F6368"}
+        {"type": "text", "scaling": True, "text": _limit_text(section.get("source_note", ""), 120), "wrap": True, "size": "xs", "color": "#5F6368"}
     )
     return {"type": "box", "layout": "vertical", "spacing": "md", "contents": contents}
 
 
 def _thick_divider() -> dict:
     """區隔「摘要／重點／建議」與「詳細資訊」等主要段落用的視覺分隔線。"""
-    return {"type": "text", "text": "────────────", "size": "xs", "color": "#BDBDBD", "align": "center"}
+    return {"type": "text", "scaling": True, "text": "────────────", "size": "xs", "color": "#BDBDBD", "align": "center"}
 
 
 def _build_summary_intro(
@@ -235,7 +235,7 @@ def _build_summary_intro(
 
     conclusion_contents = [
         {
-            "type": "text",
+            "type": "text", "scaling": True,
             "text": f"{conclusion_emoji} {conclusion_text}",
             "weight": "bold",
             "size": "xl",
@@ -244,10 +244,10 @@ def _build_summary_intro(
         },
     ]
     if extra_line:
-        conclusion_contents.append({"type": "text", "text": extra_line, "size": "sm", "color": "#5F6368"})
+        conclusion_contents.append({"type": "text", "scaling": True, "text": extra_line, "size": "sm", "color": "#5F6368"})
 
     return [
-        {"type": "text", "text": greeting, "weight": "bold", "size": "xl", "wrap": True, "color": "#202124"},
+        {"type": "text", "scaling": True, "text": greeting, "weight": "bold", "size": "xl", "wrap": True, "color": "#202124"},
         {
             "type": "box",
             "layout": "vertical",
@@ -262,8 +262,8 @@ def _build_summary_intro(
             "layout": "vertical",
             "spacing": "sm",
             "contents": [
-                {"type": "text", "text": "📝 AI 分析摘要", "weight": "bold", "size": "md", "color": "#202124"},
-                {"type": "text", "text": ai_summary, "wrap": True, "size": "lg", "color": "#3C4043"},
+                {"type": "text", "scaling": True, "text": "📝 AI 分析摘要", "weight": "bold", "size": "md", "color": "#202124"},
+                {"type": "text", "scaling": True, "text": ai_summary, "wrap": True, "size": "lg", "color": "#3C4043"},
             ],
         },
         {"type": "separator", "color": "#E0E0E0"},
@@ -284,7 +284,7 @@ def _build_knowledge_message(status: str) -> dict | None:
     else:
         return None
     return {
-        "type": "text",
+        "type": "text", "scaling": True,
         "text": text,
         "wrap": True,
         "size": "lg",
@@ -342,15 +342,15 @@ def _build_scam_warning_flex(report: dict) -> dict:
     )
 
     body_contents = [
-        {"type": "text", "text": "😟 這則訊息可能需要您多加留意", "weight": "bold", "size": "xl", "wrap": True, "color": "#202124"},
+        {"type": "text", "scaling": True, "text": "😟 這則訊息可能需要您多加留意", "weight": "bold", "size": "xl", "wrap": True, "color": "#202124"},
         {"type": "separator", "color": "#E0E0E0"},
         {
             "type": "box",
             "layout": "vertical",
             "spacing": "sm",
             "contents": [
-                {"type": "text", "text": "🚨 風險判斷", "weight": "bold", "size": "md", "color": "#202124"},
-                {"type": "text", "text": scam_risk_badge, "wrap": True, "size": "lg", "weight": "bold", "color": accent_color},
+                {"type": "text", "scaling": True, "text": "🚨 風險判斷", "weight": "bold", "size": "md", "color": "#202124"},
+                {"type": "text", "scaling": True, "text": scam_risk_badge, "wrap": True, "size": "lg", "weight": "bold", "color": accent_color},
             ],
         },
         _thick_divider(),
@@ -366,13 +366,13 @@ def _build_scam_warning_flex(report: dict) -> dict:
             "layout": "vertical",
             "spacing": "sm",
             "contents": [
-                {"type": "text", "text": "🔎 查證結果", "weight": "bold", "size": "md", "color": "#202124"},
-                {"type": "text", "text": f"產品：{_limit_text(verification_product_name, 60)}", "wrap": True, "size": "md", "color": "#3C4043"},
+                {"type": "text", "scaling": True, "text": "🔎 查證結果", "weight": "bold", "size": "md", "color": "#202124"},
+                {"type": "text", "scaling": True, "text": f"產品：{_limit_text(verification_product_name, 60)}", "wrap": True, "size": "md", "color": "#3C4043"},
                 *[
-                    {"type": "text", "text": line, "wrap": True, "size": "md", "color": "#3C4043"}
+                    {"type": "text", "scaling": True, "text": line, "wrap": True, "size": "md", "color": "#3C4043"}
                     for line in verification_source_details
                 ],
-                {"type": "text", "text": _limit_text(verification_message, 260), "wrap": True, "size": "sm", "color": "#5F6368"},
+                {"type": "text", "scaling": True, "text": _limit_text(verification_message, 260), "wrap": True, "size": "sm", "color": "#5F6368"},
             ],
         },
         _thick_divider(),
@@ -389,8 +389,8 @@ def _build_scam_warning_flex(report: dict) -> dict:
             "spacing": "sm",
             "backgroundColor": accent_color,
             "contents": [
-                {"type": "text", "text": "詐騙／可疑廣告警示", "weight": "bold", "size": "xxl", "color": "#FFFFFF", "wrap": True},
-                {"type": "text", "text": "可疑宣稱、詐騙話術與查證結果", "size": "sm", "color": "#FFFFFF"},
+                {"type": "text", "scaling": True, "text": "詐騙／可疑廣告警示", "weight": "bold", "size": "xxl", "color": "#FFFFFF", "wrap": True},
+                {"type": "text", "scaling": True, "text": "可疑宣稱、詐騙話術與查證結果", "size": "sm", "color": "#FFFFFF"},
             ],
         },
         "body": {
@@ -407,7 +407,7 @@ def _build_scam_warning_flex(report: dict) -> dict:
             "backgroundColor": "#F8F9FA",
             "contents": [
                 {
-                    "type": "text",
+                    "type": "text", "scaling": True,
                     "text": "本結果僅為 AI 初步篩檢之可疑訊號提示，非官方詐騙認定，僅供參考。",
                     "wrap": True,
                     "size": "sm",
@@ -419,25 +419,114 @@ def _build_scam_warning_flex(report: dict) -> dict:
     return flex_content
 
 
-def build_ingredient_risk_flex(risk_view: dict) -> dict:
+def _ingredient_effect_summary_block(summary: dict) -> dict:
+    """Task 20：主卡 Top 3 主要成分「【成分名】作用：.../本次提醒：...」
+    區塊，清楚區分「系統收錄作用」（HAS_EFFECT，不影響風險判斷）與
+    「本次需要注意」（這次算出來的 interaction_warnings），不得把兩者
+    混為一談（Task 21：Effect 不參與 Risk Scoring）。"""
+    ingredient = summary.get("ingredient") or ""
+    effect_display = summary.get("effect_display") or EFFECT_NOT_COLLECTED_NOTE_FALLBACK
+    reminder = summary.get("reminder") or "目前未查到相關交互作用紀錄。"
+    return {
+        "type": "box",
+        "layout": "vertical",
+        "spacing": "xs",
+        "margin": "sm",
+        "contents": [
+            {"type": "text", "scaling": True, "text": f"【{_limit_text(ingredient, 30)}】", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
+            {"type": "text", "scaling": True, "text": f"作用：{_limit_text(effect_display, 100)}", "wrap": True, "size": "xs", "color": TEXT_SECONDARY_COLOR},
+            {"type": "text", "scaling": True, "text": f"本次提醒：{_limit_text(reminder, 100)}", "wrap": True, "size": "xs", "color": TEXT_SECONDARY_COLOR},
+        ],
+    }
+
+
+# Round B.2.9 Task H：與 report_agent.EFFECT_NOT_COLLECTED_NOTE 同步移除
+# 「作用資訊：」前綴，避免與下方固定加上的「作用：」欄位標籤重複顯示成
+# 「作用：作用資訊：……」。
+def _is_effect_found_summary(summary: dict) -> bool:
+    """Round B.2.9 Task H：優先讀取結構化的 effect_status（新欄位，見
+    report_agent.build_ingredient_effect_summaries()），舊呼叫端（既有測試
+    直接傳 dict、沒有這個欄位）才 fallback 比對顯示文字，維持向後相容。
+    """
+    status = summary.get("effect_status")
+    if status:
+        return status == "found"
+    return bool(summary.get("effect_display")) and summary.get("effect_display") != EFFECT_NOT_COLLECTED_NOTE_FALLBACK
+
+
+def _split_effect_summaries_by_status(summaries: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Round B.2.9 Task H：把成分作用清單拆成「有查到作用資料」與「尚未
+    收錄」兩組，供呼叫端把後者聚合成一句話，不再逐項重複相同的樣板文字。
+    """
+    found: list[dict] = []
+    not_found: list[dict] = []
+    for summary in summaries or []:
+        if not isinstance(summary, dict):
+            continue
+        (found if _is_effect_found_summary(summary) else not_found).append(summary)
+    return found, not_found
+
+
+def _is_fully_uninformative_not_found_summary(summary: dict) -> bool:
+    """Round B.2.9 Task H：detail view（「查看全部成分與作用」）聚合時，只
+    合併「完全沒有任何資訊」的項目——沒有作用資料、也沒有真正的交互作用
+    提醒（reminder 只是既有的通用未查到文字）。如果這個成分其實有實際的
+    交互作用提醒（即使沒有作用資料），仍必須保留獨立區塊顯示，不能因為
+    聚合而讓使用者漏看真正的安全提醒。
+    """
+    if _is_effect_found_summary(summary):
+        return False
+    reminder = str(summary.get("interaction_note") or summary.get("reminder") or "").strip()
+    return not reminder or reminder == "目前未查到相關交互作用紀錄。"
+
+
+def _aggregated_not_found_effect_text(not_found_summaries: list[dict]) -> str:
+    """呼叫端（主卡最多 3 項、detail view 每頁最多 6 項，見既有分頁上限）
+    本身已經是有界的小清單，這裡刻意列出全部成分名稱，不截斷——只是把
+    「作用：目前系統知識庫尚未收錄足夠資料」這句重複樣板文字合併成一句話，
+    不是要隱藏使用者原本看得到的成分名稱本身（見「查看全部成分與作用」
+    既有測試對完整清單的要求）。
+    """
+    names = [s.get("ingredient") for s in not_found_summaries if s.get("ingredient")]
+    if len(names) == 1:
+        return f"「{_limit_text(names[0], 20)}」目前尚無作用資料。"
+    preview = "、".join(_limit_text(name, 20) for name in names)
+    return f"另有 {len(names)} 項成分目前尚無作用資料：{preview}。"
+
+
+EFFECT_NOT_COLLECTED_NOTE_FALLBACK = "目前系統知識庫尚未收錄足夠資料。"
+# 與 report_agent.EFFECT_SCOPE_NOTE 文字刻意保持一致（templates.py 不 import
+# report_agent，避免循環 import，這裡獨立宣告同一份保守用語）。
+_EFFECT_SCOPE_NOTE = (
+    "以上為目前系統知識庫收錄的成分作用整理，僅供一般資訊參考，"
+    "不代表官方核准功效或醫療證據。"
+)
+
+
+def build_ingredient_risk_flex(risk_view: dict, effect_summaries: list[dict] | None = None, analysis_id: str | None = None) -> dict:
     """成分風險摘要卡（Ingredient Risk Flex）：Product Verification 卡片
     「查看成分風險」postback 之後顯示的延伸查詢結果。
 
     輸入是 report_agent.py::build_ingredient_risk_view() 已經轉換好的精簡
-    schema（risk_level／risk_label／headline／ingredients_to_watch／reasons／
-    recommendation／sources），這裡純粹只負責排版，不做任何風險判斷；
-    畫面只顯示 low／medium／high 對應的中文字，不出現任何內部數字分數。
+    schema（risk_level／risk_label／headline／risk_basis／ingredients_to_watch／
+    reasons／recommendation／sources），這裡純粹只負責排版，不做任何風險
+    判斷；畫面只顯示 low／medium／high／insufficient 對應的中文字，不出現
+    任何內部數字分數。
+
+    Round B.1 Task 18／19／20／24：Answer-First——headline 本身已經是「直接
+    回答」，這裡额外加上【判斷依據】（≤3 點，只來自真實 evidence）與 Top 3
+    主要成分的作用／本次提醒摘要（effect_summaries，main.py 已經查好、不在
+    這裡重新查詢），保持主卡精簡（Progressive Disclosure，其餘全部成分／
+    完整標示／資料來源一律透過下方按鈕另外查看，不塞回主卡）。
     """
-    risk_level = risk_view.get("risk_level") or "low"
-    risk_label = risk_view.get("risk_label") or RISK_LEVEL_LABEL_FALLBACK.get(risk_level, "低風險")
-    accent_color = CARD_ACCENT_COLORS.get(risk_level, CARD_ACCENT_COLORS["low"])
+    risk_level = risk_view.get("risk_level") or "insufficient"
+    risk_label = risk_view.get("risk_label") or RISK_LEVEL_LABEL_FALLBACK.get(risk_level, "資料有限")
+    accent_color = CARD_ACCENT_COLORS.get(risk_level, CARD_ACCENT_COLORS["insufficient"])
 
     headline = risk_view.get("headline") or "已為您整理成分風險摘要。"
+    risk_basis = _limited_items(risk_view.get("risk_basis", []), 3, "目前沒有足夠資料可供判斷。")
     ingredients_to_watch = _limited_items(
         risk_view.get("ingredients_to_watch", []), 5, "本次未取得可驗證的成分資料。"
-    )
-    reasons = _limited_items(
-        risk_view.get("reasons", []), 3, "目前資料庫未比對到已知的交互作用紀錄，但這不代表完全沒有風險。"
     )
     recommendation = risk_view.get("recommendation") or "如有疑慮，請諮詢醫師或藥師，不要僅依本結果自行判斷。"
     sources = _limited_items(risk_view.get("sources", []), 4, "產品資料庫")
@@ -451,28 +540,49 @@ def build_ingredient_risk_flex(risk_view: dict) -> dict:
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "text": risk_label, "weight": "bold", "size": "sm", "color": accent_color},
-                {"type": "text", "text": _limit_text(headline, 80), "wrap": True, "size": "lg", "weight": "bold", "color": TEXT_PRIMARY_COLOR},
+                {"type": "text", "scaling": True, "text": risk_label, "weight": "bold", "size": "sm", "color": accent_color},
+                {"type": "text", "scaling": True, "text": _limit_text(headline, 120), "wrap": True, "size": "md", "weight": "bold", "color": TEXT_PRIMARY_COLOR},
             ],
         },
+        {"type": "separator", "color": "#E0E0E0"},
+        _section("判斷依據", risk_basis, accent_color, item_size="sm"),
         {"type": "separator", "color": "#E0E0E0"},
         _section("需注意成分", ingredients_to_watch, accent_color, item_size="md"),
     ]
     if evidence_note:
         body_contents.append(
-            {"type": "text", "text": _limit_text(evidence_note, 100), "wrap": True, "size": "xs", "color": "#8A5A00"}
+            {"type": "text", "scaling": True, "text": _limit_text(evidence_note, 100), "wrap": True, "size": "xs", "color": "#8A5A00"}
         )
+
+    if effect_summaries:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {"type": "text", "scaling": True, "text": "主要成分作用", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR}
+        )
+        # Round B.2.9 Task H：主卡只呈現「真的有作用資料」的 2-3 項，
+        # 尚未收錄的成分不逐項重複相同樣板文字，聚合成一句資料侷限說明，
+        # 詳細清單仍可透過「查看全部成分與作用」postback 取得。
+        found_summaries, not_found_summaries = _split_effect_summaries_by_status(effect_summaries[:3])
+        for summary in found_summaries[:3]:
+            body_contents.append(_ingredient_effect_summary_block(summary))
+        if not_found_summaries:
+            body_contents.append(
+                {
+                    "type": "text", "scaling": True,
+                    "text": _limit_text(_aggregated_not_found_effect_text(not_found_summaries), 100),
+                    "wrap": True, "size": "xs", "color": TEXT_SECONDARY_COLOR, "margin": "sm",
+                }
+            )
+
     body_contents.extend([
-        {"type": "separator", "color": "#E0E0E0"},
-        _section("原因", reasons, TEXT_SECONDARY_COLOR, item_size="md"),
         {"type": "separator", "color": "#E0E0E0"},
         {
             "type": "box",
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "text": "建議", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
-                {"type": "text", "text": _limit_text(recommendation, 200), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
+                {"type": "text", "scaling": True, "text": "建議", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
+                {"type": "text", "scaling": True, "text": _limit_text(recommendation, 200), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
             ],
         },
         {"type": "separator", "color": "#E0E0E0"},
@@ -481,17 +591,124 @@ def build_ingredient_risk_flex(risk_view: dict) -> dict:
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "text": "資料來源", "size": "xs", "color": TEXT_SECONDARY_COLOR},
-                {"type": "text", "text": "、".join(sources), "wrap": True, "size": "xs", "color": TEXT_SECONDARY_COLOR},
+                {"type": "text", "scaling": True, "text": "資料來源", "size": "xs", "color": TEXT_SECONDARY_COLOR},
+                {"type": "text", "scaling": True, "text": "、".join(sources), "wrap": True, "size": "xs", "color": TEXT_SECONDARY_COLOR},
             ],
         },
     ])
+
+    # Task 25：只有真的有 analysis_id（能安全建立延伸查詢）時才顯示按鈕，
+    # 沒有的呼叫端（例如既有測試直接呼叫、不帶 analysis_id）維持原本無按鈕
+    # 的樣子，不 regression。
+    footer_buttons = None
+    if analysis_id:
+        footer_buttons = [
+            _postback_button(
+                "查看全部成分與作用",
+                f"action=view_ingredient_effects&analysis_id={analysis_id}",
+                style="primary",
+            ),
+            _postback_button(
+                "查看完整標示",
+                f"action=view_full_label&analysis_id={analysis_id}",
+                style="secondary",
+            ),
+            _postback_button(
+                "查看資料來源",
+                f"action=view_sources&analysis_id={analysis_id}",
+                style="secondary",
+            ),
+        ]
 
     return _build_bubble(
         header_title="成分風險摘要",
         header_subtitle=risk_label,
         header_color=accent_color,
         body_contents=body_contents,
+        footer_buttons=footer_buttons,
+    )
+
+
+def build_ingredient_effects_detail_flex(view: dict) -> dict:
+    """Round B.1 Task 25／Round B.2.1 Task 18：「查看全部成分與作用」
+    postback 的詳細清單——顯示 analysis_ingredients（拿去做 interaction／
+    effect lookup／風險摘要的主要成分，不是完整標示成分表，那個是「查看
+    完整標示」的職責），每項清楚區分「系統收錄作用」（HAS_EFFECT，如有）
+    與「本次需要注意」（interaction_warnings，如有），不得把 Effect 當成
+    Risk。
+
+    超過 6 項時分頁（每頁最多 6 項），view 需要額外帶
+    total_count／current_page／total_pages／analysis_id 才會顯示分頁按鈕；
+    沒有帶（例如既有呼叫端／測試只傳 items）時只顯示這一頁內容，不出現
+    分頁按鈕，向後相容。
+    """
+    product_name = view.get("product_name") or "本次查詢的產品"
+    items = view.get("items") or []
+    total_count = view.get("total_count", len(items))
+    current_page = view.get("current_page", 1)
+    total_pages = view.get("total_pages", 1)
+    analysis_id = view.get("analysis_id")
+
+    body_contents: list[dict] = [
+        {"type": "text", "scaling": True, "text": _limit_text(product_name, 60), "weight": "bold", "size": "lg", "wrap": True, "color": TEXT_PRIMARY_COLOR},
+        {"type": "separator", "color": "#E0E0E0"},
+    ]
+    if not items:
+        body_contents.append(
+            {"type": "text", "scaling": True, "text": "本次未取得可辨識的成分資料。", "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR}
+        )
+    # Round B.2.9 Task H：這一頁裡完全沒有作用資料、也沒有實際交互作用
+    # 提醒的成分，不逐項重複相同樣板文字，聚合成一句話；有真正提醒內容的
+    # 成分仍維持獨立區塊，不因聚合而漏看安全提醒。
+    aggregatable_items = [item for item in items if _is_fully_uninformative_not_found_summary(item)]
+    individual_items = [item for item in items if item not in aggregatable_items]
+    for item in individual_items:
+        body_contents.append(_ingredient_effect_summary_block(item))
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    if aggregatable_items:
+        body_contents.append(
+            {
+                "type": "text", "scaling": True,
+                "text": _limit_text(_aggregated_not_found_effect_text(aggregatable_items), 150),
+                "wrap": True, "size": "sm", "color": TEXT_SECONDARY_COLOR,
+            }
+        )
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    if items:
+        body_contents.pop()  # 移除最後一個多餘的分隔線
+
+    body_contents.append(
+        {"type": "text", "scaling": True, "text": _EFFECT_SCOPE_NOTE, "wrap": True, "size": "xs", "color": "#8A5A00", "margin": "md"}
+    )
+
+    footer_buttons = None
+    if analysis_id and total_pages > 1:
+        footer_buttons = []
+        if current_page > 1:
+            footer_buttons.append(
+                _postback_button(
+                    "上一頁",
+                    f"action=view_ingredient_effects&analysis_id={analysis_id}&page={current_page - 1}",
+                    style="secondary",
+                )
+            )
+        if current_page < total_pages:
+            footer_buttons.append(
+                _postback_button(
+                    "下一頁",
+                    f"action=view_ingredient_effects&analysis_id={analysis_id}&page={current_page + 1}",
+                    style="primary",
+                )
+            )
+
+    return _build_bubble(
+        header_title="全部成分與作用",
+        header_subtitle=f"共 {total_count} 項主要成分（第 {current_page}／{total_pages} 頁）"
+        if total_pages > 1
+        else f"共 {total_count} 項主要成分",
+        header_color=CARD_ACCENT_COLORS["general"],
+        body_contents=body_contents,
+        footer_buttons=footer_buttons,
     )
 
 
@@ -508,7 +725,7 @@ def build_full_label_flex(view: dict) -> dict:
     net_content = view.get("net_content")
 
     body_contents: list[dict] = [
-        {"type": "text", "text": _limit_text(product_name, 60), "weight": "bold", "size": "lg", "wrap": True, "color": TEXT_PRIMARY_COLOR},
+        {"type": "text", "scaling": True, "text": _limit_text(product_name, 60), "weight": "bold", "size": "lg", "wrap": True, "color": TEXT_PRIMARY_COLOR},
         {"type": "separator", "color": "#E0E0E0"},
         _section("完整辨識成分", ingredients, TEXT_SECONDARY_COLOR, item_size="md"),
     ]
@@ -520,8 +737,8 @@ def build_full_label_flex(view: dict) -> dict:
                 "layout": "vertical",
                 "spacing": "xs",
                 "contents": [
-                    {"type": "text", "text": "用法用量", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
-                    {"type": "text", "text": _limit_text(usage, 300), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
+                    {"type": "text", "scaling": True, "text": "用法用量", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
+                    {"type": "text", "scaling": True, "text": _limit_text(usage, 300), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
                 ],
             }
         )
@@ -534,7 +751,7 @@ def build_full_label_flex(view: dict) -> dict:
     if net_content:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(
-            {"type": "text", "text": f"內容量：{_limit_text(net_content, 60)}", "wrap": True, "size": "sm", "color": TEXT_SECONDARY_COLOR}
+            {"type": "text", "scaling": True, "text": f"內容量：{_limit_text(net_content, 60)}", "wrap": True, "size": "sm", "color": TEXT_SECONDARY_COLOR}
         )
 
     return _build_bubble(
@@ -571,8 +788,8 @@ def build_url_product_data_flex(view: dict) -> dict:
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "text": "產品", "size": "xs", "color": "#5F6368"},
-                {"type": "text", "text": _limit_text(product_name, 60), "size": "lg", "weight": "bold", "color": TEXT_PRIMARY_COLOR, "wrap": True},
+                {"type": "text", "scaling": True, "text": "產品", "size": "xs", "color": "#5F6368"},
+                {"type": "text", "scaling": True, "text": _limit_text(product_name, 60), "size": "lg", "weight": "bold", "color": TEXT_PRIMARY_COLOR, "wrap": True},
             ],
         },
         {
@@ -580,8 +797,8 @@ def build_url_product_data_flex(view: dict) -> dict:
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "text": "品牌", "size": "xs", "color": "#5F6368"},
-                {"type": "text", "text": _limit_text(brand_name, 60), "size": "md", "color": TEXT_PRIMARY_COLOR, "wrap": True},
+                {"type": "text", "scaling": True, "text": "品牌", "size": "xs", "color": "#5F6368"},
+                {"type": "text", "scaling": True, "text": _limit_text(brand_name, 60), "size": "md", "color": TEXT_PRIMARY_COLOR, "wrap": True},
             ],
         },
         {"type": "separator", "color": "#E0E0E0"},
@@ -595,24 +812,24 @@ def build_url_product_data_flex(view: dict) -> dict:
                 "layout": "vertical",
                 "spacing": "xs",
                 "contents": [
-                    {"type": "text", "text": "使用方式", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
-                    {"type": "text", "text": _limit_text(usage, 300), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
+                    {"type": "text", "scaling": True, "text": "使用方式", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
+                    {"type": "text", "scaling": True, "text": _limit_text(usage, 300), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
                 ],
             }
         )
     if net_content:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(
-            {"type": "text", "text": f"內容量：{_limit_text(net_content, 60)}", "wrap": True, "size": "sm", "color": TEXT_SECONDARY_COLOR}
+            {"type": "text", "scaling": True, "text": f"內容量：{_limit_text(net_content, 60)}", "wrap": True, "size": "sm", "color": TEXT_SECONDARY_COLOR}
         )
 
     body_contents.append({"type": "separator", "color": "#E0E0E0"})
     body_contents.append(
-        {"type": "text", "text": _URL_PRODUCT_DATA_UNOFFICIAL_NOTE, "wrap": True, "size": "xs", "color": "#8A5A00"}
+        {"type": "text", "scaling": True, "text": _URL_PRODUCT_DATA_UNOFFICIAL_NOTE, "wrap": True, "size": "xs", "color": "#8A5A00"}
     )
     if not official_record_found:
         body_contents.append(
-            {"type": "text", "text": _URL_PRODUCT_DATA_NOT_FOUND_NOTE, "wrap": True, "size": "xs", "color": "#5F6368"}
+            {"type": "text", "scaling": True, "text": _URL_PRODUCT_DATA_NOT_FOUND_NOTE, "wrap": True, "size": "xs", "color": "#5F6368"}
         )
 
     return _build_bubble(
@@ -634,15 +851,15 @@ def build_insufficient_info_flex(view: dict) -> dict:
     accent_color = CARD_ACCENT_COLORS["insufficient"]
 
     body_contents = [
-        {"type": "text", "text": _limit_text(headline, 60), "weight": "bold", "size": "lg", "wrap": True, "color": TEXT_PRIMARY_COLOR},
+        {"type": "text", "scaling": True, "text": _limit_text(headline, 60), "weight": "bold", "size": "lg", "wrap": True, "color": TEXT_PRIMARY_COLOR},
         {"type": "separator", "color": "#E0E0E0"},
         {
             "type": "box",
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "text": "缺少什麼", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
-                {"type": "text", "text": _limit_text(missing_reason, 200), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
+                {"type": "text", "scaling": True, "text": "缺少什麼", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
+                {"type": "text", "scaling": True, "text": _limit_text(missing_reason, 200), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
             ],
         },
         {"type": "separator", "color": "#E0E0E0"},
@@ -651,8 +868,8 @@ def build_insufficient_info_flex(view: dict) -> dict:
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "text": "如何補充", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
-                {"type": "text", "text": _limit_text(how_to_fix, 200), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
+                {"type": "text", "scaling": True, "text": "如何補充", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
+                {"type": "text", "scaling": True, "text": _limit_text(how_to_fix, 200), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
             ],
         },
     ]
@@ -740,7 +957,7 @@ def build_risk_report_flex(report: dict) -> dict:
                 "cornerRadius": "8px",
                 "backgroundColor": "#FFF4E5",
                 "contents": [
-                    {"type": "text", "text": _limit_text(missing_fields_note, 200), "wrap": True, "size": "md", "color": "#8A5A00", "weight": "bold"},
+                    {"type": "text", "scaling": True, "text": _limit_text(missing_fields_note, 200), "wrap": True, "size": "md", "color": "#8A5A00", "weight": "bold"},
                 ],
             }
         )
@@ -755,7 +972,7 @@ def build_risk_report_flex(report: dict) -> dict:
     no_product_message = report.get("no_product_message") or "本次未提供特定產品資料，因此僅針對您詢問的成分或搭配資訊進行分析。"
     database_incomplete_note = report.get("database_incomplete_note")
 
-    body_contents.append({"type": "text", "text": "📦 詳細產品資訊", "weight": "bold", "size": "md", "color": "#202124"})
+    body_contents.append({"type": "text", "scaling": True, "text": "📦 詳細產品資訊", "weight": "bold", "size": "md", "color": "#202124"})
 
     if product_identified:
         if database_incomplete_note:
@@ -767,7 +984,7 @@ def build_risk_report_flex(report: dict) -> dict:
                     "cornerRadius": "8px",
                     "backgroundColor": "#FFF4E5",
                     "contents": [
-                        {"type": "text", "text": _limit_text(database_incomplete_note, 100), "wrap": True, "size": "md", "weight": "bold", "color": "#8A5A00"},
+                        {"type": "text", "scaling": True, "text": _limit_text(database_incomplete_note, 100), "wrap": True, "size": "md", "weight": "bold", "color": "#8A5A00"},
                     ],
                 }
             )
@@ -783,8 +1000,8 @@ def build_risk_report_flex(report: dict) -> dict:
                             "layout": "vertical",
                             "spacing": "xs",
                             "contents": [
-                                {"type": "text", "text": "品牌", "size": "xs", "color": "#5F6368"},
-                                {"type": "text", "text": _limit_text(brand_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
+                                {"type": "text", "scaling": True, "text": "品牌", "size": "xs", "color": "#5F6368"},
+                                {"type": "text", "scaling": True, "text": _limit_text(brand_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
                             ],
                         },
                         {
@@ -792,8 +1009,8 @@ def build_risk_report_flex(report: dict) -> dict:
                             "layout": "vertical",
                             "spacing": "xs",
                             "contents": [
-                                {"type": "text", "text": "品名", "size": "xs", "color": "#5F6368"},
-                                {"type": "text", "text": _limit_text(product_name, 60), "size": "xl", "weight": "bold", "color": "#202124", "wrap": True},
+                                {"type": "text", "scaling": True, "text": "品名", "size": "xs", "color": "#5F6368"},
+                                {"type": "text", "scaling": True, "text": _limit_text(product_name, 60), "size": "xl", "weight": "bold", "color": "#202124", "wrap": True},
                             ],
                         },
                     ],
@@ -813,7 +1030,7 @@ def build_risk_report_flex(report: dict) -> dict:
                 "cornerRadius": "8px",
                 "backgroundColor": "#F1F3F4",
                 "contents": [
-                    {"type": "text", "text": _limit_text(no_product_message, 100), "wrap": True, "size": "lg", "weight": "bold", "color": "#3C4043"},
+                    {"type": "text", "scaling": True, "text": _limit_text(no_product_message, 100), "wrap": True, "size": "lg", "weight": "bold", "color": "#3C4043"},
                 ],
             }
         )
@@ -825,8 +1042,8 @@ def build_risk_report_flex(report: dict) -> dict:
                 "layout": "vertical",
                 "spacing": "sm",
                 "contents": [
-                    {"type": "text", "text": "法規提醒", "weight": "bold", "size": "md", "color": "#D93025"},
-                    {"type": "text", "text": _limit_text(regulation_notice, 260), "wrap": True, "size": "lg", "color": "#3C4043"},
+                    {"type": "text", "scaling": True, "text": "法規提醒", "weight": "bold", "size": "md", "color": "#D93025"},
+                    {"type": "text", "scaling": True, "text": _limit_text(regulation_notice, 260), "wrap": True, "size": "lg", "color": "#3C4043"},
                 ],
             },
             {
@@ -834,15 +1051,15 @@ def build_risk_report_flex(report: dict) -> dict:
                 "layout": "vertical",
                 "spacing": "xs",
                 "contents": [
-                    {"type": "text", "text": "資料來源", "weight": "bold", "size": "md", "color": "#202124"},
-                    {"type": "text", "text": _limit_text(source_note, 420), "wrap": True, "size": "md", "color": "#5F6368"},
+                    {"type": "text", "scaling": True, "text": "資料來源", "weight": "bold", "size": "md", "color": "#202124"},
+                    {"type": "text", "scaling": True, "text": _limit_text(source_note, 420), "wrap": True, "size": "md", "color": "#5F6368"},
                 ],
             },
         ]
     )
 
     # 更多分析細節——給想深入了解的使用者，放在核心資訊之後。
-    body_contents.extend([_thick_divider(), {"type": "text", "text": "🔎 更多分析細節", "weight": "bold", "size": "md", "color": "#202124"}])
+    body_contents.extend([_thick_divider(), {"type": "text", "scaling": True, "text": "🔎 更多分析細節", "weight": "bold", "size": "md", "color": "#202124"}])
 
     # 內容量／使用方式一樣是產品專屬欄位，沒找到商品就不要顯示，避免又是一堆「本次未能辨識出」。
     if product_identified:
@@ -853,8 +1070,8 @@ def build_risk_report_flex(report: dict) -> dict:
                     "layout": "vertical",
                     "spacing": "xs",
                     "contents": [
-                        {"type": "text", "text": "內容量／淨重", "size": "xs", "color": "#5F6368"},
-                        {"type": "text", "text": _limit_text(net_content, 60), "size": "md", "color": "#202124", "wrap": True},
+                        {"type": "text", "scaling": True, "text": "內容量／淨重", "size": "xs", "color": "#5F6368"},
+                        {"type": "text", "scaling": True, "text": _limit_text(net_content, 60), "size": "md", "color": "#202124", "wrap": True},
                     ],
                 },
                 {
@@ -862,8 +1079,8 @@ def build_risk_report_flex(report: dict) -> dict:
                     "layout": "vertical",
                     "spacing": "xs",
                     "contents": [
-                        {"type": "text", "text": "使用方式", "size": "xs", "color": "#5F6368"},
-                        {"type": "text", "text": _limit_text(usage, 120), "size": "md", "color": "#202124", "wrap": True},
+                        {"type": "text", "scaling": True, "text": "使用方式", "size": "xs", "color": "#5F6368"},
+                        {"type": "text", "scaling": True, "text": _limit_text(usage, 120), "size": "md", "color": "#202124", "wrap": True},
                     ],
                 },
             ]
@@ -889,9 +1106,9 @@ def build_risk_report_flex(report: dict) -> dict:
                 "layout": "vertical",
                 "spacing": "md",
                 "contents": [
-                    {"type": "text", "text": "宣稱分析", "weight": "bold", "size": "sm", "color": "#202124"},
+                    {"type": "text", "scaling": True, "text": "宣稱分析", "weight": "bold", "size": "sm", "color": "#202124"},
                     *[
-                        {"type": "text", "text": line, "wrap": True, "size": "md", "color": "#3C4043"}
+                        {"type": "text", "scaling": True, "text": line, "wrap": True, "size": "md", "color": "#3C4043"}
                         for line in claim_analysis_lines
                     ],
                 ],
@@ -904,8 +1121,8 @@ def build_risk_report_flex(report: dict) -> dict:
             "layout": "vertical",
             "spacing": "sm",
             "contents": [
-                {"type": "text", "text": "判定原因", "weight": "bold", "size": "sm", "color": "#202124"},
-                {"type": "text", "text": _limit_text(risk_reason, 260), "wrap": True, "size": "md", "color": "#3C4043"},
+                {"type": "text", "scaling": True, "text": "判定原因", "weight": "bold", "size": "sm", "color": "#202124"},
+                {"type": "text", "scaling": True, "text": _limit_text(risk_reason, 260), "wrap": True, "size": "md", "color": "#3C4043"},
             ],
         }
     )
@@ -917,7 +1134,7 @@ def build_risk_report_flex(report: dict) -> dict:
         body_contents.append(_build_interaction_section(interaction_warnings))
     elif knowledge_disclaimer:
         body_contents.append(
-            {"type": "text", "text": _limit_text(knowledge_disclaimer, 200), "wrap": True, "size": "md", "color": "#5F6368"}
+            {"type": "text", "scaling": True, "text": _limit_text(knowledge_disclaimer, 200), "wrap": True, "size": "md", "color": "#5F6368"}
         )
 
     profile_alert_box = _build_profile_alert_box(report)
@@ -931,8 +1148,8 @@ def build_risk_report_flex(report: dict) -> dict:
                 "layout": "vertical",
                 "spacing": "sm",
                 "contents": [
-                    {"type": "text", "text": "建議事項", "weight": "bold", "size": "sm", "color": "#202124"},
-                    {"type": "text", "text": _limit_text(suggestion, 260), "wrap": True, "size": "md", "color": "#3C4043"},
+                    {"type": "text", "scaling": True, "text": "建議事項", "weight": "bold", "size": "sm", "color": "#202124"},
+                    {"type": "text", "scaling": True, "text": _limit_text(suggestion, 260), "wrap": True, "size": "md", "color": "#3C4043"},
                 ],
             },
         ]
@@ -949,7 +1166,7 @@ def build_risk_report_flex(report: dict) -> dict:
             "backgroundColor": style["color"],
             "contents": [
                 {
-                    "type": "text",
+                    "type": "text", "scaling": True,
                     "text": "保健食品風險分析報告",
                     "weight": "bold",
                     "size": "xxl",
@@ -957,7 +1174,7 @@ def build_risk_report_flex(report: dict) -> dict:
                     "wrap": True,
                 },
                 {
-                    "type": "text",
+                    "type": "text", "scaling": True,
                     "text": "AI 智慧風險分析結果",
                     "size": "sm",
                     "color": "#FFFFFF",
@@ -978,7 +1195,7 @@ def build_risk_report_flex(report: dict) -> dict:
             "backgroundColor": "#F8F9FA",
             "contents": [
                 {
-                    "type": "text",
+                    "type": "text", "scaling": True,
                     "text": "僅供參考，非醫療建議，重要決策請諮詢專業人士。",
                     "wrap": True,
                     "size": "sm",
@@ -1033,7 +1250,7 @@ def _build_url_claim_flex(report: dict) -> dict:
             "backgroundColor": background_color,
             "contents": [
                 {
-                    "type": "text",
+                    "type": "text", "scaling": True,
                     "text": f"{conclusion_emoji} {conclusion_text}",
                     "weight": "bold",
                     "size": "lg",
@@ -1048,7 +1265,7 @@ def _build_url_claim_flex(report: dict) -> dict:
         identity_text = "｜".join(_limit_text(name, 40) for name in (brand_name, product_name) if name)
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(
-            {"type": "text", "text": f"辨識到：{identity_text}", "wrap": True, "size": "md", "weight": "bold", "color": "#202124"}
+            {"type": "text", "scaling": True, "text": f"辨識到：{identity_text}", "wrap": True, "size": "md", "weight": "bold", "color": "#202124"}
         )
 
     if main_claims:
@@ -1067,8 +1284,8 @@ def _build_url_claim_flex(report: dict) -> dict:
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "text": "建議", "weight": "bold", "size": "sm", "color": "#188038"},
-                {"type": "text", "text": _limit_text(recommendation, 150), "wrap": True, "size": "md", "color": "#3C4043"},
+                {"type": "text", "scaling": True, "text": "建議", "weight": "bold", "size": "sm", "color": "#188038"},
+                {"type": "text", "scaling": True, "text": _limit_text(recommendation, 150), "wrap": True, "size": "md", "color": "#3C4043"},
             ],
         }
     )
@@ -1140,7 +1357,7 @@ def build_url_detailed_analysis_flex(view: dict) -> dict:
     page_context_disclaimer = view.get("page_context_disclaimer")
 
     body_contents: list[dict] = [
-        {"type": "text", "text": "目前產品宣稱", "weight": "bold", "size": "sm", "color": "#202124"},
+        {"type": "text", "scaling": True, "text": "目前產品宣稱", "weight": "bold", "size": "sm", "color": "#202124"},
         _section("宣稱內容", claims, "#F29900", item_size="md"),
     ]
     if evidence:
@@ -1152,20 +1369,20 @@ def build_url_detailed_analysis_flex(view: dict) -> dict:
     if overflow_count:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(
-            {"type": "text", "text": f"另有 {overflow_count} 項內容已分析，此處僅列出較重要項目。", "wrap": True, "size": "xs", "color": "#5F6368"}
+            {"type": "text", "scaling": True, "text": f"另有 {overflow_count} 項內容已分析，此處僅列出較重要項目。", "wrap": True, "size": "xs", "color": "#5F6368"}
         )
 
     regulation_notice = view.get("regulation_notice")
     if regulation_notice:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
-        body_contents.append({"type": "text", "text": _limit_text(regulation_notice, 260), "wrap": True, "size": "xs", "color": "#5F6368"})
+        body_contents.append({"type": "text", "scaling": True, "text": _limit_text(regulation_notice, 260), "wrap": True, "size": "xs", "color": "#5F6368"})
 
     if page_context_items:
         body_contents.append(_thick_divider())
-        body_contents.append({"type": "text", "text": "頁面其他宣傳元素", "weight": "bold", "size": "sm", "color": "#5F6368"})
+        body_contents.append({"type": "text", "scaling": True, "text": "頁面其他宣傳元素", "weight": "bold", "size": "sm", "color": "#5F6368"})
         if page_context_disclaimer:
             body_contents.append(
-                {"type": "text", "text": page_context_disclaimer, "wrap": True, "size": "xs", "color": "#8A5A00"}
+                {"type": "text", "scaling": True, "text": page_context_disclaimer, "wrap": True, "size": "xs", "color": "#8A5A00"}
             )
         body_contents.append(_section("其他區域內容", page_context_items, "#5F6368", item_size="sm"))
 
@@ -1205,7 +1422,7 @@ def build_product_query_flex(report: dict) -> dict:
             "backgroundColor": background_color,
             "contents": [
                 {
-                    "type": "text",
+                    "type": "text", "scaling": True,
                     "text": f"{conclusion_emoji} {conclusion_text}",
                     "weight": "bold",
                     "size": "lg",
@@ -1218,10 +1435,19 @@ def build_product_query_flex(report: dict) -> dict:
 
     if not product_identified:
         body_contents.append(
-            {"type": "text", "text": _limit_text(no_product_message, 100), "wrap": True, "size": "md", "color": "#3C4043"}
+            {"type": "text", "scaling": True, "text": _limit_text(no_product_message, 100), "wrap": True, "size": "md", "color": "#3C4043"}
         )
     else:
-        recognition_items = [f"品牌：{_limit_text(report.get('brand_name') or '本次未能辨識出明確的品牌名稱', 40)}"]
+        # Round B.2.3 Task 17：真實 LINE 發現主卡只顯示品牌＋主要成分，
+        # 完全省略了產品名稱本身（例如「85%高濃度頂級魚油」）——產品名稱
+        # 比品牌更重要，只要語意萃取／官方查詢有給出明確的 product_name
+        # （非 generate_product_query_report() 的「本次未能辨識出明確的
+        # 產品名稱」預設字串），就一定要顯示，排在品牌前面。
+        recognition_items: list[str] = []
+        report_product_name = report.get("product_name")
+        if report_product_name and report_product_name != "本次未能辨識出明確的產品名稱":
+            recognition_items.append(f"產品：{_limit_text(report_product_name, 60)}")
+        recognition_items.append(f"品牌：{_limit_text(report.get('brand_name') or '本次未能辨識出明確的品牌名稱', 40)}")
         top_ingredients = report.get("top_ingredients") or []
         if top_ingredients:
             recognition_items.append(
@@ -1230,6 +1456,31 @@ def build_product_query_flex(report: dict) -> dict:
         top_warning = (report.get("top_warnings") or [None])[0]
         if top_warning:
             recognition_items.append(f"注意：{_limit_text(top_warning, 60)}")
+
+        # Round B.2.8 Task C／Section 6-7：海外／其他法規類別觀察——只有
+        # verification_status 決定用詞，觀察到的（package_observation）
+        # 只能說「包裝辨識到」，不得宣稱官方認證；真的有可信 source_url
+        # （source_verified）才能說「海外資料分類」，且一定要同時註明
+        #「不等於台灣健康食品許可」，不讓使用者誤以為兩者可以互相取代。
+        foreign_evidence = report.get("foreign_product_evidence")
+        if isinstance(foreign_evidence, dict) and foreign_evidence.get("classification"):
+            classification = foreign_evidence["classification"]
+            if foreign_evidence.get("verification_status") == "source_verified" and foreign_evidence.get("source_url"):
+                recognition_items.append(f"海外資料分類：{_limit_text(classification, 40)}（不等於台灣健康食品許可）")
+            else:
+                recognition_items.append(f"包裝辨識到：{_limit_text(classification, 40)}（非官方驗證）")
+
+        # Round B.2.9 Task C／D：複合問句（分類＋功效）必須在主卡同時回答
+        # 包裝本身標示的用途／功效，用詞固定是「包裝標示」，不是「官方核准
+        # 功效」——即使上方結論是「查無官方許可紀錄」，只要包裝本身有標示
+        # 用途，就不能整段略過，也不能誤用 Ingredient HAS_EFFECT 查詢那句
+        # 「知識庫沒有此成分作用資料」的文案（兩者證據來源不同）。
+        package_purpose = report.get("package_labeled_purpose") or []
+        if package_purpose:
+            recognition_items.append(
+                "包裝標示用途：" + "、".join(_limit_text(text, 40) for text in package_purpose[:3])
+                + "（非官方核准功效）"
+            )
 
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(_section("本次辨識", recognition_items, accent_color))
@@ -1242,8 +1493,8 @@ def build_product_query_flex(report: dict) -> dict:
                 "layout": "vertical",
                 "spacing": "xs",
                 "contents": [
-                    {"type": "text", "text": "建議", "weight": "bold", "size": "sm", "color": "#188038"},
-                    {"type": "text", "text": _limit_text(recommendation, 150), "wrap": True, "size": "md", "color": "#3C4043"},
+                    {"type": "text", "scaling": True, "text": "建議", "weight": "bold", "size": "sm", "color": "#188038"},
+                    {"type": "text", "scaling": True, "text": _limit_text(recommendation, 150), "wrap": True, "size": "md", "color": "#3C4043"},
                 ],
             }
         )
@@ -1273,8 +1524,8 @@ def _registration_section(title: str, body: str, text_color: str = "#3C4043", te
         "layout": "vertical",
         "spacing": "xs",
         "contents": [
-            {"type": "text", "text": title, "weight": "bold", "size": "md", "color": "#202124"},
-            {"type": "text", "text": body, "wrap": True, "size": text_size, "color": text_color},
+            {"type": "text", "scaling": True, "text": title, "weight": "bold", "size": "md", "color": "#202124"},
+            {"type": "text", "scaling": True, "text": body, "wrap": True, "size": text_size, "color": text_color},
         ],
     }
 
@@ -1300,13 +1551,13 @@ def build_registration_flex(report: dict) -> dict:
     status_color = "#188038" if verification_available else "#F29900"
 
     result_contents = [
-        {"type": "text", "text": f"{conclusion_emoji} {conclusion_text}", "weight": "bold", "size": "lg", "wrap": True, "color": "#202124"},
+        {"type": "text", "scaling": True, "text": f"{conclusion_emoji} {conclusion_text}", "weight": "bold", "size": "lg", "wrap": True, "color": "#202124"},
     ]
     if result_detail:
         # result_detail 現在可能是多行文字（查到的產品／申請商／健康食品
         # 許可證／驗證來源，見規則「registration_query 卡片必須顯示命中
         # 身分」），限制長度放寬避免被截斷。
-        result_contents.append({"type": "text", "text": _limit_text(result_detail, 400), "wrap": True, "size": "md", "color": "#3C4043"})
+        result_contents.append({"type": "text", "scaling": True, "text": _limit_text(result_detail, 400), "wrap": True, "size": "md", "color": "#3C4043"})
 
     body_contents = [
         {
@@ -1317,7 +1568,7 @@ def build_registration_flex(report: dict) -> dict:
             "backgroundColor": "#FFF4E5" if not verification_available else "#E6F4EA",
             "spacing": "sm",
             "contents": [
-                {"type": "text", "text": "查詢結果", "weight": "bold", "size": "md", "color": "#5F6368"},
+                {"type": "text", "scaling": True, "text": "查詢結果", "weight": "bold", "size": "md", "color": "#5F6368"},
                 *result_contents,
             ],
         },
@@ -1335,8 +1586,8 @@ def build_registration_flex(report: dict) -> dict:
                 "backgroundColor": "#F1F3F4",
                 "spacing": "xs",
                 "contents": [
-                    {"type": "text", "text": "偵測到的字號文字", "size": "xs", "color": "#5F6368"},
-                    {"type": "text", "text": _limit_text(detected_license, 80), "size": "md", "weight": "bold", "color": "#202124", "wrap": True},
+                    {"type": "text", "scaling": True, "text": "偵測到的字號文字", "size": "xs", "color": "#5F6368"},
+                    {"type": "text", "scaling": True, "text": _limit_text(detected_license, 80), "size": "md", "weight": "bold", "color": "#202124", "wrap": True},
                 ],
             }
         )
@@ -1394,7 +1645,7 @@ def _build_candidate_confirmation_ingredient_flex(report: dict) -> dict:
     資料來源，以及確認前的提示文字，不可以顯示成分、功效或用法等資訊。
     """
     body_contents = _build_summary_intro(report, "#F29900", "#FFF4E5")
-    body_contents.append({"type": "text", "text": "找到可能相符的產品", "weight": "bold", "size": "md", "color": "#202124"})
+    body_contents.append({"type": "text", "scaling": True, "text": "找到可能相符的產品", "weight": "bold", "size": "md", "color": "#202124"})
 
     for candidate in (report.get("candidate_products") or [])[:3]:
         name = candidate.get("name") or "未提供品名"
@@ -1427,24 +1678,24 @@ def _build_candidate_confirmation_ingredient_flex(report: dict) -> dict:
             ingredient_status_text = "成分資料：確認產品後查詢"
 
         candidate_texts = [
-            {"type": "text", "text": _limit_text(name, 60), "size": "md", "weight": "bold", "color": "#202124", "wrap": True},
-            {"type": "text", "text": f"申請商：{_limit_text(brand_or_applicant, 60)}", "size": "sm", "color": "#5F6368", "wrap": True},
+            {"type": "text", "scaling": True, "text": _limit_text(name, 60), "size": "md", "weight": "bold", "color": "#202124", "wrap": True},
+            {"type": "text", "scaling": True, "text": f"申請商：{_limit_text(brand_or_applicant, 60)}", "size": "sm", "color": "#5F6368", "wrap": True},
             {
-                "type": "text",
+                "type": "text", "scaling": True,
                 "text": f"健康食品許可證：{permit_number}" if permit_number else "健康食品許可證：目前未取得",
                 "size": "sm",
                 "color": "#5F6368",
                 "wrap": True,
             },
             {
-                "type": "text",
+                "type": "text", "scaling": True,
                 "text": ingredient_status_text,
                 "size": "sm",
                 "color": "#5F6368",
                 "wrap": True,
             },
         ]
-        candidate_texts.append({"type": "text", "text": f"資料來源：{source_label}", "size": "xs", "color": "#5F6368"})
+        candidate_texts.append({"type": "text", "scaling": True, "text": f"資料來源：{source_label}", "size": "xs", "color": "#5F6368"})
 
         body_contents.append(
             {
@@ -1462,7 +1713,7 @@ def _build_candidate_confirmation_ingredient_flex(report: dict) -> dict:
             # 無法精確取得同一產品（品名可能有多筆相似或重複）。
             body_contents.append(
                 {
-                    "type": "button",
+                    "type": "button", "scaling": True,
                     "style": "secondary",
                     "height": "sm",
                     "action": {
@@ -1477,7 +1728,7 @@ def _build_candidate_confirmation_ingredient_flex(report: dict) -> dict:
     body_contents.append({"type": "separator", "color": "#E0E0E0"})
     body_contents.append(
         {
-            "type": "text",
+            "type": "text", "scaling": True,
             "text": "請確認完整品名或提供包裝照片",
             "wrap": True,
             "size": "md",
@@ -1519,9 +1770,9 @@ def _build_generic_ingredient_flex(report: dict) -> dict:
             "backgroundColor": "#F1F3F4",
             "spacing": "sm",
             "contents": [
-                {"type": "text", "text": "查詢結果", "weight": "bold", "size": "md", "color": "#5F6368"},
+                {"type": "text", "scaling": True, "text": "查詢結果", "weight": "bold", "size": "md", "color": "#5F6368"},
                 {
-                    "type": "text",
+                    "type": "text", "scaling": True,
                     "text": f"{conclusion_emoji} {conclusion_text}",
                     "weight": "bold",
                     "size": "lg",
@@ -1536,8 +1787,8 @@ def _build_generic_ingredient_flex(report: dict) -> dict:
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "text": "查詢成分", "size": "xs", "color": "#5F6368"},
-                {"type": "text", "text": _limit_text(ingredient_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
+                {"type": "text", "scaling": True, "text": "查詢成分", "size": "xs", "color": "#5F6368"},
+                {"type": "text", "scaling": True, "text": _limit_text(ingredient_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
             ],
         },
     ]
@@ -1545,7 +1796,7 @@ def _build_generic_ingredient_flex(report: dict) -> dict:
     if ai_summary:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(
-            {"type": "text", "text": _limit_text(ai_summary, 260), "wrap": True, "size": "md", "color": "#3C4043"}
+            {"type": "text", "scaling": True, "text": _limit_text(ai_summary, 260), "wrap": True, "size": "md", "color": "#3C4043"}
         )
 
     body_contents.append({"type": "separator", "color": "#E0E0E0"})
@@ -1602,9 +1853,9 @@ def _build_ingredient_not_found_flex(report: dict) -> dict:
             "backgroundColor": "#F1F3F4",
             "spacing": "sm",
             "contents": [
-                {"type": "text", "text": "查詢結果", "weight": "bold", "size": "md", "color": "#5F6368"},
+                {"type": "text", "scaling": True, "text": "查詢結果", "weight": "bold", "size": "md", "color": "#5F6368"},
                 {
-                    "type": "text",
+                    "type": "text", "scaling": True,
                     "text": f"{conclusion_emoji} {conclusion_text}",
                     "weight": "bold",
                     "size": "lg",
@@ -1619,8 +1870,8 @@ def _build_ingredient_not_found_flex(report: dict) -> dict:
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "text": "您輸入的產品名稱", "size": "xs", "color": "#5F6368"},
-                {"type": "text", "text": _limit_text(product_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
+                {"type": "text", "scaling": True, "text": "您輸入的產品名稱", "size": "xs", "color": "#5F6368"},
+                {"type": "text", "scaling": True, "text": _limit_text(product_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
             ],
         },
     ]
@@ -1632,7 +1883,7 @@ def _build_ingredient_not_found_flex(report: dict) -> dict:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(
             {
-                "type": "text",
+                "type": "text", "scaling": True,
                 "text": _limit_text(user_mentioned_ingredients_note, 200),
                 "wrap": True,
                 "size": "sm",
@@ -1669,14 +1920,14 @@ def _build_ingredient_not_found_flex(report: dict) -> dict:
 
 
 def _effect_caution_section(cautions: list[dict]) -> dict:
-    contents = [{"type": "text", "text": "注意事項", "weight": "bold", "size": "md", "color": "#202124"}]
+    contents = [{"type": "text", "scaling": True, "text": "注意事項", "weight": "bold", "size": "md", "color": "#202124"}]
     for item in cautions[:3]:
         subject = _limit_text(item.get("subject", ""), 40)
         object_ = _limit_text(item.get("object", ""), 40)
         severity = item.get("severity", "unknown")
         contents.append(
             {
-                "type": "text",
+                "type": "text", "scaling": True,
                 "text": f"{subject} × {object_}（嚴重程度：{_severity_label(severity)}）",
                 "wrap": True,
                 "size": "sm",
@@ -1696,7 +1947,11 @@ def build_effect_flex(report: dict) -> dict:
     effects = report.get("effects") or []
     not_found_note = report.get("not_found_note")
     scope_note = report.get("scope_note")
-    source_note = report.get("source_note")
+    # Round B.2.9 Task I：主卡優先顯示精簡摘要（例如「3 項作用有 1 筆已標明
+    # 外部來源」），不直接把完整網址放進主卡；沒有摘要（例如查無任何真實
+    # source_url）時才 fallback 回原本的 source_note（例如保守版 EFFECT_SOURCE_NOTE
+    # 說明文字，本身也不含網址）。
+    source_note = report.get("source_note_summary") or report.get("source_note")
     supplementary_cautions = report.get("supplementary_cautions") or []
 
     found = bool(effects)
@@ -1711,10 +1966,10 @@ def build_effect_flex(report: dict) -> dict:
             "backgroundColor": "#E6F4EA" if found else "#F1F3F4",
             "spacing": "sm",
             "contents": [
-                {"type": "text", "text": "查詢結果", "weight": "bold", "size": "md", "color": "#5F6368"},
-                {"type": "text", "text": conclusion_text, "weight": "bold", "size": "lg", "wrap": True, "color": "#202124"},
+                {"type": "text", "scaling": True, "text": "查詢結果", "weight": "bold", "size": "md", "color": "#5F6368"},
+                {"type": "text", "scaling": True, "text": conclusion_text, "weight": "bold", "size": "lg", "wrap": True, "color": "#202124"},
                 {
-                    "type": "text",
+                    "type": "text", "scaling": True,
                     "text": f"查詢成分：{query_ingredient or matched_ingredient_name or '未提供'}",
                     "wrap": True,
                     "size": "sm",
@@ -1833,31 +2088,31 @@ def build_ingredient_flex(report: dict) -> dict:
                 "cornerRadius": "8px",
                 "backgroundColor": "#FFF4E5",
                 "contents": [
-                    {"type": "text", "text": _limit_text(database_incomplete_note, 100), "wrap": True, "size": "md", "weight": "bold", "color": "#8A5A00"},
+                    {"type": "text", "scaling": True, "text": _limit_text(database_incomplete_note, 100), "wrap": True, "size": "md", "weight": "bold", "color": "#8A5A00"},
                 ],
             }
         )
     product_box_contents = [
-        {"type": "text", "text": product_label, "size": "xs", "color": "#5F6368"},
-        {"type": "text", "text": _limit_text(product_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
+        {"type": "text", "scaling": True, "text": product_label, "size": "xs", "color": "#5F6368"},
+        {"type": "text", "scaling": True, "text": _limit_text(product_name, 60), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
     ]
     # 規則一：brand_name 有可信值才顯示「品牌」；applicant_name 有值才顯示
     # 「申請商」；若只有申請商，僅顯示申請商，不得因為公司名稱存在就推論
     # 品牌，也不得同一個值同時冒充品牌又冒充申請商。
     if brand_name:
         product_box_contents.append(
-            {"type": "text", "text": f"品牌：{_limit_text(brand_name, 60)}", "size": "sm", "color": "#5F6368", "wrap": True}
+            {"type": "text", "scaling": True, "text": f"品牌：{_limit_text(brand_name, 60)}", "size": "sm", "color": "#5F6368", "wrap": True}
         )
     if applicant_name:
         product_box_contents.append(
-            {"type": "text", "text": f"申請商：{_limit_text(applicant_name, 60)}", "size": "sm", "color": "#5F6368", "wrap": True}
+            {"type": "text", "scaling": True, "text": f"申請商：{_limit_text(applicant_name, 60)}", "size": "sm", "color": "#5F6368", "wrap": True}
         )
     if is_verified_match:
         # 健康食品許可證字號：只有精確查到的產品才顯示，且只接受
         # 「衛部健食字……號」／「衛署健食字……號」格式，避免把一般登錄號、
         # 資料表流水號冒充成健康食品許可證。
         permit_text = f"健康食品許可證：{health_food_permit_number}" if health_food_permit_number else "健康食品許可證：未查到"
-        product_box_contents.append({"type": "text", "text": permit_text, "size": "sm", "color": "#5F6368", "wrap": True})
+        product_box_contents.append({"type": "text", "scaling": True, "text": permit_text, "size": "sm", "color": "#5F6368", "wrap": True})
     body_contents.append({"type": "box", "layout": "vertical", "spacing": "xs", "contents": product_box_contents})
 
     if usage:
@@ -1870,8 +2125,8 @@ def build_ingredient_flex(report: dict) -> dict:
                 "backgroundColor": "#E6F4EA",
                 "spacing": "xs",
                 "contents": [
-                    {"type": "text", "text": "使用方式", "size": "xs", "color": "#5F6368"},
-                    {"type": "text", "text": _limit_text(usage, 160), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
+                    {"type": "text", "scaling": True, "text": "使用方式", "size": "xs", "color": "#5F6368"},
+                    {"type": "text", "scaling": True, "text": _limit_text(usage, 160), "size": "lg", "weight": "bold", "color": "#202124", "wrap": True},
                 ],
             }
         )
@@ -1906,12 +2161,12 @@ def build_ingredient_flex(report: dict) -> dict:
         # （elder_friendly_description），不得由 LLM 即時產生或擴寫。
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         component_section_contents = [
-            {"type": "text", "text": "官方可確認的保健功效相關成分", "weight": "bold", "size": "md", "color": "#202124"}
+            {"type": "text", "scaling": True, "text": "官方可確認的保健功效相關成分", "weight": "bold", "size": "md", "color": "#202124"}
         ]
         for item in official_component_items:
             component_section_contents.append(
                 {
-                    "type": "text",
+                    "type": "text", "scaling": True,
                     "text": item.get("display_name") or item.get("code") or "",
                     "wrap": True,
                     "size": "lg",
@@ -1922,13 +2177,13 @@ def build_ingredient_flex(report: dict) -> dict:
             display_amount = item.get("display_amount")
             if display_amount:
                 component_section_contents.append(
-                    {"type": "text", "text": f"含量：{display_amount}", "wrap": True, "size": "sm", "color": "#3C4043"}
+                    {"type": "text", "scaling": True, "text": f"含量：{display_amount}", "wrap": True, "size": "sm", "color": "#3C4043"}
                 )
             elder_friendly_description = item.get("elder_friendly_description")
             if elder_friendly_description:
                 component_section_contents.append(
                     {
-                        "type": "text",
+                        "type": "text", "scaling": True,
                         "text": f"簡單說明：{elder_friendly_description}",
                         "wrap": True,
                         "size": "sm",
@@ -1942,7 +2197,7 @@ def build_ingredient_flex(report: dict) -> dict:
         # 驗證，不可以混進成分區塊裡，改用獨立、明確標示未經確認的提示。
         body_contents.append(
             {
-                "type": "text",
+                "type": "text", "scaling": True,
                 "text": _limit_text(user_mentioned_ingredients_note, 200),
                 "wrap": True,
                 "size": "xs",
@@ -1990,7 +2245,7 @@ def build_ingredient_flex(report: dict) -> dict:
         )
         body_contents.append(
             {
-                "type": "text",
+                "type": "text", "scaling": True,
                 "text": "以上為成分一般資訊，不代表本產品已獲官方核准具有該功效。",
                 "wrap": True,
                 "size": "xs",
@@ -2011,7 +2266,7 @@ def build_ingredient_flex(report: dict) -> dict:
         # 技術說明，優先提示（拍攝包裝背面）已經在「呷安心建議」顯示過。
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(
-            {"type": "text", "text": _limit_text(report.get("note", ""), 420), "wrap": True, "size": "xs", "color": "#5F6368"}
+            {"type": "text", "scaling": True, "text": _limit_text(report.get("note", ""), 420), "wrap": True, "size": "xs", "color": "#5F6368"}
         )
 
     # 狀態 D（not_found）用專屬的副標題，不可以沿用「AI 成分與功效摘要」這種
@@ -2060,7 +2315,7 @@ def build_interaction_flex(report: dict) -> dict:
             "backgroundColor": background_color,
             "contents": [
                 {
-                    "type": "text",
+                    "type": "text", "scaling": True,
                     "text": f"{conclusion_emoji} {conclusion_text}",
                     "weight": "bold",
                     "size": "lg",
@@ -2078,15 +2333,15 @@ def build_interaction_flex(report: dict) -> dict:
         description = _limit_text(str(top.get("symptoms") or top.get("description") or "").strip(), 80)
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(
-            {"type": "text", "text": f"{subject} × {object_}", "wrap": True, "size": "lg", "weight": "bold", "color": accent_color}
+            {"type": "text", "scaling": True, "text": f"{subject} × {object_}", "wrap": True, "size": "lg", "weight": "bold", "color": accent_color}
         )
         if description:
             body_contents.append(
-                {"type": "text", "text": f"需要留意：{description}", "wrap": True, "size": "md", "color": "#3C4043"}
+                {"type": "text", "scaling": True, "text": f"需要留意：{description}", "wrap": True, "size": "md", "color": "#3C4043"}
             )
     else:
         message = _build_knowledge_message(knowledge_status) or {
-            "type": "text",
+            "type": "text", "scaling": True,
             "text": "目前沒有找到已知的交互作用資料。這不代表絕對安全，如有疑慮請諮詢藥師。",
             "wrap": True,
             "size": "sm",
@@ -2103,8 +2358,8 @@ def build_interaction_flex(report: dict) -> dict:
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "text": "建議", "weight": "bold", "size": "sm", "color": "#188038"},
-                {"type": "text", "text": _limit_text(recommendation, 150), "wrap": True, "size": "md", "color": "#3C4043"},
+                {"type": "text", "scaling": True, "text": "建議", "weight": "bold", "size": "sm", "color": "#188038"},
+                {"type": "text", "scaling": True, "text": _limit_text(recommendation, 150), "wrap": True, "size": "md", "color": "#3C4043"},
             ],
         }
     )
@@ -2156,11 +2411,11 @@ def build_interaction_detail_flex(view: dict) -> dict:
     if overflow_count:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(
-            {"type": "text", "text": f"另有 {overflow_count} 項內容已分析，此處僅列出較重要項目。", "wrap": True, "size": "xs", "color": "#5F6368"}
+            {"type": "text", "scaling": True, "text": f"另有 {overflow_count} 項內容已分析，此處僅列出較重要項目。", "wrap": True, "size": "xs", "color": "#5F6368"}
         )
     if disclaimer:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
-        body_contents.append({"type": "text", "text": _limit_text(disclaimer, 220), "wrap": True, "size": "xs", "color": "#5F6368"})
+        body_contents.append({"type": "text", "scaling": True, "text": _limit_text(disclaimer, 220), "wrap": True, "size": "xs", "color": "#5F6368"})
     body_contents.append({"type": "separator", "color": "#E0E0E0"})
     body_contents.append(
         {
@@ -2168,8 +2423,8 @@ def build_interaction_detail_flex(view: dict) -> dict:
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "text": "資料來源", "size": "xs", "color": "#5F6368"},
-                {"type": "text", "text": "、".join(sources), "wrap": True, "size": "xs", "color": "#5F6368"},
+                {"type": "text", "scaling": True, "text": "資料來源", "size": "xs", "color": "#5F6368"},
+                {"type": "text", "scaling": True, "text": "、".join(sources), "wrap": True, "size": "xs", "color": "#5F6368"},
             ],
         }
     )
@@ -2211,7 +2466,7 @@ def build_category_recommendation_flex(report: dict) -> dict:
             "backgroundColor": "#FFF4E5",
             "contents": [
                 {
-                    "type": "text",
+                    "type": "text", "scaling": True,
                     "text": _limit_text(professional_reminder, 260),
                     "wrap": True,
                     "size": "md",
@@ -2243,7 +2498,7 @@ def _postback_button(label: str, data: str, style: str = "secondary", display_te
     分開，避免混淆兩種不同的 postback data 格式。
     """
     return {
-        "type": "button",
+        "type": "button", "scaling": True,
         "style": style,
         "height": "sm",
         "action": {
@@ -2315,9 +2570,9 @@ def _product_verification_buttons(analysis_id: str | None) -> list[dict] | None:
 
 def build_speech_candidate_confirmation_flex(heard_name: str, candidate_name: str, token: str) -> dict:
     body_contents = [
-        {"type": "text", "text": "語音辨識可能有誤", "weight": "bold", "size": "lg", "color": "#202124", "wrap": True},
+        {"type": "text", "scaling": True, "text": "語音辨識可能有誤", "weight": "bold", "size": "lg", "color": "#202124", "wrap": True},
         {
-            "type": "text",
+            "type": "text", "scaling": True,
             "text": f"我聽到的產品名稱可能有誤，您是想查「{candidate_name}」嗎？",
             "wrap": True,
             "size": "md",
@@ -2325,7 +2580,7 @@ def build_speech_candidate_confirmation_flex(heard_name: str, candidate_name: st
             "margin": "md",
         },
         {
-            "type": "text",
+            "type": "text", "scaling": True,
             "text": f"（本次語音辨識結果：「{heard_name}」）",
             "wrap": True,
             "size": "xs",
@@ -2356,6 +2611,530 @@ def build_speech_candidate_confirmation_flex(heard_name: str, candidate_name: st
     )
 
 
+# ---------------------------------------------------------------------------
+# Professor Release Round B：Pending Multimodal Bundle 收圖確認卡
+# ---------------------------------------------------------------------------
+
+
+def _multimodal_bundle_buttons(bundle_id: str) -> list[dict]:
+    """Task 9／10：「開始分析」／「取消重來」，postback data 只包含
+    action＋不透光的 bundle_id，不夾帶 OCR／品牌／產品／成分等任何實際
+    分析內容。"""
+    return [
+        _postback_button(
+            "開始分析",
+            f"action=start_multimodal_analysis&bundle_id={bundle_id}",
+            style="primary",
+        ),
+        _postback_button(
+            "取消重來",
+            f"action=cancel_multimodal_bundle&bundle_id={bundle_id}",
+            style="secondary",
+        ),
+    ]
+
+
+def build_multimodal_image_receipt_flex(item_count: int, bundle_id: str) -> dict:
+    """Round B.1 Task 2：第 1 張照片專用的收圖確認卡——只說「已收到」，
+    不得出現「正在分析」「AI 正在查詢資料庫」這類暗示正式分析已經開始的
+    字眼（使用者這時候可能還要繼續傳背面／成分表照片）。第 2～5 張改用
+    build_multimodal_image_receipt_text()（Task 3：簡短文字 receipt，不用
+    每張都跳一張大 Flex），這裡只保留 item_count<=1 的完整卡片版本。
+    """
+    headline = "📷 已收到第 1 張照片。"
+    subtext = "如果還有產品背面、成分表或其他角度，可以繼續傳給我。資料傳完後，再按「開始分析」。"
+
+    body_contents = [
+        {"type": "text", "scaling": True, "text": headline, "weight": "bold", "size": "lg", "wrap": True, "color": "#202124"},
+        {"type": "text", "scaling": True, "text": subtext, "wrap": True, "size": "md", "color": "#3C4043", "margin": "md"},
+    ]
+
+    return _build_bubble(
+        header_title="多張圖片整理中",
+        header_subtitle=f"目前共 {item_count} 張照片",
+        header_color="#1A73E8",
+        body_contents=body_contents,
+        footer_buttons=_multimodal_bundle_buttons(bundle_id),
+    )
+
+
+def build_multimodal_image_receipt_text(item_count: int) -> str:
+    """Round B.1 Task 3：第 2～5 張照片的簡短文字 receipt，不再重複跳出
+    大型 Flex，也不得出現「AI 正在辨識並查詢資料庫」這類分析中字眼——
+    這個階段仍然是 collecting，不是正式分析。開始分析／取消重來按鈕沿用
+    第 1 張照片那張 Flex（LINE 舊訊息的 postback 按鈕本來就仍可點擊）。
+    """
+    return f"📷 已收到第 {item_count} 張照片，目前共 {item_count} 張。還可以繼續傳照片或補充問題，資料傳完後請按「開始分析」。"
+
+
+def build_multimodal_question_recorded_text(question_text: str) -> str:
+    """Round B.2.4 Task 14：Message Economy——收集階段記下問題時改回覆純
+    文字，不再附一份「開始分析／取消重來」Flex（第 1 張收圖 Flex 已經有
+    這兩顆按鈕）。取代 build_multimodal_question_recorded_flex()（仍保留
+    供其他既有呼叫端／測試相容使用）。
+    """
+    return f"✅ 已記下問題：『{_limit_text(question_text, 60)}』"
+
+
+def build_multimodal_question_recorded_flex(question_text: str, image_count: int, bundle_id: str) -> dict:
+    """Round B.1 Task 4：使用者在 collecting 階段輸入明確查詢意圖的文字／
+    語音問題時，只記下問題，不自動 finalize——這是本輪對 Round B 舊行為
+    最重要的變更（見 Section 0 問題 A／main.py set_question() 呼叫端）。
+    """
+    headline = f"✅ 已記下您的問題：『{_limit_text(question_text, 60)}』"
+    subtext = f"目前已收到 {image_count} 張照片。如果資料都傳完了，請按「開始分析」。"
+
+    body_contents = [
+        {"type": "text", "scaling": True, "text": headline, "weight": "bold", "size": "lg", "wrap": True, "color": "#202124"},
+        {"type": "text", "scaling": True, "text": subtext, "wrap": True, "size": "md", "color": "#3C4043", "margin": "md"},
+    ]
+
+    return _build_bubble(
+        header_title="已記下您的問題",
+        header_subtitle=f"目前共 {image_count} 張照片",
+        header_color="#1A73E8",
+        body_contents=body_contents,
+        footer_buttons=_multimodal_bundle_buttons(bundle_id),
+    )
+
+
+def build_multimodal_start_analysis_wait_text(image_count: int, has_question: bool) -> str:
+    """Round B.1 Task 5：使用者按下「開始分析」後、正式進入 analyzing 前的
+    唯一一則等待訊息，不得每張圖片各送一次（那是 collecting 階段的既有
+    receipt，已經送過），措辭要清楚說明「現在才是正式分析」。
+    """
+    with_question = "與問題" if has_question else ""
+    return (
+        f"呷安心小助手正在整合您提供的 {image_count} 張照片{with_question}，請稍候…\n"
+        "AI 正在整理產品資訊並查詢相關資料，預計需要 5~10 秒。"
+    )
+
+
+def build_multimodal_still_processing_text(processing_count: int) -> str:
+    """Round B.2.1 Task 2：使用者按「開始分析」時，如果還有圖片正在背景
+    OCR／語意萃取、尚未整理完成，不得少算這張圖片就直接 finalize——但也
+    不要求使用者自己記得「稍後重新按一次」，改為告知系統會在整理完成後
+    自動開始分析（見 pending_multimodal_bundle.request_start_analysis()／
+    check_and_consume_auto_start()）。"""
+    return f"還有 {processing_count} 張照片正在整理。\n\n整理完成後我會自動開始分析，不用再按一次。"
+
+
+def build_multimodal_ready_text(ready_count: int, failed_count: int) -> str:
+    """Round B.2.4 Task 13：Message Economy——使用者還沒按過「開始分析」，
+    但照片都整理完成時的通知，改回覆純文字，不再附一次「開始分析／取消
+    重來」Flex（第 1 張收圖 Flex 已經有這兩顆按鈕，不需要每次整理完成都
+    重複附一份）。取代 build_multimodal_ready_flex()（仍保留供其他既有
+    呼叫端／測試相容使用，本輪只是不再是預設呼叫路徑）。
+    """
+    text = f"✅ {ready_count} 張照片已整理完成，可以按上方「開始分析」。"
+    if failed_count > 0:
+        text += "\n" + build_multimodal_partial_failure_notice(failed_count, ready_count)
+    return text
+
+
+def build_multimodal_ready_flex(ready_count: int, failed_count: int, bundle_id: str) -> dict:
+    """Round B.2.1 Task 4：所有圖片都整理完成、使用者還沒按過「開始分析」
+    時的「已整理完成」通知，只送一次（見
+    pending_multimodal_bundle.check_and_consume_ready_notification()）。
+    有整理失敗的照片時一併誠實告知，不 silent drop（Task 5）。
+    """
+    headline = f"✅ 已整理完成，目前共有 {ready_count} 張照片。"
+    body_contents = [
+        {"type": "text", "scaling": True, "text": headline, "weight": "bold", "size": "lg", "wrap": True, "color": "#202124"},
+        {
+            "type": "text", "scaling": True,
+            "text": "如果照片都傳完了，可以開始分析。",
+            "wrap": True,
+            "size": "md",
+            "color": "#3C4043",
+            "margin": "md",
+        },
+    ]
+    if failed_count > 0:
+        body_contents.append(
+            {
+                "type": "text", "scaling": True,
+                "text": build_multimodal_partial_failure_notice(failed_count, ready_count),
+                "wrap": True,
+                "size": "sm",
+                "color": "#8A5A00",
+                "margin": "md",
+            }
+        )
+    return _build_bubble(
+        header_title="多張圖片整理中",
+        header_subtitle="已整理完成",
+        header_color="#1A73E8",
+        body_contents=body_contents,
+        footer_buttons=_multimodal_bundle_buttons(bundle_id),
+    )
+
+
+def build_multimodal_partial_failure_notice(failed_count: int, ready_count: int) -> str:
+    """Round B.2 Task 4：有圖片整理失敗時明確告知，不得 silent drop——
+    使用者才知道「為什麼最後只分析了比我傳的張數少的照片」，而不是誤以為
+    系統遺漏了他傳的某張照片。"""
+    return f"其中 {failed_count} 張照片整理失敗，目前可使用其餘 {ready_count} 張。"
+
+
+def build_multimodal_all_images_failed_text() -> str:
+    """Round B.2 Task 4：所有照片都整理失敗時，不能假裝可以繼續分析。"""
+    return "很抱歉，這次傳送的照片都無法順利整理，請重新傳送清楚的照片再試一次。"
+
+
+def build_multimodal_auto_start_all_failed_text() -> str:
+    """Round B.2.1 Task 5：使用者已經按過「開始分析」、承諾整理完成後會
+    自動開始，但最後全部照片都整理失敗，沒有東西可以自動分析——必須明確
+    告知，不能讓「自動開始」的承諾悄悄落空。"""
+    return "很抱歉，這次傳送的照片都無法順利整理，沒有辦法自動開始分析。請重新傳送清楚的照片，或按「取消重來」。"
+
+
+def build_multimodal_max_images_flex(bundle_id: str) -> dict:
+    """Task 5：第 6 張（含）以上照片時的提示，不 crash、不覆蓋前 5 張。"""
+    body_contents = [
+        {
+            "type": "text", "scaling": True,
+            "text": "目前一次最多整理 5 張照片，我會先使用前 5 張進行分析。",
+            "weight": "bold",
+            "size": "lg",
+            "wrap": True,
+            "color": "#202124",
+        },
+    ]
+    return _build_bubble(
+        header_title="多張圖片整理中",
+        header_subtitle="已達單次上限",
+        header_color="#F29900",
+        body_contents=body_contents,
+        footer_buttons=_multimodal_bundle_buttons(bundle_id),
+    )
+
+
+def build_multimodal_identity_conflict_notice(candidates: list[str]) -> str:
+    """Task 14：品牌／產品名稱在不同照片間不一致時的誠實提示文字（不得
+    silently 選其中一個）。"""
+    lines = ["不同照片辨識到的品牌或產品名稱略有差異："]
+    for name in candidates[:5]:
+        lines.append(f"• {name}")
+    lines.append("建議確認包裝上的完整品牌或廠商名稱。")
+    return "\n".join(lines)
+
+
+def build_multimodal_identity_conflict_flex(candidates: list[str], clarification_id: str | None = None) -> dict:
+    """Task 14／22／Round B.2 Task 19：多張圖片辨識到不一致的品牌／產品
+    名稱時的卡片。不假裝精確查到某一個品牌／產品（Product Verification
+    一律 confirmation_required）。
+
+    Round B.2 Task 19／20：真實 LINE E2E 發現，這張卡片舊版還提供「查看
+    成分風險」按鈕，但那個按鈕背後的 Analysis Context 是用
+    resolve_ingredient_evidence() 從「整個 pipeline_result」取得成分證據
+    ——當 identity_conflicts=True 時，這其實是把兩個不同產品（例如魚油
+    產品與 UCC 咖啡）的成分全部混在一起，變成「這杯咖啡的豆子跟這瓶魚油
+    的 Omega-3」被當成同一個產品的成分風險分析，完全沒有意義且會誤導
+    使用者。這裡不再提供任何會把跨產品成分混成單一分析的按鈕——per-image
+    的成分證據仍然保留在 multimodal_bundle_stage.source_items（供除錯／
+    未來延伸使用），只是不在這裡包成一個假裝是「單一產品」的成分風險卡。
+
+    Round B.2.2 Task 11：真實案例發現，multi-signal equivalence 仍然沒辦法
+    涵蓋所有情況（例如兩張照片辨識文字差異太大），這時候與其武斷地說
+    「請分開分析」，不如直接問使用者——「這些照片可能是同一產品嗎？」，
+    附上 [是，同一產品]／[不是，分開處理] 按鈕；使用者明確確認後才會
+    重新 merge（見 main.py confirm_same_multimodal_product 的完整說明），
+    系統本身仍不自行判定，只有 clarification_id 存在（main.py 真的建立了
+    對應的 PENDING_CLARIFICATIONS 紀錄）才會顯示這兩顆按鈕。
+    """
+    body_contents: list[dict] = [
+        {"type": "text", "scaling": True, "text": "不同照片辨識到的品牌或產品名稱略有差異", "weight": "bold", "size": "lg", "wrap": True, "color": "#F29900"},
+        {"type": "separator", "color": "#E0E0E0"},
+        _section("辨識到的候選名稱", candidates[:5] or ["本次未能辨識出明確名稱"], "#F29900"),
+        {"type": "separator", "color": "#E0E0E0"},
+        {
+            "type": "text", "scaling": True,
+            "text": "這些照片可能是同一產品嗎？",
+            "wrap": True,
+            "weight": "bold",
+            "size": "md",
+            "color": "#3C4043",
+        },
+        {
+            "type": "text", "scaling": True,
+            "text": "如果不是，請一次只上傳同一產品的照片，我才能正確分析成分與風險。",
+            "wrap": True,
+            "size": "sm",
+            "color": "#5F6368",
+        },
+    ]
+    footer_buttons = None
+    if clarification_id:
+        footer_buttons = [
+            _postback_button(
+                "是，同一產品",
+                f"action=confirm_same_multimodal_product&clarification_id={clarification_id}",
+                style="primary",
+            ),
+            _postback_button(
+                "不是，分開處理",
+                f"action=reject_same_multimodal_product&clarification_id={clarification_id}",
+                style="secondary",
+            ),
+        ]
+    return _build_bubble(
+        header_title="品牌／產品名稱不一致",
+        header_subtitle="需要您確認",
+        header_color="#F29900",
+        body_contents=body_contents,
+        footer_buttons=footer_buttons,
+    )
+
+
+def build_clarification_ask_again_flex(clarification_id: str) -> dict:
+    """Round B.2.2 Task 13：使用者的回覆不在「一樣／是／對」或「不是／不
+    一樣」的高信心清單裡（例如「嗯」「不知道」）時，重新問一次，附上
+    明確按鈕，不要求使用者自己再想一次該怎麼打字。"""
+    body_contents = [
+        {
+            "type": "text", "scaling": True,
+            "text": "您是要確認這些照片是同一個產品嗎？",
+            "wrap": True,
+            "weight": "bold",
+            "size": "md",
+            "color": "#202124",
+        },
+    ]
+    footer_buttons = [
+        _postback_button(
+            "是，同一產品",
+            f"action=confirm_same_multimodal_product&clarification_id={clarification_id}",
+            style="primary",
+        ),
+        _postback_button(
+            "不是，分開處理",
+            f"action=reject_same_multimodal_product&clarification_id={clarification_id}",
+            style="secondary",
+        ),
+    ]
+    return _build_bubble(
+        header_title="需要您確認",
+        header_subtitle="是否為同一產品",
+        header_color="#7189A6",
+        body_contents=body_contents,
+        footer_buttons=footer_buttons,
+    )
+
+
+def build_compact_insufficient_flex(bundle_id: str) -> dict:
+    """Round B.2.4 Task 8：真正證據不足（processing_not_ready 已經在
+    readiness barrier 排除，這裡只會在全部照片都處理完成、但確實沒有
+    product identity／meaningful ingredients／claims／warnings／usage 時
+    才會被呼叫）的專用精簡卡片——取代 generate_demo_report()／
+    build_risk_report_flex() 在 unknown state 仍會產生的超長內容（AI 分析
+    摘要／本次重點／呷安心建議／詳細產品資訊／法規提醒／資料來源...等），
+    也避免 _build_summary_intro() 的固定「已成功辨識您上傳的產品！」
+    greeting 與「資訊不足」矛盾並存（見 Task 9）。整張卡不產生任何風險
+    判斷內容、不暴露 Supabase／Neo4j 等技術名稱（見 Task 11）。
+    """
+    body_contents = [
+        {"type": "text", "scaling": True, "text": "資料還不夠完整", "weight": "bold", "size": "lg", "wrap": True, "color": "#5F6368"},
+        {"type": "separator", "color": "#E0E0E0"},
+        {
+            "type": "text", "scaling": True,
+            "text": "我目前還沒讀到足夠的產品名稱或成分資訊，所以先不做風險判斷。",
+            "wrap": True,
+            "size": "sm",
+            "color": "#3C4043",
+        },
+        {
+            "type": "text", "scaling": True,
+            "text": "建議補拍：\n• 產品正面\n• 成分／注意事項標示",
+            "wrap": True,
+            "size": "sm",
+            "color": "#5F6368",
+            "margin": "md",
+        },
+    ]
+    footer_buttons = [
+        _postback_button(
+            "繼續補照片",
+            f"action=multimodal_insufficient_retry&bundle_id={bundle_id}",
+            style="primary",
+        ),
+        _postback_button(
+            "取消重來",
+            f"action=cancel_multimodal_bundle&bundle_id={bundle_id}",
+            style="secondary",
+        ),
+    ]
+    return _build_bubble(
+        header_title="資料還不夠完整",
+        header_subtitle="尚無法判斷風險",
+        header_color="#5F6368",
+        body_contents=body_contents,
+        footer_buttons=footer_buttons,
+    )
+
+
+def build_general_supplement_need_flex() -> dict:
+    """Round B.2.8 Task A：「我平常有吃魚，還需要另外吃魚油嗎？」這類一般
+    保健諮詢問題的精簡回答——不套用完整的 generate_demo_report()／
+    build_risk_report_flex()（AI 分析摘要／本次重點／呷安心建議／詳細
+    產品資訊／法規提醒／資料來源…），這裡沒有具體產品、也沒有指南等級
+    的攝取量證據，只誠實說明「還不足以判斷」，並邀請使用者提供更多資訊，
+    不替使用者下醫療或營養處方、不 invent 建議攝取量。整張卡不建立
+    Analysis Context、不附延伸查詢按鈕（沒有產品可供延伸查詢）。
+    """
+    body_contents = [
+        {"type": "text", "scaling": True, "text": "是否需要補充？", "weight": "bold", "size": "lg", "wrap": True, "color": "#202124"},
+        {"type": "separator", "color": "#E0E0E0"},
+        {
+            "type": "text", "scaling": True,
+            "text": "不一定。光知道平常有攝取某類食物，還不足以判斷是否需要另外補充保健品。",
+            "wrap": True,
+            "size": "md",
+            "color": "#3C4043",
+        },
+        {
+            "type": "text", "scaling": True,
+            "text": "是否需要額外補充，還要看平常飲食頻率、攝取量與個人健康／用藥情況，建議先諮詢醫師或營養師。",
+            "wrap": True,
+            "size": "sm",
+            "color": "#5F6368",
+            "margin": "md",
+        },
+        {
+            "type": "text", "scaling": True,
+            "text": "如果您願意，可以告訴我平常大概多久吃一次，我可以再協助您進一步了解。",
+            "wrap": True,
+            "size": "sm",
+            "color": "#5F6368",
+            "margin": "md",
+        },
+    ]
+    return _build_bubble(
+        header_title="是否需要補充？",
+        header_subtitle="一般保健諮詢",
+        header_color="#1A73E8",
+        body_contents=body_contents,
+    )
+
+
+def build_usage_first_flex(
+    usage_text: str | None,
+    usage_conflict: bool,
+    analysis_id: str | None,
+    usage_secondary_note: str | None = None,
+) -> dict:
+    """Round B.2.5 Task 2／7、Round B.2.6：Question-First Final Response——
+    使用者在 collecting 階段已經明確問過「這個怎麼吃」（question_intent==
+    usage_query），開始分析後的 primary response 必須直接回答這個問題，
+    不是先丟一張完整 Product Verification 卡（AI 分析摘要／本次重點／
+    詳細產品資訊…）再讓使用者自己在裡面找食用方式。
+
+    usage_text 直接沿用 multimodal_merge._merge_usage_evidence() 已經依
+    evidence_kind 篩選過的 Primary 文字（正式標示／明確包裝劑量／補充
+    用法說明，已排除行銷／加量式次要敘述，不在這裡做任何改寫／推算
+    劑量）；usage_conflict=True 時，代表 Primary 層級跨照片辨識到的劑量
+    彼此明確衝突，改顯示誠實的「請以實體包裝標示為準」，不 silently 選
+    一個。usage_secondary_note（Round B.2.6）：包裝其他區域（例如「加強
+    保養」的行銷式敘述）帶有跟 Primary 不同劑量結構時的誠實提醒，不是
+    系統的建議，只是告知使用者包裝上還有其他描述，若要增加攝取量請自行
+    確認或詢問專業人員。延伸查詢按鈕沿用既有 _product_verification_buttons()
+    （查看成分風險／查看完整標示／查看資料來源），不建立平行的按鈕組。
+    """
+    if usage_conflict:
+        headline = "⚪ 不同照片辨識到的食用方式略有差異"
+        body_text = "請以實體包裝標示為準，或補拍更清楚的用法／食用方法標示。"
+        accent_color = "#5F6368"
+    elif usage_text:
+        headline = "🟢 食用方式"
+        body_text = usage_text
+        accent_color = "#188038"
+    else:
+        headline = "⚪ 尚未辨識到明確的食用方式"
+        body_text = "目前辨識到的包裝內容沒有清楚的食用方式，建議補拍用法／食用方法標示區域。"
+        accent_color = "#5F6368"
+
+    body_contents = [
+        {"type": "text", "scaling": True, "text": headline, "weight": "bold", "size": "lg", "wrap": True, "color": accent_color},
+        {"type": "separator", "color": "#E0E0E0"},
+        {"type": "text", "scaling": True, "text": _limit_text(body_text, 300), "wrap": True, "size": "md", "color": "#3C4043"},
+    ]
+    if usage_secondary_note:
+        body_contents.append(
+            {
+                "type": "text", "scaling": True,
+                "text": _limit_text(usage_secondary_note, 150),
+                "wrap": True,
+                "size": "xs",
+                "color": "#8A5A00",
+                "margin": "md",
+            }
+        )
+    body_contents.append(
+        {
+            "type": "text", "scaling": True,
+            "text": "請以實際產品包裝標示為準，如有疑慮請洽詢醫師或藥師。",
+            "wrap": True,
+            "size": "xs",
+            "color": "#5F6368",
+            "margin": "md",
+        }
+    )
+    return _build_bubble(
+        header_title="食用方式",
+        header_subtitle="回答您的問題",
+        header_color="#1A73E8",
+        body_contents=body_contents,
+        footer_buttons=_product_verification_buttons(analysis_id),
+    )
+
+
+def build_multimodal_hard_conflict_flex(source_summaries: list[str], bundle_id: str) -> dict:
+    """Round B.2.3 Task 6：Hard Conflict 專用卡——與 soft conflict（見
+    build_multimodal_identity_conflict_flex()）的關鍵差異是**不提供**
+    「是，同一產品」這個選項。Hard conflict 代表已經有強證據顯示這是
+    兩個不同的產品（不同官方字號／品牌與產品核心同時明確不同／完全沒有
+    成分重疊，見 multimodal_merge._classify_identity_conflict_level()），
+    不是單純的 OCR／措辭差異，讓使用者一句「一樣」就強制合併，會把兩個
+    不相關產品（例如配方時代魚油 vs SINSTON-GPH 山楂萃取物）的成分混成
+    一份假的單一產品分析，非常危險。這裡只能重新上傳同一產品的照片，或
+    取消重來——兩顆按鈕都指向同一個 cancel_multimodal_bundle action，
+    postback data 只帶 action＋不透光的 bundle_id，不夾帶任何實際辨識
+    內容（沿用既有 _multimodal_bundle_buttons() 同一慣例）。
+    """
+    body_contents: list[dict] = [
+        {"type": "text", "scaling": True, "text": "照片看起來是不同產品", "weight": "bold", "size": "lg", "wrap": True, "color": "#D93025"},
+        {"type": "separator", "color": "#E0E0E0"},
+        {
+            "type": "text", "scaling": True,
+            "text": "目前辨識到的產品名稱與成分差異很大。為避免把不同產品的資料混在一起，我不會直接合併分析。",
+            "wrap": True,
+            "size": "sm",
+            "color": "#5F6368",
+        },
+        {"type": "separator", "color": "#E0E0E0"},
+        _section("本次辨識", source_summaries[:5] or ["本次未能辨識出明確名稱"], "#D93025"),
+    ]
+    footer_buttons = [
+        _postback_button(
+            "重新上傳同一產品",
+            f"action=cancel_multimodal_bundle&bundle_id={bundle_id}",
+            style="primary",
+        ),
+        _postback_button(
+            "取消重來",
+            f"action=cancel_multimodal_bundle&bundle_id={bundle_id}",
+            style="secondary",
+        ),
+    ]
+    return _build_bubble(
+        header_title="照片看起來是不同產品",
+        header_subtitle="無法合併分析",
+        header_color="#D93025",
+        body_contents=body_contents,
+        footer_buttons=footer_buttons,
+    )
+
+
 def _build_bubble(
     header_title: str,
     header_subtitle: str,
@@ -2366,7 +3145,7 @@ def _build_bubble(
     footer_contents: list[dict] = list(footer_buttons or [])
     footer_contents.append(
         {
-            "type": "text",
+            "type": "text", "scaling": True,
             "text": "僅供參考，非醫療建議，重要決策請諮詢專業人士。",
             "wrap": True,
             "size": "xs",
@@ -2384,8 +3163,8 @@ def _build_bubble(
             "spacing": "sm",
             "backgroundColor": header_color,
             "contents": [
-                {"type": "text", "text": header_title, "weight": "bold", "size": "lg", "color": "#FFFFFF"},
-                {"type": "text", "text": header_subtitle, "size": "xs", "color": "#FFFFFF"},
+                {"type": "text", "scaling": True, "text": header_title, "weight": "bold", "size": "lg", "color": "#FFFFFF"},
+                {"type": "text", "scaling": True, "text": header_subtitle, "size": "xs", "color": "#FFFFFF"},
             ],
         },
         "body": {
@@ -2421,7 +3200,7 @@ def _build_bubble(
 
 def _profile_postback_button(label: str, action: str, style: str = "primary", display_text: str | None = None) -> dict:
     return {
-        "type": "button",
+        "type": "button", "scaling": True,
         "style": style,
         "height": "sm",
         "action": {
@@ -2439,7 +3218,7 @@ def build_onboarding_intro_flex() -> dict:
     """
     body_contents = [
         {
-            "type": "text",
+            "type": "text", "scaling": True,
             "text": (
                 "您可以自願填寫目前使用的保健品、過敏成分與健康注意事項。\n"
                 "之後查詢產品時，系統會優先顯示與您較相關的提醒。\n"
@@ -2472,7 +3251,7 @@ _ONBOARDING_STEP_LABELS = {
 def build_onboarding_confirmation_flex(draft_profile: dict) -> dict:
     """五步驟填寫完成後的確認畫面：逐項列出剛剛填寫的內容，供使用者確認。"""
     body_contents = [
-        {"type": "text", "text": "【個人化安全設定確認】", "weight": "bold", "size": "md", "color": "#202124"},
+        {"type": "text", "scaling": True, "text": "【個人化安全設定確認】", "weight": "bold", "size": "md", "color": "#202124"},
     ]
     for step, label in _ONBOARDING_STEP_LABELS.items():
         values = draft_profile.get(step) or []
@@ -2483,14 +3262,14 @@ def build_onboarding_confirmation_flex(draft_profile: dict) -> dict:
                 "layout": "vertical",
                 "spacing": "xs",
                 "contents": [
-                    {"type": "text", "text": label, "size": "xs", "color": "#5F6368"},
-                    {"type": "text", "text": _limit_text(display_value, 120), "size": "md", "color": "#202124", "wrap": True},
+                    {"type": "text", "scaling": True, "text": label, "size": "xs", "color": "#5F6368"},
+                    {"type": "text", "scaling": True, "text": _limit_text(display_value, 120), "size": "md", "color": "#202124", "wrap": True},
                 ],
             }
         )
     body_contents.append(
         {
-            "type": "text",
+            "type": "text", "scaling": True,
             "text": "以上資料皆為您自願提供，之後可隨時修改或刪除。\n請確認是否儲存個人化安全設定。",
             "wrap": True,
             "size": "sm",
@@ -2515,7 +3294,7 @@ def build_onboarding_confirmation_flex(draft_profile: dict) -> dict:
 def build_profile_menu_flex() -> dict:
     """使用者輸入「個人化設定」或觸發 profile:menu 時顯示的選單。"""
     body_contents = [
-        {"type": "text", "text": "請選擇要進行的操作：", "wrap": True, "size": "md", "color": "#3C4043"},
+        {"type": "text", "scaling": True, "text": "請選擇要進行的操作：", "wrap": True, "size": "md", "color": "#3C4043"},
         _profile_postback_button("查看目前設定", "view", style="primary"),
         _profile_postback_button("修改設定", "edit", style="secondary"),
         _profile_postback_button("刪除個人化設定", "delete_request", style="secondary"),
@@ -2534,7 +3313,7 @@ def build_profile_view_flex(profile: dict | None) -> dict:
     if not profile or profile.get("onboarding_status") != "completed" or not profile.get("consent_personalization"):
         body_contents = [
             {
-                "type": "text",
+                "type": "text", "scaling": True,
                 "text": "您目前尚未建立個人化設定，輸入「個人化設定」即可開始填寫。",
                 "wrap": True,
                 "size": "md",
@@ -2558,14 +3337,14 @@ def build_profile_view_flex(profile: dict | None) -> dict:
                 "layout": "vertical",
                 "spacing": "xs",
                 "contents": [
-                    {"type": "text", "text": label, "size": "xs", "color": "#5F6368"},
-                    {"type": "text", "text": _limit_text(display_value, 120), "size": "md", "color": "#202124", "wrap": True},
+                    {"type": "text", "scaling": True, "text": label, "size": "xs", "color": "#5F6368"},
+                    {"type": "text", "scaling": True, "text": _limit_text(display_value, 120), "size": "md", "color": "#202124", "wrap": True},
                 ],
             }
         )
     last_reviewed = profile.get("last_reviewed_at")
     source_note = f"個人設定資料：由您自行提供（最後更新：{last_reviewed}）" if last_reviewed else "個人設定資料：由您自行提供"
-    body_contents.append({"type": "text", "text": source_note, "wrap": True, "size": "xs", "color": "#5F6368"})
+    body_contents.append({"type": "text", "scaling": True, "text": source_note, "wrap": True, "size": "xs", "color": "#5F6368"})
     return _build_bubble(
         header_title="目前的個人化設定",
         header_subtitle="由您自行提供",
@@ -2578,7 +3357,7 @@ def build_profile_delete_confirm_flex() -> dict:
     """刪除個人化設定的二次確認畫面。"""
     body_contents = [
         {
-            "type": "text",
+            "type": "text", "scaling": True,
             "text": "確定要刪除您的個人化設定嗎？刪除後將不再套用先前的個人化提醒，此動作無法復原。",
             "wrap": True,
             "size": "md",

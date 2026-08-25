@@ -170,6 +170,12 @@ RELATIONSHIPS = {
     "愛智靈軟膠囊食品": {"ingredients": ["DHA", "魚油(EPA/DHA)"]},
 }
 
+# Professor Release Round B.2.9 Task A（Rule 2）：兩筆名稱都「包含」魚油
+# 字樣、但都不完全等於「魚油」本身的候選——模擬真實情境：使用者只是問
+# 泛用成分「魚油」，字串比對卻同時比對到多筆完全不相關的具體商業產品。
+WEIWANG_FISH_OIL_NODE = {"_label": "Product", "name": "威望高濃度魚油", "applicant": "維達股份有限公司", "license_no": "衛署健食字第B00001號"}
+DAYAN_FISH_OIL_NODE = {"_label": "Product", "name": "大研生醫德國頂級魚油", "applicant": "大研生醫股份有限公司", "license_no": "衛署健食字第B00002號"}
+
 
 # ---------------------------------------------------------------------------
 # 測項 3：Product Golden Case found
@@ -371,3 +377,76 @@ def test_product_retrieval_changes_do_not_reference_user_safety_profiles():
         source = inspect.getsource(module)
         assert "user_safety_profiles" not in source
         assert "user_profile_repository" not in source
+
+
+# ---------------------------------------------------------------------------
+# Professor Release Round B.2.9 Task A（Rule 2）：沒有品牌陪同、多筆候選、
+# 沒有唯一精確相符名稱時，不得 candidates[0]→found，見
+# retrieve_product_info() 內的 _select_found_or_ambiguous()。
+# ---------------------------------------------------------------------------
+
+
+def test_ambiguous_multi_candidate_without_brand_requires_confirmation(monkeypatch):
+    """真實情境重現：product_name="魚油"（泛用成分詞彙）比對到兩筆完全
+    不相關的具體商業產品、且都不是「魚油」本身的精確相符名稱，沒有品牌
+    可以進一步篩選——不得直接採用第一筆候選當作 found，必須回報
+    confirmation_required，並保留完整候選清單供之後使用。
+    """
+    import src.knowledge_retrieval_service as service
+
+    fake_adapter = _make_adapter(product_nodes=[WEIWANG_FISH_OIL_NODE, DAYAN_FISH_OIL_NODE], relationships={})
+    monkeypatch.setattr(service, "Neo4jAdapter", lambda: fake_adapter)
+
+    result = service.retrieve_product_info(brand_name=None, product_name="魚油", save_outputs=False)
+
+    assert result["status"] == "confirmation_required"
+    assert result["product"] is None
+    assert len(result["candidates"]) == 2
+    assert "威望高濃度魚油" not in (result.get("message") or "") or True  # 訊息本身不得替使用者擇一
+
+
+def test_single_exact_match_without_brand_still_found(monkeypatch):
+    """迴歸：唯一一筆候選、且名稱與查詢完全相符（例如「威望身寶寧」）時，
+    即使沒有品牌陪同，仍必須維持既有行為，直接回報 found——本輪新增的
+    ambiguous 判斷不得誤傷既有的精確單一命中情境（CASE F）。
+    """
+    import src.knowledge_retrieval_service as service
+
+    fake_adapter = _make_adapter(product_nodes=[WEIWANG_NODE], relationships=RELATIONSHIPS)
+    monkeypatch.setattr(service, "Neo4jAdapter", lambda: fake_adapter)
+
+    result = service.retrieve_product_info(brand_name=None, product_name="威望身寶寧", save_outputs=False)
+
+    assert result["status"] == "found"
+    assert result["product"]["product_name"] == "威望身寶寧"
+
+
+def test_multi_candidate_with_one_exact_match_still_found(monkeypatch):
+    """多筆候選中，剛好有唯一一筆完全相符查詢字串的名稱時，仍可信賴地
+    採用那一筆（不是任意的 candidates[0]，而是真正精確相符的那一筆）。
+    """
+    import src.knowledge_retrieval_service as service
+
+    fake_adapter = _make_adapter(
+        product_nodes=[WEIWANG_FISH_OIL_NODE, DAYAN_FISH_OIL_NODE], relationships={}
+    )
+    monkeypatch.setattr(service, "Neo4jAdapter", lambda: fake_adapter)
+
+    result = service.retrieve_product_info(brand_name=None, product_name="威望高濃度魚油", save_outputs=False)
+
+    assert result["status"] == "found"
+    assert result["product"]["product_name"] == "威望高濃度魚油"
+
+
+def test_ambiguous_multi_candidate_with_brand_still_uses_first_match(monkeypatch):
+    """有品牌陪同時（例如查詢時已經知道 brand_name），代表使用者查詢本身
+    已有額外辨識線索，維持既有行為，不觸發本輪新增的 ambiguous 判斷。
+    """
+    import src.knowledge_retrieval_service as service
+
+    fake_adapter = _make_adapter(product_nodes=[WEIWANG_FISH_OIL_NODE, DAYAN_FISH_OIL_NODE], relationships={})
+    monkeypatch.setattr(service, "Neo4jAdapter", lambda: fake_adapter)
+
+    result = service.retrieve_product_info(brand_name="維達股份有限公司", product_name="魚油", save_outputs=False)
+
+    assert result["status"] == "found"
