@@ -37,6 +37,20 @@ OPENAI_VISION_PROMPT = """
   請將 is_readable 設為 false，並在 quality_issue 填入主要原因，quality_note 簡短說明。
 - 即使只有部分內容看不清楚，只要會影響後續分析判斷，也請如實標示。
 - 如果圖片整體清晰、文字可正常判讀，is_readable 請填 true，quality_issue 填 none。
+
+另外，請依照整張畫面內容（不只是文字），判斷這張圖片屬於以下哪一種
+visual_domain：
+- supplement_or_food：畫面是保健食品／食品的包裝、營養標示、成分表、
+  食用方法、過敏原標示等相關內容。
+- general_non_health_product：畫面可以辨識出是某種商品（有品牌／型號／
+  商品名稱等），但明顯不是食品或保健食品，例如家具、3C 產品、日用品、
+  服飾等。
+- clearly_non_product：畫面不是任何商品包裝，例如人像、風景、美甲、
+  寵物、純文字文件、截圖等。
+- uncertain：畫面內容無法明確判斷屬於以上哪一種。
+即使這張圖片完全沒有可辨識的文字，也請依畫面內容盡量給出 visual_domain
+判斷，不要只因為沒有文字就一律填 uncertain；並在 visual_domain_reason
+簡短說明判斷依據。
 """
 
 USE_GPU = False

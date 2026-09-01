@@ -124,7 +124,7 @@ def _start_analysis_via_postback(monkeypatch, user_id, bundle, question_entities
     return reply_sent, push_sent
 
 
-def _image_pipeline_result(*, brand=None, product=None, raw_text="", active_or_key_ingredients=None):
+def _image_pipeline_result(*, brand=None, product=None, raw_text="營養標示 成分", active_or_key_ingredients=None):
     return {
         "pipeline": {"input_type": "image"},
         "original_input": {"image_path": "img.jpg"},
@@ -839,7 +839,12 @@ def test_effect_summary_reminder_reflects_real_interaction_warning():
 
 def test_view_ingredient_effects_postback_uses_full_ingredient_list(monkeypatch):
     """Task 25：「查看全部成分與作用」使用 Analysis Context 保存的完整成分
-    列表，不受主卡 Top 3 限制。"""
+    列表，不受主卡 Top 3 限制。
+
+    Release Acceptance Fix RA-1 Section 12：全部成分都沒有作用證據時，
+    改回一張 compact 純文字（不是逐一列出「無資料」的分頁 Flex），但仍必須
+    反映「完整清單」的成分數量（4 項），不是只算主卡 Top 3。
+    """
     analysis_id = analysis_context.create_analysis_context(
         owner_user_id="u1",
         product_name="測試魚油",
@@ -857,10 +862,9 @@ def test_view_ingredient_effects_postback_uses_full_ingredient_list(monkeypatch)
     reply_sent = _reply_capture(monkeypatch)
     main._handle_analysis_extension_postback("view_ingredient_effects", analysis_id, "u1", "token")
     assert len(reply_sent) == 1
-    kind, alt, flex = reply_sent[0]
-    assert kind == "flex" and alt == "全部成分與作用"
-    text = _flex_text(flex)
-    assert "明膠" in text and "微晶蠟" in text  # 完整清單，不只 Top 3
+    kind, text = reply_sent[0]
+    assert kind == "text"
+    assert "4 項" in text  # 完整清單共 4 項，不是只算主卡 Top 3
 
 
 def test_ingredient_risk_postback_includes_effect_buttons(monkeypatch):
@@ -879,7 +883,10 @@ def test_ingredient_risk_postback_includes_effect_buttons(monkeypatch):
     reply_sent = _reply_capture(monkeypatch)
     main._handle_analysis_extension_postback("analyze_ingredient_risk", analysis_id, "u1", "token")
     text = _flex_text(reply_sent[0][2])
-    assert "查看全部成分與作用" in text
+    # Final Release Stabilization Section 26：這裡唯一的成分完全沒有作用
+    # 資料，按鈕名稱改成「查看已知成分作用」，如實反映內容，不再固定叫
+    # 「查看全部成分與作用」。
+    assert "查看已知成分作用" in text
     assert "查看完整標示" in text
     assert "查看資料來源" in text
 
@@ -946,6 +953,7 @@ def test_case_e_ucc_deferred_to_start_analysis(monkeypatch):
     ucc_pipeline_result = {
         "pipeline": {"input_type": "image"},
         "original_input": {"image_path": "coffee.jpg"},
+        "tool_stage": {"tool_name": "image_tool", "tool_result": {}, "analysis_text": "食品 營養標示 成分"},
         "combined_semantic_result": {
             "label_information": {"product_name": "UCC咖啡", "brand_name": "UCC"},
             "entities": {},

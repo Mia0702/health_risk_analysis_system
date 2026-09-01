@@ -241,10 +241,29 @@ def test_claim_analysis_and_general_intents_still_use_unwrapped_generate_demo_re
     assert "安心食用" in report["conclusion_text"]
 
 
-def test_main_report_builders_only_rewires_safety_query():
+def test_main_report_builders_rewires_safety_and_claim_analysis():
     """main.py 是以 bare import 載入 report_agent（跟 line_demo_app.report_agent 是
     sys.modules 裡不同的模組實例），這裡用函式名稱比對，避免因為雙重載入造成
-    物件 identity 不同而誤判。"""
+    物件 identity 不同而誤判。
+
+    RA-3 Section 4／5 intentional behavior change：safety_query／
+    claim_analysis_query 都不得再用 build_risk_report_flex() 當 Primary
+    presentation（完整風險報告卡答非所問的根因）。舊版本測試預期
+    claim_analysis_query 仍是 generate_demo_report／build_risk_report_flex
+    ——這正是 RA-3 稽核出的問題，現在改成專屬的 generate_claim_analysis_
+    report／build_claim_analysis_flex；generate_demo_report() 本身完全
+    未被修改，claim_analysis_query 新的 report_fn 只是在它之上多包一層
+    （見 report_agent.generate_claim_analysis_report()）。
+
+    Final Real-LINE Acceptance Defect C intentional behavior change：
+    「general」是 REPORT_BUILDERS 裡最後一個還指向 build_risk_report_flex()
+    的意圖，本輪也改成專屬的 generate_general_query_report()／
+    build_general_query_flex()，理由與 safety_query／claim_analysis_query
+    相同——generate_demo_report() 本身的風險計分／證據判斷邏輯完全保留，
+    只是不再是任何 REPORT_BUILDERS Primary 的選擇（見
+    test_final_acceptance_verification_and_compact_primary.py 的完整
+    contract 測試）。
+    """
     import sys
     from pathlib import Path
 
@@ -253,5 +272,8 @@ def test_main_report_builders_only_rewires_safety_query():
     from main import REPORT_BUILDERS
 
     assert REPORT_BUILDERS["safety_query"][0].__name__ == "generate_safety_query_report"
-    assert REPORT_BUILDERS["claim_analysis_query"][0].__name__ == "generate_demo_report"
-    assert REPORT_BUILDERS["general"][0].__name__ == "generate_demo_report"
+    assert REPORT_BUILDERS["safety_query"][1].__name__ == "build_safety_query_flex"
+    assert REPORT_BUILDERS["claim_analysis_query"][0].__name__ == "generate_claim_analysis_report"
+    assert REPORT_BUILDERS["claim_analysis_query"][1].__name__ == "build_claim_analysis_flex"
+    assert REPORT_BUILDERS["general"][0].__name__ == "generate_general_query_report"
+    assert REPORT_BUILDERS["general"][1].__name__ == "build_general_query_flex"

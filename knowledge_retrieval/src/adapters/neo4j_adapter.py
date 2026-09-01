@@ -211,19 +211,61 @@ class Neo4jAdapter:
     # -----------------------------------------------------------------
 
     @staticmethod
+    def _read_official_warning_text(node) -> str | None:
+        """Release Acceptance Fix RA-1 Task C：官方紀錄可能有警語／注意
+        事項文字（例如「本品含甘草素，可能會與藥物產生交互作用」），但
+        本輪無法對真實 Neo4j 做即時 schema 稽核以確認正式屬性名稱，這裡
+        用防禦性、唯讀的多候選名稱嘗試讀取，任一個有值就採用；全部沒有
+        就安全回傳 None，不臆測、不新增任何屬性。
+        """
+        for key in ("warning_text", "warning", "precautions", "precaution_text", "注意事項"):
+            value = node.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return None
+
+    @staticmethod
+    def _read_name_aliases(node) -> list[str]:
+        """Release Candidate R1 Section 11／12：TFDA Product Registry Sync
+        新增的 name_aliases 屬性，可能是單一字串或字串陣列（唯讀盤點無法
+        事先確認確切型別），這裡統一正規化成 list[str]，找不到就回傳空
+        list，不臆測、不捏造別名。
+        """
+        raw = node.get("name_aliases")
+        if raw is None:
+            return []
+        if isinstance(raw, str):
+            return [raw] if raw.strip() else []
+        if isinstance(raw, (list, tuple)):
+            return [str(v).strip() for v in raw if isinstance(v, str) and v.strip()]
+        return []
+
+    @staticmethod
     def _build_health_food_product_dict(node, ingredients: list[str], effects: list[str], claims: list[dict]) -> dict:
         """Product 節點（健康食品許可資料）統一輸出格式。
 
         不得把 applicant（申請商）當成 brand_name：官方資料裡沒有獨立的
         「品牌」欄位，申請商是登記的法人／公司名稱，兩者是不同概念，因此
         brand_name 固定為 None，avoid 誤導使用者以為這是行銷品牌名稱。
+
+        Release Candidate R1 Section 11：TFDA Product Registry Sync 新增的
+        欄位（record_type／license_no_normalized／status／status_suffix_raw／
+        status_conflict_flag／license_category／official_product_url／
+        official_dataset_url／official_dataset／registration_scope／
+        snapshot_date／name_aliases）在這裡一併讀出並回傳；舊欄位（url／
+        source_url／category／source_type／source）維持不變、繼續回傳，
+        供既有呼叫端 fallback 使用，不得移除。Registry Sync 節點若尚未
+        補上某個新欄位，node.get() 一律安全回傳 None／False，不強行推斷。
         """
         name = node.get("name")
         applicant = node.get("applicant")
         license_no = node.get("license_no")
         license_no_text = str(license_no) if license_no is not None else None
         return {
-            "record_type": "health_food_permit",
+            # record_type 優先使用 Registry Sync 寫入的值，沒有的話沿用
+            # 既有的固定字面值（節點類型本身就是 Product，一律是健康食品
+            # 許可資料），維持既有呼叫端的預期。
+            "record_type": node.get("record_type") or "health_food_permit",
             "product_name": name,
             "matched_product_name": name,
             "brand_name": None,
@@ -231,6 +273,7 @@ class Neo4jAdapter:
             "matched_applicant": applicant,
             "manufacturer": applicant,
             "license_no": license_no_text,
+            "license_no_normalized": node.get("license_no_normalized"),
             "health_food_permit_number": _extract_health_food_permit_number(license_no_text),
             "ingredients": ingredients,
             "effects": effects,
@@ -238,11 +281,27 @@ class Neo4jAdapter:
             "category": node.get("category"),
             "permit_review_type": node.get("category"),
             "certificate_status": node.get("status"),
+            "status": node.get("status"),
+            "status_suffix_raw": node.get("status_suffix_raw"),
+            "status_conflict_flag": bool(node.get("status_conflict_flag")),
+            "license_category": node.get("license_category"),
+            "registration_scope": node.get("registration_scope"),
+            "name_aliases": Neo4jAdapter._read_name_aliases(node),
+            "official_warning_text": Neo4jAdapter._read_official_warning_text(node),
+            "official_product_url": node.get("official_product_url"),
+            "official_dataset_url": node.get("official_dataset_url"),
+            "official_dataset": node.get("official_dataset"),
+            "provenance": node.get("provenance"),
+            "snapshot_date": node.get("snapshot_date"),
             "approval_date": node.get("approval_date"),
             "source_dataset_id": node.get("source_dataset_id"),
             "source_info_id": _extract_numeric_info_id(node.get("source_info_id")),
             "source_type": node.get("source_type"),
-            "source_url": node.get("url"),
+            # 舊欄位（Registry Sync 之前既有呼叫端已在用）：新欄位缺席時
+            # 仍以這些欄位作為 fallback 顯示來源，不得移除。
+            "source_url": node.get("official_product_url") or node.get("url"),
+            "url": node.get("url"),
+            "source": node.get("source"),
             "source_table": "neo4j_product",
             "record_source": "neo4j",
             # 官方核可保健功效目前一律以 CLAIMS_EFFECT 關聯（effects 欄位）為準，
@@ -257,6 +316,9 @@ class Neo4jAdapter:
 
         這不是健康食品許可證，health_food_permit_number 固定為 None，
         不得冒充健康食品許可（見 report_agent.py 對 record_type 的區分文案）。
+
+        Release Candidate R1 Section 11：同 _build_health_food_product_dict()，
+        一併讀出 TFDA Product Registry Sync 新增的欄位，舊欄位維持不變。
         """
         name_zh = node.get("name_zh")
         name_en = node.get("name_en")
@@ -264,7 +326,7 @@ class Neo4jAdapter:
         license_no = node.get("license_no")
         license_no_text = str(license_no) if license_no is not None else None
         return {
-            "record_type": "tablet_capsule_registration",
+            "record_type": node.get("record_type") or "tablet_capsule_registration",
             "product_name": name_zh or name_en,
             "matched_product_name": name_zh or name_en,
             "name_zh": name_zh,
@@ -275,16 +337,30 @@ class Neo4jAdapter:
             "manufacturer": applicant,
             "applicant_address": node.get("applicant_address"),
             "license_no": license_no_text,
+            "license_no_normalized": node.get("license_no_normalized"),
             "health_food_permit_number": None,
             "ingredients": ingredients,
             "effects": [],
             "claims": [],
+            "status": node.get("status"),
+            "status_suffix_raw": node.get("status_suffix_raw"),
+            "status_conflict_flag": bool(node.get("status_conflict_flag")),
+            "license_category": node.get("license_category"),
+            "registration_scope": node.get("registration_scope"),
+            "name_aliases": Neo4jAdapter._read_name_aliases(node),
+            "official_warning_text": Neo4jAdapter._read_official_warning_text(node),
+            "official_product_url": node.get("official_product_url"),
+            "official_dataset_url": node.get("official_dataset_url"),
+            "official_dataset": node.get("official_dataset"),
+            "provenance": node.get("provenance"),
+            "snapshot_date": node.get("snapshot_date"),
             "issue_date": node.get("issue_date"),
             "expiry_date": node.get("expiry_date"),
             "source_dataset_id": node.get("source_dataset_id"),
             "source_info_id": _extract_numeric_info_id(node.get("source_info_id")),
             "source_type": node.get("source_type"),
-            "source_url": None,
+            "source_url": node.get("official_product_url"),
+            "source": node.get("source"),
             "source_table": "neo4j_supplement_product",
             "record_source": "neo4j",
             "approved_health_claim_categories": [],
@@ -413,6 +489,105 @@ class Neo4jAdapter:
             )
 
         return candidates[:max_results]
+
+    # -----------------------------------------------------------------
+    # Release Candidate R1 Section 10-12：Universal Product Verification
+    # 專用的精確身分比對輔助查詢——只供新的 Universal Router／Product
+    # Verification 路徑呼叫（knowledge_retrieval_service.py::
+    # resolve_product_identity_universal()），不影響、也不被既有
+    # find_health_food_product()／find_supplement_product()／
+    # retrieve_product_info()（ingredient_query／registration_query／
+    # effect_query 等既有意圖仍照舊使用）呼叫或依賴。
+    # -----------------------------------------------------------------
+
+    def find_by_exact_license_no(self, license_no: str | None, debug: bool = False) -> list[dict]:
+        """Section 10 Tier 1：許可證／登記字號精確比對，同時查 Product 與
+        SupplementProduct 兩種節點（license_no 在真實資料中可能是字串
+        「衛署健食字第A00001號」或數字型登記字號，這裡同時嘗試字串完全
+        相同與數字完全相同兩種比對，不做子字串／模糊比對）。
+        """
+        if not self.available:
+            raise ConnectionError("Neo4j 未連線")
+        text = (license_no or "").strip()
+        if not text:
+            return []
+
+        numeric_value: int | None = None
+        digits = re.sub(r"\D", "", text)
+        if digits:
+            try:
+                numeric_value = int(digits)
+            except ValueError:
+                numeric_value = None
+
+        query = """
+        MATCH (p)
+        WHERE (p:Product OR p:SupplementProduct)
+          AND (toString(p.license_no) = $text OR p.license_no = $numeric_value)
+        RETURN p, labels(p) AS node_labels
+        LIMIT 10
+        """
+        with self.driver.session() as session:
+            rows = list(session.run(query, text=text, numeric_value=numeric_value))
+
+        results: list[dict] = []
+        for record in rows:
+            node = record["p"]
+            node_labels = record["node_labels"] or []
+            if "Product" in node_labels:
+                results.append(self._build_health_food_product_dict(node, [], [], []))
+            elif "SupplementProduct" in node_labels:
+                results.append(self._build_supplement_product_dict(node, []))
+        if debug:
+            print(f"[DEBUG][Neo4jAdapter] find_by_exact_license_no 候選 {len(results)} 筆（字號={license_no!r}）")
+        return results
+
+    def find_health_food_candidates_for_exact_match(
+        self, product_name: str, max_results: int = 20, debug: bool = False
+    ) -> list[dict]:
+        """Section 10 Tier 2/3：不帶品牌條件（避免 _brand_matches() 誤把
+        申請商全銜與行銷品牌的差異當成否決依據，見 Section 10「品牌只能是
+        輔助訊號，不得單獨否決」）的 CONTAINS 候選查詢，供呼叫端在 Python
+        層做嚴格 NFKC 正規化後的精確比對，不在這裡做任何擇一。
+        """
+        return self.find_health_food_product(None, product_name, max_results=max_results, debug=debug)
+
+    def find_supplement_candidates_for_exact_match(
+        self, product_name: str, max_results: int = 20, debug: bool = False
+    ) -> list[dict]:
+        """同上，SupplementProduct 版本（name_zh／name_en 皆會被 CONTAINS
+        搜尋到，涵蓋 Section 10 Tier 5 的英文名稱精確比對需求）。
+        """
+        return self.find_supplement_product(None, product_name, max_results=max_results, debug=debug)
+
+    def find_health_food_products_with_aliases(self, debug: bool = False) -> list[dict]:
+        """Section 12：只回傳確實有 name_aliases 屬性的 Product 節點（真實
+        資料量很小，見唯讀盤點 Product name_aliases nodes=11），供呼叫端
+        在 Python 層做精確別名比對，不在這裡做任何字串比對或擇一。
+        """
+        if not self.available:
+            raise ConnectionError("Neo4j 未連線")
+        query = "MATCH (p:Product) WHERE p.name_aliases IS NOT NULL RETURN p"
+        with self.driver.session() as session:
+            rows = list(session.run(query))
+        results = [self._build_health_food_product_dict(record["p"], [], [], []) for record in rows]
+        if debug:
+            print(f"[DEBUG][Neo4jAdapter] find_health_food_products_with_aliases 共 {len(results)} 筆")
+        return results
+
+    def find_supplement_products_with_aliases(self, debug: bool = False) -> list[dict]:
+        """同上，SupplementProduct 版本（見唯讀盤點 SupplementProduct
+        name_aliases nodes=5）。
+        """
+        if not self.available:
+            raise ConnectionError("Neo4j 未連線")
+        query = "MATCH (p:SupplementProduct) WHERE p.name_aliases IS NOT NULL RETURN p"
+        with self.driver.session() as session:
+            rows = list(session.run(query))
+        results = [self._build_supplement_product_dict(record["p"], []) for record in rows]
+        if debug:
+            print(f"[DEBUG][Neo4jAdapter] find_supplement_products_with_aliases 共 {len(results)} 筆")
+        return results
 
     # -----------------------------------------------------------------
     # 同品牌近似品名候選搜尋（ingredient_query confirmation_required 流程專用）

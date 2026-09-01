@@ -172,6 +172,21 @@ def run_product_retrieval(brand_name: str | None, product_name: str | None) -> d
     )
 
 
+def run_universal_product_identity_resolution(
+    candidates: list[str], brand_hint: str | None = None
+) -> dict:
+    """Release Candidate R1 Section 6-13：Universal Router 判定為
+    product-name-only、要走 Product Verification 時使用的精確、別名感知
+    產品身分解析，見 knowledge_retrieval_service.resolve_product_identity_universal()。
+    只供這條新路徑呼叫，不取代、也不影響 run_product_retrieval()
+    本身（ingredient_query／registration_query／effect_query 等既有意圖
+    繼續使用 run_product_retrieval()，行為完全不變）。
+    """
+    module = load_tool_module("knowledge_retrieval")
+    resolve_product_identity_universal = getattr(module, "resolve_product_identity_universal")
+    return resolve_product_identity_universal(candidates=candidates, brand_hint=brand_hint)
+
+
 def run_similar_brand_candidate_search(
     brand_name: str | None, product_name: str | None, max_results: int = 3
 ) -> dict:

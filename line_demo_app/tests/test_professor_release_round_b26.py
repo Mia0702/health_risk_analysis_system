@@ -132,7 +132,7 @@ def _image_pipeline_result(
     return {
         "pipeline": {"input_type": "image"},
         "original_input": {"image_path": "img.jpg"},
-        "tool_stage": {"tool_name": "image_tool", "tool_result": {}, "analysis_text": ""},
+        "tool_stage": {"tool_name": "image_tool", "tool_result": {}, "analysis_text": "營養標示 成分"},
         "combined_semantic_result": {
             "label_information": {
                 "product_name": product,

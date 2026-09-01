@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from src.image_bridge import extract_text_from_image_tool_result, run_image_tool
+from src.image_bridge import (
+    extract_text_from_image_tool_result,
+    extract_visual_domain_hint_from_image_tool_result,
+    run_image_tool,
+)
 from src.link_bridge import extract_text_from_link_tool_result, run_link_tool
 from src.link_embedded_image_bridge import analyze_link_embedded_images
 from src.output_handler import save_pipeline_json
@@ -26,6 +30,7 @@ from src.product_retrieval_bridge import (
     run_profile_relevant_interaction_lookup,
     run_ingredient_effect_retrieval,
     run_registration_candidate_suggestion,
+    run_universal_product_identity_resolution,
 )
 from src.semantic_result_merger import merge_link_text_and_image_semantics
 from src.speech_bridge import extract_text_from_speech_tool_result, run_speech_tool

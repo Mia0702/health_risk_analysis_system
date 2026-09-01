@@ -324,6 +324,316 @@ def retrieve_product_info(
 
 
 # ---------------------------------------------------------------------------
+# Release Candidate R1 Section 6-13：Universal Product Verification 專用的
+# 精確、別名感知產品身分解析，取代 product-name-only 情境下舊版可能因為
+# GPT 拆字（brand／product 分離）或缺乏 alias 查詢而誤判 not_found 的行為。
+#
+# 只供新的 Universal Router（product-name-only → Product Verification）路徑
+# 呼叫，不影響、也不取代 retrieve_product_info()／extract_brand_and_product()
+# 本身，ingredient_query／registration_query／effect_query 等既有意圖繼續
+# 使用原本的查詢路徑，行為完全不變。
+# ---------------------------------------------------------------------------
+
+import re as _re
+
+_LICENSE_LIKE_PATTERNS = (
+    _re.compile(r"^(衛部|衛署)健食(?:規)?字第[A-Za-z0-9\-]+號$"),
+    _re.compile(r"^\d{6,}$"),
+)
+
+
+def _looks_like_license_no(text: str) -> bool:
+    stripped = (text or "").strip()
+    return any(pattern.match(stripped) for pattern in _LICENSE_LIKE_PATTERNS)
+
+
+def _universal_found_result(product: dict, match_type: str, query: dict, candidates: list[dict] | None = None) -> dict:
+    return {
+        "status": "found",
+        "source": "neo4j_universal",
+        "product": product,
+        "match_type": match_type,
+        "candidates": candidates or [product],
+        "query": query,
+        "attempted_sources": ["neo4j_universal"],
+    }
+
+
+def resolve_product_identity_universal(
+    candidates: list[str] | None,
+    brand_hint: str | None = None,
+    debug: bool = False,
+) -> dict:
+    """Section 10-12：依序嘗試 Tier 1（許可證字號精確比對）→ Tier 2/3
+    （原始／語意萃取候選逐一與 Product.name／SupplementProduct.name_zh／
+    name_en 做 NFKC 正規化後的精確比對，不帶品牌條件，避免品牌否決掉本來
+    已經精確相符的名稱）→ Tier 4（name_aliases 精確比對）→ Tier 5b（Defect
+    A：OCR Superstring Recovery——候選文字是官方品名的雜訊超集合，例如
+    OCR 把品牌全銜／贈品文字黏在品名前後時，反向嚴格比對是否唯一包住某筆
+    官方品名）→ Tier 6（既有 retrieve_product_info() 的保守 CONTAINS 查詢，
+    brand_name 固定為 None，只有唯一候選才視為 found）→ Tier 7（多筆精確
+    相符→confirmation_required，品牌只能用來在多筆精確相符時輔助縮小範圍，
+    縮小後仍非唯一就維持 confirmation_required，不做 matches[0]）→ Tier 8
+    （not_found）。
+
+    candidates 應該依 Section 9 的優先順序（原始使用者文字／
+    label_information.product_name／entities.products／語意萃取候選／
+    multimodal product_name_alternates）排列，這裡本身不做候選來源判斷，
+    只負責比對；每個候選都會 NFKC 正規化＋去重後才查詢，display 用途仍
+    由呼叫端自行保留原始文字。
+    """
+    seen_norm: set[str] = set()
+    cleaned_candidates: list[str] = []
+    for candidate in candidates or []:
+        if not isinstance(candidate, str):
+            continue
+        text = candidate.strip()
+        if not text:
+            continue
+        norm = _normalize_identity_text(text)
+        if not norm or norm in seen_norm:
+            continue
+        seen_norm.add(norm)
+        cleaned_candidates.append(text)
+
+    query = {"candidates": cleaned_candidates, "brand_hint": brand_hint}
+
+    if not cleaned_candidates:
+        return {
+            "status": "skipped",
+            "source": None,
+            "product": None,
+            "match_type": None,
+            "candidates": [],
+            "query": query,
+            "message": "本次未從輸入內容中辨識出可查詢的產品名稱候選，略過產品資料庫查詢。",
+        }
+
+    try:
+        adapter = Neo4jAdapter()
+    except Exception as exc:
+        return {
+            "status": "unavailable", "source": None, "product": None, "match_type": None,
+            "candidates": [], "query": query, "message": f"Neo4j 無法初始化：{exc}",
+        }
+    if not adapter.available:
+        return {
+            "status": "unavailable", "source": None, "product": None, "match_type": None,
+            "candidates": [], "query": query, "message": "Neo4j 本次無法連線查詢，暫時無法查證官方產品資訊。",
+        }
+
+    # Tier 1：許可證／登記字號精確比對。
+    for candidate in cleaned_candidates:
+        if not _looks_like_license_no(candidate):
+            continue
+        try:
+            matches = adapter.find_by_exact_license_no(candidate, debug=debug)
+        except Exception as exc:
+            if debug:
+                print(f"[resolve_product_identity_universal] 字號查詢失敗：{exc}")
+            matches = []
+        if len(matches) == 1:
+            return _universal_found_result(matches[0], "license_exact", query)
+        if len(matches) > 1:
+            return {
+                "status": "confirmation_required", "source": "neo4j_universal", "product": None,
+                "match_type": None, "candidates": matches, "query": query,
+                "message": f"查到 {len(matches)} 筆與字號「{candidate}」相關的官方紀錄，還不能確定是哪一項。",
+            }
+
+    # Tier 2/3/5：逐一候選與 Product.name／SupplementProduct.name_zh／
+    # name_en 做精確比對（不帶品牌條件）。
+    exact_matches: list[tuple[dict, str]] = []
+    seen_identity_keys: set[tuple] = set()
+
+    def _add_exact(product: dict, match_type: str) -> None:
+        key = (product.get("record_source"), product.get("license_no"), product.get("matched_product_name") or product.get("product_name"))
+        if key in seen_identity_keys:
+            return
+        seen_identity_keys.add(key)
+        exact_matches.append((product, match_type))
+
+    for candidate in cleaned_candidates:
+        norm_candidate = _normalize_identity_text(candidate)
+        if not norm_candidate:
+            continue
+        try:
+            hf_candidates = adapter.find_health_food_candidates_for_exact_match(candidate, debug=debug)
+        except Exception:
+            hf_candidates = []
+        for product in hf_candidates:
+            name = product.get("matched_product_name") or product.get("product_name")
+            if _normalize_identity_text(name) == norm_candidate:
+                _add_exact(product, "name_exact")
+
+        try:
+            sp_candidates = adapter.find_supplement_candidates_for_exact_match(candidate, debug=debug)
+        except Exception:
+            sp_candidates = []
+        for product in sp_candidates:
+            if _normalize_identity_text(product.get("name_zh")) == norm_candidate:
+                _add_exact(product, "name_exact")
+            elif _normalize_identity_text(product.get("name_en")) == norm_candidate:
+                _add_exact(product, "english_name_exact")
+
+    # Tier 4：name_aliases 精確比對（只有 Tier 2/3/5 完全沒有結果時才查，
+    # 別名節點數量很小，唯讀盤點顯示 Product=11／SupplementProduct=5）。
+    if not exact_matches:
+        try:
+            alias_candidates = (
+                adapter.find_health_food_products_with_aliases(debug=debug)
+                + adapter.find_supplement_products_with_aliases(debug=debug)
+            )
+        except Exception:
+            alias_candidates = []
+        for candidate in cleaned_candidates:
+            norm_candidate = _normalize_identity_text(candidate)
+            if not norm_candidate:
+                continue
+            for product in alias_candidates:
+                aliases = product.get("name_aliases") or []
+                if any(_normalize_identity_text(alias) == norm_candidate for alias in aliases):
+                    _add_exact(product, "alias_exact")
+
+    if len(exact_matches) == 1:
+        product, match_type = exact_matches[0]
+        return _universal_found_result(product, match_type, query)
+
+    if len(exact_matches) > 1:
+        # Section 10：品牌只能是輔助訊號，只有在精確相符仍非唯一時才用它
+        # 縮小範圍；縮小後仍非唯一，維持 confirmation_required，不做
+        # matches[0]。
+        if brand_hint:
+            norm_brand = _normalize_identity_text(brand_hint)
+            narrowed = [
+                (product, match_type) for product, match_type in exact_matches
+                if norm_brand and _normalize_identity_text(product.get("applicant")) == norm_brand
+            ]
+            if len(narrowed) == 1:
+                product, match_type = narrowed[0]
+                return _universal_found_result(product, match_type, query)
+        return {
+            "status": "confirmation_required", "source": "neo4j_universal", "product": None,
+            "match_type": None, "candidates": [product for product, _ in exact_matches], "query": query,
+            "message": f"查到 {len(exact_matches)} 筆可能相符的官方紀錄，還不能確定是哪一項。",
+        }
+
+    # Tier 5b：OCR Superstring Recovery——Defect A：語意萃取／OCR 有時會把
+    # 品牌全銜、贈品文字或其他裝飾文字跟官方品名黏在一起（真實案例：官方
+    # 品名「台糖精選魚油膠囊」，OCR 候選卻是「青蓮 台糖 精選魚油 膠囊」），
+    # 導致候選文字本身「比官方品名還長、還雜」，Tier 2/3（p.name CONTAINS
+    # candidate，要求 DB 品名包住候選文字）與 Tier 6 的既有 CONTAINS 查詢
+    # 天生查不到，回報 not_found——這是圖片產品身分辨識問題，不是資料庫
+    # 沒有收錄這項產品。
+    #
+    # 這裡反過來：先用候選文字拆出的個別片段（不是完整候選字串本身）當
+    # 查詢字串，沿用既有 find_health_food_candidates_for_exact_match()／
+    # find_supplement_candidates_for_exact_match()（跟 Tier 2/3 完全同一套
+    # CONTAINS 查詢，不新增 Cypher、不建立第二套比對引擎）撈出可能相關的
+    # 候選官方紀錄池，再回到 Python 層用 NFKC 正規化後的嚴格反向包含關係
+    # （官方品名必須完整、原樣出現在候選文字裡）驗證，不是片段模糊比對。
+    # 官方品名正規化後長度太短（例如單一個字）不採信，避免通用字在任何
+    # 雜訊文字裡都「碰巧」被包住。唯一一筆通過驗證才自動採用；多筆通過
+    # 驗證時，比照 Tier 7 只能用品牌輔助縮小，縮小後仍非唯一就維持
+    # confirmation_required，不做 matches[0]。
+    superstring_matches: list[tuple[dict, str]] = []
+    superstring_seen_keys: set[tuple] = set()
+
+    def _add_superstring(product: dict, match_type: str) -> None:
+        key = (product.get("record_source"), product.get("license_no"), product.get("matched_product_name") or product.get("product_name"))
+        if key in superstring_seen_keys:
+            return
+        superstring_seen_keys.add(key)
+        superstring_matches.append((product, match_type))
+
+    for candidate in cleaned_candidates:
+        norm_candidate = _normalize_identity_text(candidate)
+        if not norm_candidate:
+            continue
+        tokens = _tokenize_for_superstring_recovery(candidate)
+        if len(tokens) < 2:
+            # 只有一個片段時，候選文字本身就是一個完整詞彙，Tier 2/3 的
+            # forward CONTAINS 已經足以涵蓋，這裡不需要重複查詢。
+            continue
+        pooled_products: list[dict] = []
+        for token in tokens:
+            try:
+                pooled_products.extend(
+                    adapter.find_health_food_candidates_for_exact_match(token, debug=debug)
+                )
+            except Exception:
+                pass
+            try:
+                pooled_products.extend(
+                    adapter.find_supplement_candidates_for_exact_match(token, debug=debug)
+                )
+            except Exception:
+                pass
+        for product in pooled_products:
+            for name in (
+                product.get("matched_product_name") or product.get("product_name"),
+                product.get("name_zh"),
+                product.get("name_en"),
+            ):
+                norm_name = _normalize_identity_text(name)
+                if norm_name and len(norm_name) >= 4 and norm_name in norm_candidate:
+                    _add_superstring(product, "ocr_superstring")
+
+    if len(superstring_matches) == 1:
+        product, match_type = superstring_matches[0]
+        return _universal_found_result(product, match_type, query)
+
+    if len(superstring_matches) > 1:
+        if brand_hint:
+            norm_brand = _normalize_identity_text(brand_hint)
+            narrowed = [
+                (product, match_type) for product, match_type in superstring_matches
+                if norm_brand and _normalize_identity_text(product.get("applicant")) == norm_brand
+            ]
+            if len(narrowed) == 1:
+                product, match_type = narrowed[0]
+                return _universal_found_result(product, match_type, query)
+        return {
+            "status": "confirmation_required", "source": "neo4j_universal", "product": None,
+            "match_type": None, "candidates": [product for product, _ in superstring_matches], "query": query,
+            "message": f"查到 {len(superstring_matches)} 筆可能相符的官方紀錄（品名可能被其他文字包住），還不能確定是哪一項。",
+        }
+
+    # Tier 6：既有保守 CONTAINS 查詢（brand_name 固定為 None，避免品牌
+    # 否決；只有唯一候選才視為 found，沿用 retrieve_product_info() 既有的
+    # _select_found_or_ambiguous() 安全網，不在這裡重複實作）。
+    for candidate in cleaned_candidates:
+        variant_result = retrieve_product_info(brand_name=None, product_name=candidate, save_outputs=False, debug=debug)
+        status = variant_result.get("status")
+        if status == "found":
+            return _universal_found_result(
+                variant_result.get("product") or {}, "name_variant", query,
+                candidates=variant_result.get("candidates"),
+            )
+        if status == "confirmation_required":
+            return {
+                "status": "confirmation_required", "source": variant_result.get("source"), "product": None,
+                "match_type": None, "candidates": variant_result.get("candidates") or [], "query": query,
+                "message": variant_result.get("message"),
+            }
+
+    return {
+        "status": "not_found",
+        "source": None,
+        "product": None,
+        "match_type": None,
+        "candidates": [],
+        "query": query,
+        "message": (
+            "已依序查詢 Neo4j 知識圖譜（健康食品許可資料／錠狀膠囊食品查驗登記，"
+            "含官方登記別名）與保守查詢，目前官方與資料庫皆未收錄這項產品。"
+            "這不代表產品違法或不安全，它可能是一般食品、海外產品、其他法規類別，"
+            "或資料名稱不同。"
+        ),
+    }
+
+
+# ---------------------------------------------------------------------------
 # ingredient_query 同品牌近似產品候選流程專用（confirmation_required）
 #
 # 只有在 retrieve_product_info() 既有的嚴格查詢已經回傳 not_found／unavailable
@@ -401,6 +711,19 @@ def _normalize_identity_text(value) -> str:
     text = re.sub(r"[®™©·・、，,。.\-_/\\|()（）\[\]【】\"'　]+", "", text)
     text = re.sub(r"\s+", "", text)
     return text.strip().lower()
+
+
+def _tokenize_for_superstring_recovery(text: str) -> list[str]:
+    """Defect A（Tier 5b）：把可能混有品牌全銜／贈品／裝飾文字的 OCR 候選
+    文字，依常見分隔符號拆成片段，供既有 CONTAINS 查詢反過來找出「候選
+    文字裡有沒有包住某個官方品名」的可能對象。純粹拆字，不做任何品牌／
+    產品判斷，不 hardcode 任何特定字詞或產品。長度 1 的片段（單一字元）
+    對 CONTAINS 查詢而言雜訊太大，予以排除。
+    """
+    import re as _re
+
+    pieces = _re.split(r"[\s　,，、。.\-_/\\|()（）\[\]【】\"'·・®™©]+", text or "")
+    return [piece for piece in pieces if len(piece) >= 2]
 
 
 def _tfda_exact_lookup(

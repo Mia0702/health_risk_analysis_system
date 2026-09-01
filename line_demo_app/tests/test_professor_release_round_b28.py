@@ -140,7 +140,7 @@ def _text_pipeline_result(user_text, *, brand=None, product=None, ingredients=No
     }
 
 
-def _image_pipeline_result(*, brand=None, product=None, ingredients=None, raw_text=""):
+def _image_pipeline_result(*, brand=None, product=None, ingredients=None, raw_text="營養標示 成分"):
     return {
         "pipeline": {"input_type": "image"},
         "original_input": {"image_path": "img.jpg"},

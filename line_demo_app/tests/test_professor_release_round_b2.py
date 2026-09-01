@@ -186,11 +186,15 @@ def test_semantic_only_image_analysis_failure_returns_failed_payload(monkeypatch
 
 
 def test_run_image_analysis_and_push_fills_reserved_item_silently(monkeypatch):
-    """Task 2／3：填值本身不主動推播（避免每張照片又跳一則「已收到」——
-    那則已經在 webhook 同步階段送出了）；Round B.2.1 Task 4：但如果這是
-    最後一張、bundle 因此變成 ready，會另外觸發一次「已整理完成」通知
-    （這是刻意的新行為，見 test_professor_release_round_b21.py 的完整
-    Ready UX 測試）。"""
+    """RA-3 Section 3 intentional behavior change：舊版預期「填值本身不
+    主動推播」，因為「已收到」Flex 原本在 webhook 同步階段（reserve_image_
+    slot() 當下）就送出了。RA-3 execution-order 修復後，webhook 同步階段
+    只回覆中性 ack（不宣稱是產品照片），真正的「已收到第 N 張照片」
+    collection Flex 改到這裡（domain 確認為 SUPPLEMENT_OR_FOOD 之後）才
+    推播；如果同時這也是最後一張、bundle 因此變成 ready 且使用者還沒按過
+    開始分析，還會再補一次「已整理完成」文字通知（Round B.2.1 Task 4 既有
+    行為，未變）。因此這裡現在會看到兩則推播：collection Flex + 已整理
+    完成文字，不再是舊版的「只有一則文字」。"""
     bundle, reservation = pmb.reserve_image_slot("u1")
     monkeypatch.setattr(main, "download_line_message_content", lambda message_id, path: path)
     monkeypatch.setattr(
@@ -198,9 +202,9 @@ def test_run_image_analysis_and_push_fills_reserved_item_silently(monkeypatch):
         "analyze_user_image_semantic_only",
         lambda path: {
             "pipeline": {"input_type": "image"},
-            "tool_stage": {"analysis_text": "OCR文字"},
+            "tool_stage": {"analysis_text": "營養標示 成分 OCR文字"},
             "combined_semantic_result": {
-                "label_information": {"brand_name": "測試品牌"},
+                "label_information": {"brand_name": "測試品牌", "active_or_key_ingredients": ["某成分"]},
                 "entities": {},
                 "claims": [],
             },
@@ -209,10 +213,12 @@ def test_run_image_analysis_and_push_fills_reserved_item_silently(monkeypatch):
     push_sent = _push_capture(monkeypatch)
     main._run_image_analysis_and_push("u1", "msg1", bundle["bundle_id"], reservation["item_id"])
 
-    # Round B.2.4 Task 13：Message Economy——「已整理完成」改回覆純文字，
-    # 不再是 Flex。
-    assert push_sent == [("text", push_sent[0][1])]
-    assert "已整理完成" in push_sent[0][1]
+    # RA-3：第一則是 domain 確認後的 collection Flex（見
+    # _push_domain_confirmed_receipt()），第二則才是既有的「已整理完成」
+    # 文字通知（Round B.2.4 Task 13：仍是純文字，不是 Flex）。
+    assert push_sent[0][0] == "flex"
+    assert push_sent[1] == ("text", push_sent[1][1])
+    assert "已整理完成" in push_sent[1][1]
     counts = pmb.get_item_status_counts(bundle)
     assert counts == {"reserved": 0, "processing": 0, "ready": 1, "failed": 0}
     assert bundle["items"][0]["label_information"]["brand_name"] == "測試品牌"
@@ -244,12 +250,22 @@ def test_run_image_analysis_and_push_safe_when_bundle_gone(monkeypatch):
     assert push_sent == []
 
 
-def test_build_multimodal_image_ack_first_flex_rest_text():
-    kind, _payload = main._build_multimodal_image_ack(1, "bid")
-    assert kind == "flex"
-    kind2, payload2 = main._build_multimodal_image_ack(2, "bid")
+def test_build_multimodal_image_ack_always_neutral_text_regardless_of_item_count():
+    """RA-3 Section 3.1 intentional behavior change：舊版第 1 張照片會直接
+    回覆完整的 collection Flex（含開始分析／取消重來按鈕），這正是 RA-3
+    稽核出的 execution-order 問題根因——domain 尚未確認前就宣稱「已收到
+    產品照片」。修正後 _build_multimodal_image_ack() 一律回覆中性文字，
+    不論第幾張照片；真正的 collection Flex／receipt text 改由
+    _push_domain_confirmed_receipt() 在背景 domain 分類完成後才推播（見
+    test_run_image_analysis_and_push_fills_reserved_item_silently）。
+    """
+    fake_bundle = {"bundle_id": "bid"}
+    kind, payload = main._build_multimodal_image_ack(1, fake_bundle)
+    assert kind == "text"
+    assert payload == main.MULTIMODAL_IMAGE_NEUTRAL_ACK_TEXT
+    kind2, payload2 = main._build_multimodal_image_ack(2, fake_bundle)
     assert kind2 == "text"
-    assert "第 2 張" in payload2
+    assert payload2 == main.MULTIMODAL_IMAGE_NEUTRAL_ACK_TEXT
 
 
 # ---------------------------------------------------------------------------

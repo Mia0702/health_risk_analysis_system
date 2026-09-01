@@ -106,7 +106,7 @@ def _patch_retrieval(monkeypatch, product_fn=None, knowledge_fn=None):
     monkeypatch.setattr(main, "run_knowledge_retrieval", knowledge_fn or _fake_knowledge_retrieval_disabled)
 
 
-def _image_pipeline_result(*, brand=None, product=None, raw_text="", active_or_key_ingredients=None):
+def _image_pipeline_result(*, brand=None, product=None, raw_text="營養標示 成分", active_or_key_ingredients=None):
     return {
         "pipeline": {"input_type": "image"},
         "original_input": {"image_path": "img.jpg"},
@@ -459,8 +459,12 @@ def test_ready_no_start_requested_text_only(monkeypatch):
     )
     push_sent2 = _push_capture(monkeypatch)
     main._run_image_analysis_and_push("u1", "msg1", bundle["bundle_id"], reservation["item_id"])
-    assert push_sent2[0][0] == "text"
-    assert "已整理完成" in push_sent2[0][1]
+    # RA-3：完全沒有文字／identity 時，domain 分類是 uncertain，這裡除了
+    # 既有的「已整理完成」ready 通知外，還會多一則 uncertain 提示（見
+    # MULTIMODAL_UNCERTAIN_DOMAIN_TEXT）；本測試只關心 ready 通知本身仍是
+    # 文字、不是 Flex，不要求它一定排在第一個。
+    assert all(kind == "text" for kind, _ in push_sent2)
+    assert any("已整理完成" in text for kind, text in push_sent2)
 
 
 def test_ready_with_start_requested_no_ready_message_auto_start(monkeypatch):
@@ -475,7 +479,7 @@ def test_ready_with_start_requested_no_ready_message_auto_start(monkeypatch):
         main, "analyze_user_image_semantic_only",
         lambda path: {
             "pipeline": {"input_type": "image"},
-            "tool_stage": {"analysis_text": ""},
+            "tool_stage": {"analysis_text": "營養標示 成分"},
             "combined_semantic_result": {"label_information": {"brand_name": "配方時代"}, "entities": {}, "claims": []},
         },
     )

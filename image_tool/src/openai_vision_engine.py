@@ -107,10 +107,18 @@ def extract_text_with_openai_vision(image_path: str) -> VisionOcrResult:
 
 
 def extract_ocr_items_from_openai_vision(image_path: str) -> list[dict]:
-    """Return a standardized OCR item list for OpenAI Vision output, including quality info."""
+    """Return a standardized OCR item list for OpenAI Vision output, including
+    quality info and the visual_domain scene hint.
+
+    RA-3 Section 3：過去 result.text 是空字串時直接回傳 []，把
+    visual_domain／visual_domain_reason 一起丟掉——這正是「完全沒有文字的
+    照片（美甲／風景／家具）沒有任何場景語意可用」的根本原因之一。這裡
+    改成只要 Vision 呼叫本身成功，就一律回傳一筆 item（text 可以是空
+    字串），讓 visual_domain 有機會被上層讀到；是否要因為沒有文字而視為
+    「無法分析」，交由呼叫端（image_analysis_service.py）依 is_readable
+    與 visual_domain 一起判斷，不在這裡就先丟棄資訊。
+    """
     result = extract_text_with_openai_vision(image_path)
-    if not result.text:
-        return []
 
     return [{
         "text": result.text,
@@ -118,4 +126,6 @@ def extract_ocr_items_from_openai_vision(image_path: str) -> list[dict]:
         "is_readable": result.is_readable,
         "quality_issue": result.quality_issue,
         "quality_note": result.quality_note,
+        "visual_domain": result.visual_domain,
+        "visual_domain_reason": result.visual_domain_reason,
     }]

@@ -216,14 +216,20 @@ def test_applicant_is_not_displayed_as_brand():
 # ---------------------------------------------------------------------------
 
 
+# Release Acceptance Fix RA-1 Section 22：Source UI Cleanup——
+# official_dataset／資料集編號／InfoId 是內部技術欄位，不得直接組進
+# user-facing 的來源說明文字（backend／product dict 本身仍完整保留這些
+# 欄位，只是不外露），改用 record_type 判斷官方資料類型的通用文字。
+
+
 def test_dataset_6951_shows_official_health_food_provenance():
     lines = build_official_provenance_lines(_HEALTH_FOOD_PRODUCT)
     assert lines is not None
     joined = "\n".join(lines)
-    assert "衛福部食藥署公開資料" in joined
-    assert "健康食品資料集" in joined
-    assert "資料集編號：6951" in joined
-    assert "InfoId：19" in joined
+    assert "衛生福利部食品藥物管理署（TFDA）" in joined
+    assert "健康食品許可資料" in joined
+    assert "資料集編號" not in joined
+    assert "InfoId" not in joined
     assert "Neo4j" not in joined
     assert "Supabase" not in joined
 
@@ -232,10 +238,10 @@ def test_dataset_9047_shows_official_tablet_capsule_provenance():
     lines = build_official_provenance_lines(_SUPPLEMENT_PRODUCT)
     assert lines is not None
     joined = "\n".join(lines)
-    assert "衛福部食藥署公開資料" in joined
-    assert "輸入錠狀膠囊狀食品查驗登記資料" in joined
-    assert "資料集編號：9047" in joined
-    assert "InfoId：23" in joined
+    assert "衛生福利部食品藥物管理署（TFDA）" in joined
+    assert "錠狀／膠囊食品查驗登記資料" in joined
+    assert "資料集編號" not in joined
+    assert "InfoId" not in joined
     assert "Neo4j" not in joined
     assert "Supabase" not in joined
 
@@ -257,7 +263,8 @@ def test_successful_neo4j_find_does_not_show_not_queried_wording():
     assert "Supabase：未執行查詢" not in flex_text
     assert "Neo4j" not in flex_text
     assert "Supabase" not in flex_text
-    assert "資料集編號：9047" in flex_text
+    assert "資料集編號" not in flex_text
+    assert "錠狀／膠囊食品查驗登記資料" in flex_text
 
 
 # ---------------------------------------------------------------------------
@@ -285,7 +292,8 @@ def test_view_sources_postback_shows_real_provenance():
     assert len(sent) == 1
     kind, text = sent[0]
     assert kind == "text"
-    assert "資料集編號：6951" in text
+    assert "健康食品許可資料" in text
+    assert "資料集編號" not in text
     assert "Neo4j" not in text
     assert "Supabase" not in text
     assert "產品資料庫" not in text

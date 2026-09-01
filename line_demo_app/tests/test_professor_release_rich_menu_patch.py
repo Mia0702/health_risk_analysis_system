@@ -41,11 +41,13 @@ def _clean_stores():
     analysis_context._reset_store_for_tests()
     main.PENDING_CLARIFICATIONS.clear()
     main.RECENT_ANALYSIS_BY_OWNER.clear()
+    main.PENDING_CONTEXTUAL_QUESTIONS_BY_OWNER.clear()
     yield
     pmb._reset_store_for_tests()
     analysis_context._reset_store_for_tests()
     main.PENDING_CLARIFICATIONS.clear()
     main.RECENT_ANALYSIS_BY_OWNER.clear()
+    main.PENDING_CONTEXTUAL_QUESTIONS_BY_OWNER.clear()
 
 
 def _text_event(user_id: str, text: str, reply_token: str = "reply-token-1"):
@@ -247,10 +249,22 @@ def test_real_effect_question_not_intercepted(monkeypatch):
 
 
 def test_real_usage_question_not_intercepted(monkeypatch):
+    """「這個怎麼吃」不得被 Rich Menu exact-match guard 攔截（本測項的
+    原始目的）。Round B.3.1 之後，這句話在完全沒有 active bundle／Recent
+    Analysis Context 時，改由 Query-First Pending（Task 9）承接——「這個」
+    是指示代名詞，沒有任何已知產品可以指涉，系統改記下問題、等使用者
+    傳照片或產品名稱，而不是直接送進一定會是「資訊不足」的完整分析
+    流程，這是本輪刻意的新行為（見 ticket Section 9 明確範例），不是
+    Rich Menu guard 誤攔截。
+    """
     calls, replies = _patch_pipeline_spies(monkeypatch)
+    assert main._match_rich_menu_text_action("這個怎麼吃") is None
     _post_callback(monkeypatch, [_text_event("u1", "這個怎麼吃")])
     assert calls["classify_intent"] == 1
-    assert any(text == main.WAITING_MESSAGES["text"] for kind, text in replies)
+    assert any("記下" in text for kind, text in replies)
+    pending = main._get_pending_contextual_questions("u1")
+    assert pending is not None
+    assert len(pending["questions"]) == 1
 
 
 # ---------------------------------------------------------------------------

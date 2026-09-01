@@ -85,6 +85,12 @@ def _analyze_openai_vision(image_path: str, save_outputs: bool = True) -> dict:
     try:
         ocr_items = extract_ocr_items_from_image(image_path, engine="openai_vision")
 
+        # RA-3 Section 3：ocr_items 現在一定至少有一筆（見
+        # extract_ocr_items_from_openai_vision() 的說明），「沒有文字」跟
+        # 「圖片本身無法判讀（反光/模糊/過暗/截斷）」是兩件不同的事——只有
+        # is_readable=False 才是真正需要使用者重拍的品質問題，不能因為
+        # 畫面單純沒有文字（例如美甲／風景照片）就一律當成 needs_retake，
+        # 那樣會把 visual_domain 判斷結果一起丟掉。
         if not ocr_items or not ocr_items[0].get("is_readable", True):
             quality_note = ocr_items[0].get("quality_note") if ocr_items else "圖片無法辨識"
             quality_issue = ocr_items[0].get("quality_issue") if ocr_items else "unknown"
@@ -101,6 +107,8 @@ def _analyze_openai_vision(image_path: str, save_outputs: bool = True) -> dict:
             image_path=image_path, text=text, evaluation=evaluation,
             output_files={"result_text_file": None, "result_json_file": None},
             model=OPENAI_VISION_MODEL,
+            visual_domain=ocr_items[0].get("visual_domain"),
+            visual_domain_reason=ocr_items[0].get("visual_domain_reason"),
         )
 
         if save_outputs:

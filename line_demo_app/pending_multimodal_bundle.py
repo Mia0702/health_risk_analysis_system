@@ -166,6 +166,13 @@ def create_bundle(owner_line_user_id: str) -> dict:
         "status": "collecting",
         "items": [],
         "supplemental_texts": [],
+        # Professor Release Round B.3 Task A：同一個 collecting session 可以
+        # 累積多個問題（見 append_question()），不再只保留「最後一題」。
+        # question_text／question_input_type／question_intent 三個舊欄位
+        # 保留、繼續同步更新（語意固定是「目前為止最後一個問題」），供尚未
+        # 改用 questions[] 的既有呼叫端／測試維持向後相容；真正的
+        # multi-question orchestration（見 main.py）一律以 questions[] 為準。
+        "questions": [],
         "question_text": None,
         "question_input_type": None,
         "question_intent": None,
@@ -342,6 +349,7 @@ def fill_reserved_image_item(
     entities: dict,
     raw_analysis_text: str,
     package_identifiers: list | None = None,
+    domain_state: str | None = None,
 ) -> bool:
     """Task 2：OCR／語意萃取成功完成時呼叫，把結果填入這個已保留好的
     item，並轉成 ready。不會新增 list 項目、不會影響其他 item 的
@@ -350,6 +358,14 @@ def fill_reserved_image_item(
     package_identifiers（Round B.2.1 Task 6）：main.py 用 deterministic
     regex 從這張圖片的 raw OCR 文字擷取出的包裝字號候選列表，與
     label_information／entities 平行儲存，不是 GPT 語意萃取的一部分。
+
+    domain_state（Final Real-LINE Acceptance Defect B）：main.py
+    ``_resolve_image_domain_state()`` 算出的這張圖片 domain 分類結果原樣
+    存進 item，不是新的生命週期狀態（跟 processing_status 完全獨立）——
+    純粹讓之後彙總 bundle 訊息（例如 ready 通知）時，可以知道「這個 ready
+    的 item 是不是證據完整的 supplement_or_food，還是只是
+    product_related_insufficient」，避免同一輪推播同時出現「部分標示不足
+    以可靠辨識」與「已整理完成」這種互相矛盾的訊息。
     """
     lock = _get_owner_lock(bundle.get("owner_line_user_id"))
     with lock:
@@ -361,6 +377,7 @@ def fill_reserved_image_item(
         item["entities"] = entities if isinstance(entities, dict) else {}
         item["raw_analysis_text"] = raw_analysis_text or ""
         item["package_identifiers"] = package_identifiers if isinstance(package_identifiers, list) else []
+        item["domain_state"] = domain_state
         item["processing_status"] = "ready"
         _touch(bundle)
         return True
@@ -381,6 +398,29 @@ def mark_item_processing_failed(bundle: dict, item_id: str) -> bool:
         return True
 
 
+def mark_item_excluded_non_domain(bundle: dict, item_id: str) -> bool:
+    """RA-3 Section 3：Image Domain Gate——這張圖片經背景分析判斷明顯不是
+    保健食品／食品（GENERAL_NON_HEALTH_PRODUCT／CLEARLY_NON_PRODUCT），不
+    得進入 merge_bundle_items() 的分析集合。刻意用獨立於 "failed" 的狀態
+    （processing_status="excluded_non_domain"），因為這不是「OCR／語意
+    萃取技術上失敗」，是「這張圖片本身跟保健食品無關」——兩者的 user-facing
+    措辭與「開始分析」guard 的失敗計數不應該混在一起（見 main.py
+    _handle_non_domain_image_excluded() 的完整說明）。跟 mark_item_
+    processing_failed() 一樣不 silent drop，item 仍保留在 bundle["items"]
+    裡供除錯使用，只是不會被 fill_reserved_image_item() 填入任何內容，
+    label_information／entities 維持空值，merge_bundle_items() 因此自然
+    不會把它納入任何 candidate。
+    """
+    lock = _get_owner_lock(bundle.get("owner_line_user_id"))
+    with lock:
+        item = _find_item(bundle, item_id)
+        if item is None:
+            return False
+        item["processing_status"] = "excluded_non_domain"
+        _touch(bundle)
+        return True
+
+
 def get_item_status_counts(bundle: dict) -> dict:
     """Task 4：Start Analysis Guard 用——依 bundle 目前每個 item 的
     processing_status 即時算出 {"reserved", "processing", "ready",
@@ -392,6 +432,21 @@ def get_item_status_counts(bundle: dict) -> dict:
         status = item.get("processing_status") or "ready"
         counts[status] = counts.get(status, 0) + 1
     return counts
+
+
+def count_insufficient_evidence_ready_items(bundle: dict) -> int:
+    """Final Real-LINE Acceptance Defect B（B3／B4）：is_bundle_ready() 本身
+    的定義完全不變（沒有 item 還在 reserved／processing 就算 ready）——這裡
+    只是額外統計「已經 ready，但 domain_state 是
+    product_related_insufficient」的張數，供 main.py 組 ready 通知文字時
+    判斷要不要改用「部分內容還需要補拍」的措辭，不影響 is_bundle_ready()／
+    check_and_consume_ready_notification() 既有的 ready 判斷邏輯本身。
+    """
+    count = 0
+    for item in bundle.get("items") or []:
+        if item.get("processing_status") == "ready" and item.get("domain_state") == "product_related_insufficient":
+            count += 1
+    return count
 
 
 def is_bundle_ready(bundle: dict) -> bool:
@@ -532,11 +587,73 @@ def set_question(bundle: dict, *, text: str, input_type: str, intent: str | None
     """Round B.1 Task 4：使用者問出明確查詢意圖時，只記錄問題與（若已知）
     對應的 intent，不在這裡觸發 finalize——finalize 一律只由使用者明確按
     「開始分析」（start_multimodal_analysis postback）觸發，見 main.py。
+
+    Round B.3：保留這個舊版單一問題入口供既有呼叫端／測試相容使用，內部
+    改為呼叫 append_question()，讓沿用舊 API 的呼叫路徑也會正確累積進
+    questions[]，不會與新版 multi-question orchestration 的資料來源分裂
+    成兩份不同步的狀態。
     """
+    append_question(bundle, text=text, input_type=input_type, intent=intent, source=input_type)
+
+
+def _normalize_question_text_for_dedupe(text: str) -> str:
+    """Round B.3 Task D：只做 NFKC 正規化＋去除前後空白的『完全相同』比對，
+    不做同義詞／模糊比對——避免長輩重複點擊送出同一句話時被記成兩筆一樣
+    的問題與答案，但不得誤判兩句意思相近、但文字不同的問題為重複。
+    """
+    import unicodedata
+
+    if not isinstance(text, str):
+        return ""
+    return unicodedata.normalize("NFKC", text).strip()
+
+
+def append_question(
+    bundle: dict,
+    *,
+    text: str,
+    input_type: str,
+    intent: str | None = None,
+    source: str = "text",
+    entities: dict | None = None,
+) -> dict:
+    """Round B.3 Task A／D：Multi-question Orchestration 的主要寫入入口——
+    把一個新問題加進 questions[]，不覆蓋前面已經記錄的問題（修正真實案例
+    「一天吃幾顆？有什麼要注意？有哪些成分？可以跟紅麴一起吃嗎」這類
+    一次問多題、或短時間連續傳多則問題時，後一題覆蓋前一題的 P0
+    correctness bug）。
+
+    完全相同（正規化後）的問題重複送出時，不重複 append（回傳
+    duplicate=True，附上既有那筆的 question_id），只做 exact／normalized
+    exact 比對，不做 fuzzy dedupe。
+
+    仍會同步更新 question_text／question_input_type／question_intent 這
+    三個舊欄位（語意固定是「目前為止最後一個問題」），維持向後相容；
+    finalize 階段的 multi-question orchestrator 一律以 questions[] 為準，
+    不讀這三個舊欄位判斷題數。
+
+    回傳 {"appended": bool, "question_id": str, "duplicate": bool}。
+    """
+    normalized = _normalize_question_text_for_dedupe(text)
+    for existing in bundle.get("questions") or []:
+        if _normalize_question_text_for_dedupe(existing.get("text")) == normalized:
+            _touch(bundle)
+            return {"appended": False, "question_id": existing["question_id"], "duplicate": True}
+
+    question_item = {
+        "question_id": uuid.uuid4().hex,
+        "text": text,
+        "intent": intent,
+        "source": source,
+        "created_at": time.time(),
+        "entities": entities if isinstance(entities, dict) else {},
+    }
+    bundle.setdefault("questions", []).append(question_item)
     bundle["question_text"] = text
     bundle["question_input_type"] = input_type
     bundle["question_intent"] = intent
     _touch(bundle)
+    return {"appended": True, "question_id": question_item["question_id"], "duplicate": False}
 
 
 def get_bundle(bundle_id: str | None, requesting_owner_id: str | None) -> dict | None:
@@ -598,6 +715,14 @@ def cancel_bundle(bundle: dict) -> None:
     lock = _get_owner_lock(bundle.get("owner_line_user_id"))
     with lock:
         bundle["status"] = "cancelled"
+        # Round B.3 Task D：明確清空 questions[]（連同舊版相容欄位），不
+        # 讓呼叫端仍持有的這個 bundle dict 參照殘留取消前記錄的問題——即使
+        # 之後這個 dict 本身已經從 _STORE／_OWNER_INDEX 移除，不會再被
+        # get_active_bundle_for_owner()／get_bundle() 查到。
+        bundle["questions"] = []
+        bundle["question_text"] = None
+        bundle["question_input_type"] = None
+        bundle["question_intent"] = None
         _STORE.pop(bundle["bundle_id"], None)
         owner = bundle.get("owner_line_user_id")
         if owner and _OWNER_INDEX.get(owner) == bundle["bundle_id"]:

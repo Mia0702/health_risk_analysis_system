@@ -128,6 +128,8 @@ def build_openai_vision_result_payload(
     evaluation: dict,
     output_files: dict,
     model: str = "gpt-5.4-mini",
+    visual_domain: str | None = None,
+    visual_domain_reason: str | None = None,
 ) -> dict:
     return {
         "status": "success",
@@ -135,6 +137,15 @@ def build_openai_vision_result_payload(
         "analysis": _build_openai_vision_analysis_block(model),
         "ocr_result": _build_openai_vision_ocr_result_block(text, evaluation or {}),
         "mode_evaluations": None,
+        # RA-3 Section 3：Image Domain Gate 用的場景分類 hint，來自同一次
+        # 既有的 Vision 呼叫（見 openai_vision_engine.py），不是另外多打
+        # 的 API call；沒有值時（例如非 openai_vision 引擎）固定是 None，
+        # 呼叫端必須容忍缺值。
+        "visual_domain_hint": (
+            {"domain": visual_domain, "reason": visual_domain_reason}
+            if visual_domain is not None
+            else None
+        ),
         "outputs": {
             "result_text_file": output_files.get("result_text_file"),
             "result_json_file": output_files.get("result_json_file"),

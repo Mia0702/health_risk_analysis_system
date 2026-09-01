@@ -44,3 +44,20 @@ def extract_text_from_image_tool_result(result: dict) -> str:
         )
 
     return extracted_text
+
+
+def extract_visual_domain_hint_from_image_tool_result(result: dict) -> dict | None:
+    """RA-3 Section 3：取出 image_tool 這次分析（同一次既有的 Vision 呼叫，
+    見 image_tool/src/openai_vision_engine.py）附帶的場景分類 hint
+    （{"domain", "reason"}），純讀取、不重新呼叫任何 API、不拋例外——
+    找不到就回傳 None，讓呼叫端（line_demo_app 的 Pending Bundle domain
+    gate）可以安全地把它當成「這次沒有場景 hint 可用」處理，不影響既有
+    extract_text_from_image_tool_result() 的既有錯誤行為（那個函式在
+    OCR 文字為空時仍然維持既有的 raise，本函式是額外、平行的唯讀查詢）。
+    """
+    if not isinstance(result, dict):
+        return None
+    hint = result.get("visual_domain_hint")
+    if not isinstance(hint, dict) or not hint.get("domain"):
+        return None
+    return {"domain": hint.get("domain"), "reason": hint.get("reason")}

@@ -302,6 +302,73 @@ def _extract_claim_text(claim: dict) -> str:
     return str(claim)
 
 
+# ---------------------------------------------------------------------------
+# Final Release Stabilization Section 12-13：Label Claim Scoping——package
+# semantic extraction 可能把用法／藥物注意事項／保存方式／投保說明／過敏
+# 警語／每日上限誤判成 advertising claim，進而讓 Risk Agent 誤判 medium／
+# high risk。這裡在 claim 進入風險關鍵字比對／claim_category／red_flag
+# 計分之前，先過濾掉與既有 label_information.usage／warnings／allergen_info
+# 高度重疊、或明顯是安全提醒／保存方式／投保客服等行政資訊的項目——這些
+# 仍完整保留在包裝證據本身（呼叫端顯示包裝資訊時不受影響），只是不讓它們
+# 被當成廣告宣稱評分。真正的行銷宣稱（促進代謝／改善睡眠／治療...／
+# 保證...）不受影響，仍會進 Scam／Risk Analysis。
+# ---------------------------------------------------------------------------
+
+_PACKAGE_SAFETY_OR_ADMIN_EXCLUSION_TERMS = [
+    # 保存方式
+    "置於陰涼", "避免陽光直射", "常溫保存", "冷藏保存", "遠離兒童", "開封後",
+    "保存期限", "保存方式",
+    # 投保／客服／行政資訊
+    "投保", "產品責任險", "客服專線", "統一編號", "如有疑問請洽", "服務專線",
+    # 醫療安全提醒（提醒諮詢醫師／藥師，不是宣稱療效）
+    "請洽詢醫師", "請詢問醫師", "請洽詢藥師", "請詢問藥師", "請先諮詢", "服藥者",
+    "孕婦", "哺乳", "慢性病患者", "特殊疾病", "如有不適請停止使用",
+]
+
+
+def _is_label_safety_or_administrative_text(claim_text: str, reference_texts: list[str]) -> bool:
+    """判斷這段 claim 文字是不是其實只是既有 label 欄位（用法／警語／過敏原）
+    的重複，或是明顯的保存方式／投保客服／醫療安全提醒——這些不是廣告
+    宣稱，不該被拿去做風險關鍵字比對。"""
+    if not claim_text or not claim_text.strip():
+        return False
+    normalized_claim = _normalize_dedupe_text(claim_text)
+    for reference in reference_texts:
+        normalized_reference = _normalize_dedupe_text(reference)
+        if not normalized_reference:
+            continue
+        if normalized_claim in normalized_reference or normalized_reference in normalized_claim:
+            return True
+    return any(term in claim_text for term in _PACKAGE_SAFETY_OR_ADMIN_EXCLUSION_TERMS)
+
+
+def sanitize_package_claims_for_risk(claims: list, label_info: dict) -> list:
+    """Section 12：回傳過濾後的 claims 清單，供風險關鍵字比對／
+    claim_category／red_flag 計分使用；不修改、不刪除呼叫端顯示包裝資訊
+    時使用的原始 claims（呼叫端如需完整包裝內容，應另外讀取
+    label_information 本身，不是這裡回傳的過濾清單）。
+    """
+    if not isinstance(claims, list):
+        return []
+    label_info = label_info if isinstance(label_info, dict) else {}
+    reference_texts = [str(label_info.get("usage") or "")]
+    for key in ("warnings", "allergen_info"):
+        values = label_info.get(key)
+        if isinstance(values, list):
+            reference_texts.extend(str(v) for v in values if isinstance(v, str))
+    reference_texts = [text for text in reference_texts if text.strip()]
+
+    sanitized = []
+    for claim in claims:
+        if not isinstance(claim, dict):
+            continue
+        claim_text = _extract_claim_text(claim)
+        if _is_label_safety_or_administrative_text(claim_text, reference_texts):
+            continue
+        sanitized.append(claim)
+    return sanitized
+
+
 def _collect_claims(semantic_data: dict) -> list[dict]:
     if not isinstance(semantic_data, dict):
         return []
@@ -463,12 +530,20 @@ def _format_interaction_items(raw: list) -> list[dict]:
         if not isinstance(item, dict):
             continue
         severity = str(item.get("severity") or "unknown").lower()
+        reason_mechanism = item.get("reason_mechanism") or ""
         warnings.append(
             {
                 "subject": item.get("subject", ""),
                 "object": item.get("object", ""),
                 "severity": severity if severity in {"high", "medium", "low"} else "unknown",
-                "description": item.get("reason_mechanism") or item.get("description") or "",
+                # RA-3 P1-high Defect 1：description 保留既有 fallback 相容行為
+                # （原本呼叫端只讀 description），但 reason_mechanism 必須原樣保留
+                # 成獨立欄位——has_meaningful_interaction_detail()／
+                # build_interaction_detail_view() 都是直接讀 reason_mechanism，
+                # 之前這裡沒有輸出這個 key，導致 Information Gain Gate 永遠拿到
+                # 空值、誤判成「沒有額外證據」而隱藏「查看判斷依據」按鈕。
+                "reason_mechanism": reason_mechanism,
+                "description": reason_mechanism or item.get("description") or "",
                 "symptoms": item.get("symptoms") or "",
                 "recommendation": item.get("recommendation") or "Consult a qualified clinician or pharmacist.",
             }
@@ -1190,6 +1265,11 @@ def generate_demo_report(pipeline_result: dict) -> dict:
     label_info = _extract_label_information(semantic_source)
     entities = _extract_entities(semantic_source)
     claims = _collect_claims(semantic_source)
+    # Final Release Stabilization Section 12：進入風險關鍵字比對／
+    # claim_category／red_flag 計分之前，先過濾掉用法／警語／保存方式／
+    # 投保客服／醫療安全提醒這類非行銷宣稱內容，避免包裝上的安全警語
+    # 本身把產品誤判成 medium／high 廣告風險。
+    claims = sanitize_package_claims_for_risk(claims, label_info)
     evidence_mentions = semantic_source.get("evidence_mentions") if isinstance(semantic_source, dict) else None
     if not isinstance(evidence_mentions, list):
         evidence_mentions = []
@@ -1265,9 +1345,23 @@ def generate_demo_report(pipeline_result: dict) -> dict:
             or bool(set(all_flags) & HIGH_RISK_FLAGS)
             or bool(matched_high_keywords)
         )
+    # RA-2 Section 6：跟高風險訊號的邏輯一致——「health_benefit／
+    # disease_prevention」這兩個 claim_category，在海外法規分類產品（例如
+    # 日本「指定医薬部外品」常見的「整腸」「便秘改善」）上是合法的既有法規
+    # 分類用語，不是台灣一般食品的誇大健康宣稱，不能單獨讓 risk_level 被
+    # 拉到 medium。MEDIUM_RISK_FLAGS（模糊科學話術、權威／名人背書、
+    # 突破式話術）與 matched_medium_keywords（誇大行銷關鍵字）代表的是與
+    # 法規分類無關的話術風險特徵，不受這裡影響。
+    is_medical_category_only_signal = (
+        risk_regulatory_scope == "foreign_regulated_product"
+        and any(category in claim_categories for category in ["health_benefit", "disease_prevention"])
+    )
     has_medium_signal = (
         bool(set(all_flags) & MEDIUM_RISK_FLAGS)
-        or any(category in claim_categories for category in ["health_benefit", "disease_prevention"])
+        or (
+            not is_medical_category_only_signal
+            and any(category in claim_categories for category in ["health_benefit", "disease_prevention"])
+        )
         or bool(matched_medium_keywords)
     )
 
@@ -1775,6 +1869,87 @@ def _apply_safety_query_conclusion(report: dict, emoji: str, message: str) -> di
     return report
 
 
+# ---------------------------------------------------------------------------
+# RA-3 Section 5：claim_analysis_query 專屬包裝——「這個真的有效嗎？」不得
+# 再用完整 generate_demo_report()／build_risk_report_flex() 的通用風險
+# 報告卡當 Primary（那張卡回答的是「這次內容整體風險層級」，不是使用者
+# 真正問的「這幾個宣稱能不能信」）。這裡在 generate_demo_report() 之上
+# 另外抽出最多 3 個主要宣稱，依現有 evidence 決定判斷結果，不修改
+# generate_demo_report() 本身、不新增風險計分邏輯。
+# ---------------------------------------------------------------------------
+
+CLAIM_VERDICT_OFFICIAL_EVIDENCE = "有官方產品核准證據"
+CLAIM_VERDICT_SOURCED_BUT_INSUFFICIENT = "有來源佐證，但不足以驗證效果"
+CLAIM_VERDICT_PACKAGE_OR_AD_ONLY = "僅在包裝／廣告看到，尚無法驗證"
+CLAIM_VERDICT_UNDETERMINED = "無法判定"
+
+CLAIM_ANALYSIS_NO_CLAIMS_MESSAGE = "目前沒有辨識到明確的功效宣稱內容，無法針對宣稱進行分析。"
+CLAIM_ANALYSIS_DEFAULT_CONCLUSION = "目前不能只靠這些宣稱內容確認效果是否屬實。"
+
+
+def _classify_claim_verdict(claim: dict, product_found_with_official_claim: bool, has_specific_evidence: bool) -> str:
+    """依現有 evidence 決定判斷結果，不得固定寫「未驗證」。"""
+    if product_found_with_official_claim:
+        return CLAIM_VERDICT_OFFICIAL_EVIDENCE
+    if has_specific_evidence:
+        return CLAIM_VERDICT_SOURCED_BUT_INSUFFICIENT
+    claim_text = str((claim or {}).get("claim_text") or "").strip()
+    if not claim_text:
+        return CLAIM_VERDICT_UNDETERMINED
+    return CLAIM_VERDICT_PACKAGE_OR_AD_ONLY
+
+
+def generate_claim_analysis_report(pipeline_result: dict) -> dict:
+    """claim_analysis_query（「這個真的有效嗎？」類提問）專屬包裝，只在
+    generate_demo_report() 回傳結果之上包一層，不修改 generate_demo_report()
+    本身，只影響 claim_analysis_query 這個意圖。
+
+    5.3 含量 != 效果、5.4 背書 != 效果：這裡不新增額外的含量／背書偵測，
+    沿用既有 claim_category／possible_red_flags（vague_scientific_claim／
+    celebrity_or_expert_authority_claim 等既有分類），只是不把它們的判斷
+    結果講成「效果已證實」，見 _classify_claim_verdict() 的保守用詞。
+    """
+    report = generate_demo_report(pipeline_result)
+
+    semantic_source = _extract_semantic_source(pipeline_result)
+    label_info = _extract_label_information(semantic_source)
+    claims = _collect_claims(semantic_source)
+    claims = sanitize_package_claims_for_risk(claims, label_info)
+
+    evidence_mentions = semantic_source.get("evidence_mentions") if isinstance(semantic_source, dict) else None
+    if not isinstance(evidence_mentions, list):
+        evidence_mentions = []
+    has_specific_evidence = any(
+        isinstance(mention, dict) and mention.get("is_specific") for mention in evidence_mentions
+    )
+
+    product_stage = _extract_product_retrieval_stage(pipeline_result)
+    product = product_stage.get("product") if isinstance(product_stage.get("product"), dict) else {}
+    # 5.5 官方 Product Record：官方有產品紀錄不等於廣告每一項宣稱都成立，
+    # 官方查不到也不等於宣稱一定是假——這裡只在「真的查到官方核准功效
+    # 分類」時，才把這個當成單一項可信證據來源，不是「官方查到產品」就
+    # 全部宣稱都算數。
+    product_found_with_official_claim = product_stage.get("status") == "found" and bool(
+        product.get("approved_health_claim") or product.get("category")
+    )
+
+    claim_views = []
+    for claim in claims[:3]:
+        claim_text = _extract_claim_text(claim)
+        if not claim_text:
+            continue
+        verdict = _classify_claim_verdict(claim, product_found_with_official_claim, has_specific_evidence)
+        claim_views.append({"claim_text": claim_text, "verdict": verdict})
+
+    report["claim_views"] = claim_views
+    report["claim_overflow_count"] = max(0, len(claims) - len(claim_views))
+    report["conclusion_text"] = (
+        CLAIM_ANALYSIS_DEFAULT_CONCLUSION if claim_views else CLAIM_ANALYSIS_NO_CLAIMS_MESSAGE
+    )
+    report["conclusion_emoji"] = "⚪"
+    return report
+
+
 def generate_safety_query_report(pipeline_result: dict) -> dict:
     """safety_query（「這樣能吃嗎／安全嗎」類提問）專用包裝，只在
     generate_demo_report() 回傳結果之上包一層，不修改 generate_demo_report()
@@ -1791,6 +1966,7 @@ def generate_safety_query_report(pipeline_result: dict) -> dict:
     report = generate_demo_report(pipeline_result)
 
     if report.get("risk_level") in {"high", "medium"}:
+        report["safety_reasons"] = build_safety_query_reasons(report, pipeline_result)
         return report
 
     interaction_warnings = report.get("interaction_warnings") or []
@@ -1801,7 +1977,9 @@ def generate_safety_query_report(pipeline_result: dict) -> dict:
             f"「{subject}」和「{top.get('object', '')}」一起使用需要留意，"
             "建議先問過醫師或藥師，確認能不能和您目前服用的藥物或食品一起使用。"
         )
-        return _apply_safety_query_conclusion(report, "🟡", message)
+        report = _apply_safety_query_conclusion(report, "🟡", message)
+        report["safety_reasons"] = build_safety_query_reasons(report, pipeline_result)
+        return report
 
     product_stage = _extract_product_retrieval_stage(pipeline_result)
     if product_stage.get("status") == "found":
@@ -1809,7 +1987,79 @@ def generate_safety_query_report(pipeline_result: dict) -> dict:
     else:
         message = SAFETY_QUERY_INSUFFICIENT_EVIDENCE_MESSAGE
 
-    return _apply_safety_query_conclusion(report, "⚪", message)
+    report = _apply_safety_query_conclusion(report, "⚪", message)
+    report["safety_reasons"] = build_safety_query_reasons(report, pipeline_result)
+    return report
+
+
+# RA-3 Section 4：Safety Primary Contract——「這個安全嗎？」不得再用完整
+# generate_demo_report()／build_risk_report_flex() 的通用風險報告卡當
+# Primary（那張卡會塞完整法規段落／來源段落／成分列表／宣稱列表，答非所
+# 問）。這裡只從既有 report 欄位（不重新計算任何風險分數）依優先順序抽出
+# 最多 3 點「為什麼」，供 templates.py::build_safety_query_flex() 使用。
+def build_safety_query_reasons(report: dict, pipeline_result: dict | None = None) -> list[str]:
+    """依優先順序：1) 已知 interaction／medication concern 2) package
+    warnings 3) expiry warning 4) important ingredient evidence
+    5) regulatory/evidence limitation 6) claim-screening concern。
+    最多回傳 3 點，不因為資料多就全塞。
+    """
+    reasons: list[str] = []
+
+    interaction_warnings = report.get("interaction_warnings") or []
+    if interaction_warnings:
+        top = interaction_warnings[0]
+        reasons.append(
+            f"「{top.get('subject', '')}」與「{top.get('object', '')}」的搭配需要留意"
+            + (f"（{top.get('symptoms')}）" if top.get("symptoms") else "")
+        )
+
+    precautions = report.get("precautions") or []
+    real_precautions = [p for p in precautions if "本次未標示" not in p]
+    if real_precautions and len(reasons) < 3:
+        reasons.append(f"包裝標示注意事項：{real_precautions[0]}")
+
+    expiry_evidence = None
+    if isinstance(pipeline_result, dict):
+        expiry_evidence = (pipeline_result.get("multimodal_bundle_stage") or {}).get("expiry_evidence")
+    if isinstance(expiry_evidence, dict) and expiry_evidence.get("is_expired") and len(reasons) < 3:
+        expiry_display = expiry_evidence.get("expiry_date_normalized") or expiry_evidence.get("expiry_date_raw")
+        reasons.append(f"包裝標示的有效期限為 {expiry_display}，已經過期")
+
+    active_ingredients = report.get("active_ingredients") or []
+    real_ingredients = [i for i in active_ingredients if "本次未能辨識" not in i]
+    if real_ingredients and not interaction_warnings and len(reasons) < 3:
+        reasons.append(f"偵測到主要成分：{'、'.join(real_ingredients[:3])}，是否適合仍需依個人狀況判斷")
+
+    if report.get("risk_regulatory_scope") == "foreign_regulated_product" and len(reasons) < 3:
+        reasons.append("包裝屬於海外法規分類產品，台灣官方查證結果可能有限")
+    elif not report.get("product_identified") and len(reasons) < 3:
+        reasons.append("目前沒有足夠的產品身分資訊可供查證")
+
+    if report.get("risk_level") in {"high", "medium"} and not report.get("is_interaction_driven") and len(reasons) < 3:
+        reasons.append("宣稱內容包含需要查證的字眼，尚無法確認效果是否屬實")
+
+    return reasons[:3]
+
+
+# ---------------------------------------------------------------------------
+# Final Real-LINE Acceptance Defect C：general 意圖的 Primary 呈現不得再用
+# build_risk_report_flex()（完整風險報告：法規段落／來源段落／成分列表／
+# 宣稱列表／AI 摘要／本次重點全部塞在同一張卡）當 Primary——這張卡是
+# REPORT_BUILDERS 裡唯一還指向 build_risk_report_flex() 的意圖，只換
+# 呈現層，不修改、不刪除 generate_demo_report() 既有的風險計分／證據判斷
+# 邏輯本身（safety／evidence logic 完全保留）。
+# ---------------------------------------------------------------------------
+
+
+def generate_general_query_report(pipeline_result: dict) -> dict:
+    """general 意圖專屬包裝，只在 generate_demo_report() 回傳結果之上包一層，
+    抽出最多 3 點理由供 templates.build_general_query_flex() 的 compact 卡
+    使用；conclusion_text／conclusion_emoji／risk_level 等既有欄位完全沿用
+    generate_demo_report() 的計算結果，不重新計分。
+    """
+    report = generate_demo_report(pipeline_result)
+    report["general_reasons"] = build_safety_query_reasons(report, pipeline_result)
+    return report
 
 
 def _limit_text_local(value: str, limit: int) -> str:
@@ -2367,6 +2617,35 @@ def _dedupe_list(items: Any) -> list[str]:
     return seen
 
 
+# Release Acceptance Fix RA-1 Task G／Section 18：同 multimodal_merge.py
+# 的多語言成分名稱顯示正規化（セサミン＝芝麻素、ビタミンE＝維生素E），
+# 這裡獨立維護一份（既有慣例：跨模組不互相 import 私有正規化函式），只
+# 用於「主要成分」顯示清單去重，不影響 raw label（完整標示）本身。
+_INGREDIENT_DISPLAY_CANONICAL_MAP = {
+    "セサミン": "芝麻素",
+    "ビタミンe": "維生素E",
+    "ビタミンd": "維生素D",
+    "vitamin e": "維生素E",
+    "vitamin d": "維生素D",
+    "vitamin c": "維生素C",
+    "vitamin b": "維生素B",
+}
+
+
+def _dedupe_canonical_ingredients(items: Any) -> list[str]:
+    if not isinstance(items, list):
+        return []
+    seen: list[str] = []
+    for item in items:
+        text = str(item).strip()
+        if not text:
+            continue
+        canonical = _INGREDIENT_DISPLAY_CANONICAL_MAP.get(text.lower(), text)
+        if canonical not in seen:
+            seen.append(canonical)
+    return seen
+
+
 # ---------------------------------------------------------------------------
 # A. 產品查詢卡 (product_query)
 # ---------------------------------------------------------------------------
@@ -2447,9 +2726,23 @@ def generate_product_query_report(pipeline_result: dict) -> dict:
     #   - 有辨識到，資料庫也查到了 → 直接呈現查到的官方資料，不需要額外提示
     product_identified = bool(raw_product_name) or bool(raw_brand_name)
     database_incomplete_note = None
+    # Release Candidate R1 Section 13-17：not_found 時是否已經有可用的包裝
+    # 證據（成分／用法／警語／包裝標示用途任一項存在），決定顯示 STATE D
+    # （不是查無資料，仍可用包裝內容回答）還是 STATE E（真的資訊不足，
+    # 下一步是補拍照片）；只新增這個旗標與 next_step_note 供 templates.py
+    # 使用，不變動既有 conclusion_text 措辭（避免影響既有斷言）。
+    package_evidence_available = bool(
+        package_labeled_purpose_texts
+        or _dedupe_list(label_info.get("warnings"))
+        or _dedupe_list(label_info.get("active_or_key_ingredients"))
+        or _dedupe_list(label_info.get("ingredients"))
+        or (label_info.get("usage") or "").strip()
+    )
+    next_step_note = None
     if not product_identified:
         conclusion_emoji, conclusion_text = "⚪", "資訊不足，請補充完整的品牌與產品名稱，或提供更清楚的照片。"
         ai_summary = "這次提供的資訊還不足以辨識出明確的產品或品牌名稱，建議提供更完整的照片或描述，以便進一步查詢。"
+        next_step_note = "請補拍產品正面、背面或成分／注意事項標示。"
     elif product_stage.get("status") != "found":
         # Answer-First, Compact UX Patch Task K：not_found ≠ illegal，這個
         # 不變量在 product_query 卡也要保留，不是只有 registration_query 才有。
@@ -2474,9 +2767,75 @@ def generate_product_query_report(pipeline_result: dict) -> dict:
                 "包裝上標示的用途／功效為：" + "、".join(package_labeled_purpose_texts) + "。"
                 "這是包裝本身的標示內容，不是台灣官方核准的健康食品功效。"
             )
+        next_step_note = (
+            "查看完整標示／資料來源了解更多。"
+            if package_evidence_available
+            else "請補拍產品正面、背面或成分／注意事項標示，以便進一步查證。"
+        )
     else:
-        conclusion_emoji, conclusion_text = "🟢", "已透過官方登記資料庫查詢到這項產品的資料。"
-        ai_summary = f"根據官方登記資料庫查詢結果，這項產品是「{product_name}」（品牌：{brand_name}），以下為查詢到的官方資訊。"
+        product = product_stage.get("product") or {}
+        match_type = product_stage.get("match_type") or product.get("match_type")
+        # Final Release Stabilization Section 7：所有「查到官方紀錄」的
+        # presentation 分支都改讀這個統一狀態，不再各自重複判斷
+        # status_conflict_flag／record_type——record_type 只描述資料類型，
+        # 不代表現行有效性，兩者混為一談正是歷史許可紀錄被誤呈現成
+        # 「✅ 查到健康食品許可」的根因。
+        regulatory_state = resolve_regulatory_evidence_state(product_stage)
+
+        # Release Candidate R1 Section 15：status_conflict_flag 為 True 時，
+        # 誠實並列官方資料 A／B 兩個互相矛盾的狀態欄位，絕對不能自行合併
+        # 判斷成「目前核可」或「已失效」其中一種。
+        if regulatory_state == REGULATORY_STATE_STATUS_CONFLICT:
+            observed_status = product.get("certificate_status") or product.get("status") or "未知"
+            status_suffix = product.get("status_suffix_raw") or "未知"
+            conclusion_emoji, conclusion_text = (
+                "⚠️",
+                "查到官方紀錄，但官方狀態欄位存在不一致："
+                f"官方資料A：依擷取日狀態：{observed_status}；"
+                f"官方資料B：字號附註：{status_suffix}。"
+                "目前無法僅依這筆資料確認其最新有效狀態，建議查看 TFDA 官方產品頁。",
+            )
+            ai_summary = (
+                f"根據官方登記資料庫查詢結果，這項產品是「{product_name}」（品牌：{brand_name}），"
+                "但官方資料本身的狀態欄位存在不一致，請以 TFDA 官方產品頁為準，本系統不自行判定其最新有效狀態。"
+            )
+        elif regulatory_state == REGULATORY_STATE_HISTORICAL_OFFICIAL_RECORD:
+            # Section 8：status_suffix_raw 明確指出已失效／註銷／廢止／
+            # 撤銷時，即使沒有被 Registry Sync 標記為 status_conflict，
+            # 也絕對不能顯示「✅ 查到健康食品許可」——那筆許可字號本身
+            # 已經不具現行效力，只能呈現成「歷史許可資料」。
+            status_suffix = product.get("status_suffix_raw") or ""
+            conclusion_emoji, conclusion_text = (
+                "⚠️",
+                "查到歷史健康食品許可資料，但目前有效狀態無法確認。"
+                + (f"官方字號附註：{status_suffix}。" if status_suffix else ""),
+            )
+            ai_summary = (
+                f"根據官方登記資料庫查詢結果，「{product_name}」（品牌：{brand_name}）曾有健康食品許可紀錄，"
+                "但官方字號附註顯示這筆許可可能已不具現行效力，建議至 TFDA 官方頁面重新查證目前狀態，"
+                "不代表目前仍為有效的健康食品許可。"
+            )
+        elif regulatory_state == REGULATORY_STATE_OFFICIAL_REGISTRATION_RECORD:
+            conclusion_emoji, conclusion_text = (
+                "✅",
+                "查到錠狀／膠囊食品登記紀錄。這不等於健康食品許可，也不代表已核准保健功效。",
+            )
+            ai_summary = f"根據官方登記資料庫查詢結果，這項產品是「{product_name}」（品牌：{brand_name}），以下為查詢到的登記資訊。"
+        elif regulatory_state == REGULATORY_STATE_CURRENT_OFFICIAL_RECORD:
+            conclusion_emoji, conclusion_text = "✅", "查到健康食品許可。"
+            ai_summary = f"根據官方登記資料庫查詢結果，這項產品是「{product_name}」（品牌：{brand_name}），以下為查詢到的官方許可資訊。"
+        else:
+            conclusion_emoji, conclusion_text = "🟢", "已透過官方登記資料庫查詢到這項產品的資料。"
+            ai_summary = f"根據官方登記資料庫查詢結果，這項產品是「{product_name}」（品牌：{brand_name}），以下為查詢到的官方資訊。"
+
+        if match_type == "alias_exact":
+            conclusion_text += "（已透過舊品名找到目前官方紀錄）"
+
+        next_step_note = (
+            "此連結供重新查詢目前狀態，歷史資料不代表現行許可。"
+            if regulatory_state in (REGULATORY_STATE_HISTORICAL_OFFICIAL_RECORD, REGULATORY_STATE_STATUS_CONFLICT)
+            else "查看官方警語／資料來源了解更多。"
+        )
 
     key_points = [
         f"產品名稱：{product_name}",
@@ -2484,6 +2843,25 @@ def generate_product_query_report(pipeline_result: dict) -> dict:
         f"相關產品共 {len(products)} 項" if products else "本次未找到其他相關產品。",
     ]
     recommendations = ["如需確認正確性，請至品牌官方網站或衛生福利部食品藥物管理署（TFDA）查詢。"]
+
+    # Final Release Stabilization Section 10：歷史許可資料（許可字號／
+    # 申請商／官方警語／宣稱）可以保留給使用者參考，但必須明確標
+    # 「【歷史許可資料】」，不能寫成「目前產品含...」這種暗示現行有效的
+    # 措辭。
+    if product_stage.get("status") == "found" and resolve_regulatory_evidence_state(product_stage) in (
+        REGULATORY_STATE_HISTORICAL_OFFICIAL_RECORD,
+        REGULATORY_STATE_STATUS_CONFLICT,
+    ):
+        historical_product = product_stage.get("product") or {}
+        historical_license = historical_product.get("license_no")
+        historical_applicant = historical_product.get("applicant")
+        if historical_license or historical_applicant:
+            historical_line = "【歷史許可資料】曾記載："
+            if historical_license:
+                historical_line += f"許可字號：{historical_license}；"
+            if historical_applicant:
+                historical_line += f"申請商：{historical_applicant}。"
+            key_points.append(historical_line)
 
     # Answer-First, Compact UX Patch Task K：主卡只顯示 Top 3 成分（例如圖片
     # OCR 已經取得完整成分表時，也不得整段塞進主卡），完整成分清單仍保留在
@@ -2502,6 +2880,8 @@ def generate_product_query_report(pipeline_result: dict) -> dict:
     # 「查看完整標示」postback 才會完整列出。
     top_warnings = _dedupe_list(label_info.get("warnings"))[:1]
 
+    found_product = product_stage.get("product") or {} if product_stage.get("status") == "found" else {}
+
     return {
         "title": "產品查詢",
         "input_type": _extract_input_type(pipeline_result),
@@ -2514,6 +2894,58 @@ def generate_product_query_report(pipeline_result: dict) -> dict:
         "product_identified": product_identified,
         "no_product_message": "資訊不足，請補充完整的品牌與產品名稱，或提供更清楚的照片。",
         "database_incomplete_note": database_incomplete_note,
+        # Release Candidate R1 Section 13-17：Universal Product Verification
+        # 5-state 呈現所需的額外欄位，templates.py 依此決定按鈕數量／
+        # 免責聲明／下一步文案，不影響既有欄位的既有行為。
+        "record_type": found_product.get("record_type"),
+        "status_conflict_flag": bool(found_product.get("status_conflict_flag")),
+        # Final Release Stabilization Section 7：統一狀態，templates.py／
+        # 其他呼叫端一律應該讀這個欄位判斷「歷史 vs 現行」，不要各自重新
+        # 讀 record_type／status_conflict_flag 組合判斷一次。
+        "regulatory_evidence_state": resolve_regulatory_evidence_state(product_stage),
+        "status_suffix_raw": found_product.get("status_suffix_raw"),
+        "match_type": product_stage.get("match_type") or found_product.get("match_type"),
+        "license_no": found_product.get("license_no"),
+        "applicant": found_product.get("applicant"),
+        "package_evidence_available": package_evidence_available,
+        "next_step_note": next_step_note,
+        # Release Candidate R1 Section 13, 41：product_identified 只代表
+        # 「有沒有辨識出品牌／品名」，不代表官方資料庫真的查到——STATE D
+        # （not_found+package）也會 product_identified=True，但按鈕數量／
+        # 呈現規格跟 STATE A／B（真的查到）不同，templates.py 需要這個
+        # 明確旗標才能正確區分，不能只靠 product_identified。
+        "is_found_in_database": product_stage.get("status") == "found",
+        # Release Acceptance Fix RA-1 Section 23：Evidence-aware
+        # Buttons——「查看完整標示」只在真的有包裝／標示證據時才顯示，
+        # 避免按下去只得到「本次沒有任何標示」這種沒有價值的按鈕。純文字
+        # product-name-only 查詢（例如「威望身寶寧」，從未拍過照片）沒有
+        # 任何一項時，這裡會是 False。
+        #
+        # RA-2 Section 9：label_info 是語意萃取（GPT）的 label_information，
+        # 不是官方資料庫欄位，所以「有沒有值」本身確實代表「這次語意萃取
+        # 真的有結構化標示資料」，方向是對的；但純文字訊息（input_type ==
+        # "text"）也可能讓 GPT 從使用者輸入的句子裡帶出 ingredients／usage
+        # 之類的欄位（例如「台糖精選魚油膠囊 含Omega-3 有效嗎」），這並不是
+        # 「真的看過包裝／照片」，只是使用者自己打字提到的內容——這裡額外
+        # 要求 input_type == "image"（唯一代表「這次真的處理過照片」的
+        # 訊號，多圖 Bundle finalize 也固定填 "image"），避免文字訊息被誤判
+        # 成「有完整標示證據可以查看」而顯示「查看完整標示」按鈕，結果按下
+        # 去才發現根本沒有拍過任何照片。
+        "has_full_label_evidence": bool(
+            _extract_input_type(pipeline_result) == "image"
+            and (
+                _dedupe_list(label_info.get("ingredients"))
+                or _dedupe_list(label_info.get("warnings"))
+                or (label_info.get("usage") or "").strip()
+                or (label_info.get("net_content") or "").strip()
+                or _dedupe_list(label_info.get("allergen_info"))
+            )
+        ),
+        # Final Real-LINE Acceptance Defect 3：這次使用者提供內容的來源類型
+        # （包裝／零售頁面／廣告／純文字），供 templates.py 決定「查看完整
+        # 標示」是否該改用「查看辨識內容」這種不預設是官方包裝證據的中性
+        # 措辭——not_found／零售頁面截圖不得被講成「完整標示」。
+        "evidence_source_type": resolve_evidence_source_type(pipeline_result),
         "top_ingredients": top_ingredients,
         "top_warnings": top_warnings,
         "product_name": product_name,
@@ -2537,6 +2969,11 @@ def generate_product_query_report(pipeline_result: dict) -> dict:
         "foreign_product_evidence": (pipeline_result.get("multimodal_bundle_stage") or {}).get(
             "foreign_product_evidence"
         ),
+        # RA-2 Section 7：只有 Bundle（多圖）流程才可能有值（見
+        # multimodal_merge._extract_expiry_date_evidence()）；純包裝觀察，
+        # templates.py 依 is_expired 決定是否顯示過期警告，優先權高於成分
+        # 作用顯示（見該函式對 manufacture-date-only／未來日期的處理）。
+        "expiry_evidence": (pipeline_result.get("multimodal_bundle_stage") or {}).get("expiry_evidence"),
     }
 
 
@@ -2745,14 +3182,40 @@ def build_official_provenance_lines(
     if isinstance(product, dict):
         dataset_id = product.get("source_dataset_id")
         if dataset_id is not None:
-            dataset_label = SOURCE_DATASET_LABELS.get(dataset_id) or product.get("source_type") or "衛福部食藥署公開資料"
-            lines = ["衛福部食藥署公開資料", dataset_label, f"資料集編號：{dataset_id}"]
-            info_id = product.get("source_info_id")
-            if info_id is not None:
-                lines.append(f"InfoId：{info_id}")
-            source_url = product.get("source_url")
-            if source_url:
-                lines.append(f"官方資料連結：{source_url}")
+            # Release Acceptance Fix RA-1 Section 22：Source UI Cleanup——
+            # official_dataset／資料集編號／InfoId 是內部技術欄位（backend
+            # log／debug 仍完整保留在 product dict 本身，這裡只是不把它們
+            # 組進使用者看得到的文字），改用 record_type（TFDA Product
+            # Registry Sync 新增欄位，見 R1）判斷是「健康食品許可資料」還是
+            # 「錠狀／膠囊食品查驗登記資料」，比舊版硬編碼兩個 dataset_id
+            # 數字更通用，未來新的資料集 id 也適用；找不到 record_type 時
+            # fallback 回既有 SOURCE_DATASET_LABELS／source_type，維持既有
+            # 呼叫端相容。
+            record_type = product.get("record_type")
+            if record_type == "health_food_permit":
+                dataset_label = "健康食品許可資料"
+            elif record_type == "tablet_capsule_registration":
+                dataset_label = "錠狀／膠囊食品查驗登記資料"
+            else:
+                dataset_label = SOURCE_DATASET_LABELS.get(dataset_id) or product.get("source_type") or "衛福部食藥署公開資料"
+            lines = ["衛生福利部食品藥物管理署（TFDA）", dataset_label]
+            official_url = product.get("official_product_url") or product.get("source_url")
+            # Final Release Stabilization Section 11：歷史許可資料／狀態
+            # 矛盾的官方連結可能已經失效或指向舊資料，不能 primary 說
+            # 「查看官方產品頁」（暗示連結本身就是目前有效資料），改成
+            # 引導使用者「前往 TFDA 官方查詢」目前狀態，並明確提醒歷史
+            # 資料不代表現行許可。
+            regulatory_state = resolve_regulatory_evidence_state({"status": "found", "product": product})
+            is_historical_or_conflict = regulatory_state in (
+                REGULATORY_STATE_HISTORICAL_OFFICIAL_RECORD,
+                REGULATORY_STATE_STATUS_CONFLICT,
+            )
+            if official_url:
+                if is_historical_or_conflict:
+                    lines.append(f"前往 TFDA 官方查詢：{official_url}")
+                    lines.append("此連結供重新查詢目前狀態，歷史資料不代表現行許可。")
+                else:
+                    lines.append(f"查看官方產品頁：{official_url}")
             return lines
 
     if tfda_cross_check and tfda_cross_check.get("tfda_verification_attempted"):
@@ -4430,6 +4893,16 @@ INTERACTION_QUERY_NO_EVIDENCE_MESSAGE = (
     "目前資料庫未找到可直接確認的交互作用紀錄，不代表一定沒有風險，請向醫師或藥師確認。"
 )
 
+# RA-2 Completion Pass Section 8：Interaction Coverage Safety——當這次查詢
+# 因為包裝完整原料表被 query_builder.py 的 excipient／bounded fallback
+# 排除掉大部分項目（見 build_knowledge_query() 的 interaction_terms_
+# excluded_excipient／interaction_terms_excluded_bounded），只用少量主要
+# 成分比對過，不能讓使用者誤以為「全部原料都已檢查過」。
+INTERACTION_QUERY_PARTIAL_COVERAGE_MESSAGE = (
+    "目前已針對可辨識的主要成分進行已收錄交互作用比對，"
+    "這不代表所有原料都已被完整評估，如有疑慮請向醫師或藥師確認。"
+)
+
 
 def generate_interaction_report(pipeline_result: dict) -> dict:
     """交互作用查詢卡：每筆呈現的證據都必須同時符合「查詢成分」與「查詢藥物／
@@ -4486,8 +4959,30 @@ def generate_interaction_report(pipeline_result: dict) -> dict:
             + "，建議先問過醫師或藥師再一起使用。"
         )
     else:
-        conclusion_emoji, conclusion_text = "⚪", INTERACTION_QUERY_NO_EVIDENCE_MESSAGE
-        ai_summary = INTERACTION_QUERY_NO_EVIDENCE_MESSAGE
+        # Release Acceptance Fix RA-1 Section 19-20：DHA/EPA 不得自動等同
+        # 魚油——查詢端（main.py::_run_follow_up_interaction_and_push()）
+        # 判斷這次查詢成分只有 DHA/EPA、包裝沒有明確「魚油／fish oil」字樣
+        # 時，會附上 evidence_boundary_note，說明「無法直接套用魚油×紅麴
+        # 這類紀錄」，比單純一句「沒有找到資料」更有用，也不會誤導使用者
+        # 以為系統已經確認兩者搭配沒有風險。
+        evidence_boundary_note = knowledge_result.get("evidence_boundary_note")
+        # RA-2 Completion Pass Section 8：query_builder.py 對完整原料表的
+        # excipient／bounded fallback 排除項目，透傳到 knowledge_result
+        # ["query"]，這裡只讀取、不重新計算，誠實反映「本次比對範圍有沒有
+        # 被縮限過」。
+        query_meta = knowledge_result.get("query") or {}
+        has_excluded_ingredient_terms = bool(
+            query_meta.get("interaction_terms_excluded_excipient")
+            or query_meta.get("interaction_terms_excluded_bounded")
+        )
+        conclusion_emoji = "⚪"
+        if evidence_boundary_note:
+            conclusion_text = evidence_boundary_note
+        elif has_excluded_ingredient_terms:
+            conclusion_text = INTERACTION_QUERY_PARTIAL_COVERAGE_MESSAGE
+        else:
+            conclusion_text = INTERACTION_QUERY_NO_EVIDENCE_MESSAGE
+        ai_summary = conclusion_text
 
     key_points = [
         f"共找到 {len(interaction_warnings)} 筆可能的交互作用。" if interaction_warnings else "目前資料庫未找到可直接確認的交互作用紀錄。",
@@ -4696,6 +5191,108 @@ def _max_interaction_severity(interaction_warnings: list) -> str | None:
     return best
 
 
+# ---------------------------------------------------------------------------
+# Release Acceptance Fix RA-1 Task F／Section 16-17：Dosage Evidence
+# Semantics——「一日請勿超過4顆」是攝取上限（maximum_limit），不是建議每天
+# 吃4顆（recommended_dosage），兩者語意完全不同，不得混用同一句「包裝
+# 標示：X」呈現，否則使用者會把上限誤解成建議量。純關鍵字規則，不 hardcode
+# 任何特定產品／品牌，對任何包裝文字都適用。
+# ---------------------------------------------------------------------------
+_MAXIMUM_LIMIT_USAGE_PATTERN = re.compile(
+    r"請勿超過|不可超過|不得超過|切勿超過|每日上限|每日不(?:得|可)?超過|最多(?:不超過)?"
+)
+_USAGE_DOSAGE_NUMBER_PATTERN = re.compile(
+    r"(?:[一二兩三四五六七八九十]+|\d+)\s*(?:顆|錠|包|粒|滴|匙|ml|毫升|mg|公克|g)"
+)
+
+MAXIMUM_LIMIT_USAGE_CLARIFICATION_NOTE = "這是攝取上限，不是建議每天吃到這個數量。"
+
+
+def is_usage_text_maximum_limit_only(usage_text: str | None) -> bool:
+    """判斷這段用法文字是否『整段只是攝取上限敘述，沒有其他獨立的建議
+    攝取量資訊』——「一日請勿超過4顆」屬於這種情況；「每日建議2顆，一日
+    請勿超過4顆」已經有明確建議量，不屬於這種情況（把「請勿超過…」子句
+    遮蔽後，若剩餘文字仍有獨立的劑量數字，代表另有明確建議量）。只用於
+    決定要不要額外提醒『這是上限，不是建議量』，不影響既有 usage 顯示
+    邏輯本身、不臆造任何劑量數字。
+    """
+    if not usage_text or not usage_text.strip():
+        return False
+    if not _MAXIMUM_LIMIT_USAGE_PATTERN.search(usage_text):
+        return False
+    remaining = re.sub(
+        r"[^，,。；;\n]*(?:" + _MAXIMUM_LIMIT_USAGE_PATTERN.pattern + r")[^，,。；;\n]*",
+        "",
+        usage_text,
+    )
+    return not _USAGE_DOSAGE_NUMBER_PATTERN.search(remaining)
+
+
+# ---------------------------------------------------------------------------
+# Final Release Stabilization Section 7-11：Regulatory Evidence State——
+# 目前最大的 correctness 問題是「歷史登記紀錄」被直接當成「現行有效
+# 許可」呈現。record_type 只描述「這筆資料原本是什麼類型」（健康食品
+# 許可資料 vs 錠狀／膠囊食品查驗登記），不代表「目前是否仍然有效」；
+# 這裡建立獨立的 regulatory_evidence_state，把「資料類型」與「現行有效性」
+# 兩件事分開判斷，任何 presentation 邏輯都應該讀這個狀態，不是直接讀
+# record_type／status_conflict_flag 各自判斷一次（避免各處判斷邏輯分裂）。
+# ---------------------------------------------------------------------------
+
+REGULATORY_STATE_CURRENT_OFFICIAL_RECORD = "current_official_record"
+REGULATORY_STATE_HISTORICAL_OFFICIAL_RECORD = "historical_official_record"
+REGULATORY_STATE_STATUS_CONFLICT = "status_conflict"
+REGULATORY_STATE_OFFICIAL_REGISTRATION_RECORD = "official_registration_record"
+REGULATORY_STATE_OFFICIAL_NOT_FOUND = "official_not_found"
+REGULATORY_STATE_PACKAGE_ONLY = "package_only"
+REGULATORY_STATE_UNKNOWN = "unknown"
+
+# Section 8：status_suffix_raw 內出現這些字樣時，代表這筆許可字號附註已經
+# 明確指出「不再現行有效」，即使 status_conflict_flag（Registry Sync 判斷
+# 欄位彼此矛盾用的旗標）本身是 False（例如 status 欄位本身也已經一致地
+# 顯示非核可狀態，不是「矛盾」，而是「已經確認歷史化」）也一樣不能顯示
+# 「✅ 查到健康食品許可」。純字面關鍵字比對，不做否定詞語意判斷。
+_HISTORICAL_STATUS_SUFFIX_KEYWORDS = ["本證失效", "註銷", "廢止", "撤銷", "失效"]
+
+
+def resolve_regulatory_evidence_state(product_stage: dict) -> str:
+    """Section 7：依 product_retrieval_stage 判斷 regulatory_evidence_state。
+
+    只依序判斷：
+    1. 沒有查到官方紀錄 → OFFICIAL_NOT_FOUND（是否有包裝證據可用是呼叫端
+       另外判斷的 PACKAGE_ONLY／真正資訊不足，這裡不重複判斷）。
+    2. status_conflict_flag==True → STATUS_CONFLICT（官方欄位本身互相矛盾，
+       不得自行選邊）。
+    3. record_type=="health_food_permit" 且 status_suffix_raw 明確指出已經
+       失效／註銷／廢止／撤銷 → HISTORICAL_OFFICIAL_RECORD。
+    4. record_type=="health_food_permit"（且無上述問題）→ CURRENT_OFFICIAL_RECORD。
+    5. record_type=="tablet_capsule_registration" → OFFICIAL_REGISTRATION_RECORD
+       （這類紀錄本身不主張「健康食品許可」，不需要區分歷史／現行，見既有
+       STATE B 措辭：「這不等於健康食品許可，也不代表已核准保健功效」）。
+    6. 其餘（record_type 缺失等舊資料形狀）→ UNKNOWN，呼叫端 fallback 回
+       既有保守措辭，不得假裝已判斷出明確狀態。
+    """
+    if product_stage.get("status") != "found":
+        return REGULATORY_STATE_OFFICIAL_NOT_FOUND
+
+    product = product_stage.get("product") or {}
+    record_type = product.get("record_type")
+    status_conflict_flag = bool(product.get("status_conflict_flag"))
+    status_suffix_raw = str(product.get("status_suffix_raw") or "")
+
+    if status_conflict_flag:
+        return REGULATORY_STATE_STATUS_CONFLICT
+
+    if record_type == "health_food_permit":
+        if any(keyword in status_suffix_raw for keyword in _HISTORICAL_STATUS_SUFFIX_KEYWORDS):
+            return REGULATORY_STATE_HISTORICAL_OFFICIAL_RECORD
+        return REGULATORY_STATE_CURRENT_OFFICIAL_RECORD
+
+    if record_type == "tablet_capsule_registration":
+        return REGULATORY_STATE_OFFICIAL_REGISTRATION_RECORD
+
+    return REGULATORY_STATE_UNKNOWN
+
+
 # Professor Release A2 Task 5／6：「查看成分風險」P1 BUG 的根因是
 # _create_product_verification_analysis_context() 只在 product_retrieval_stage
 # 真的 status=="found" 時才填入 verified_ingredients；圖片／連結已經由 OCR／
@@ -4709,6 +5306,88 @@ def _max_interaction_severity(interaction_warnings: list) -> str | None:
 INGREDIENT_EVIDENCE_SOURCE_VERIFIED_PRODUCT = "verified_product"
 INGREDIENT_EVIDENCE_SOURCE_SEMANTIC = "semantic_recognition"
 INGREDIENT_EVIDENCE_SOURCE_NONE = "none"
+
+
+# ---------------------------------------------------------------------------
+# Final Real-LINE Acceptance Defect 3：Evidence Provenance——使用者提供的
+# 證據（圖片 OCR／使用者文字）不是只有「有沒有」的差別，還必須誠實區分
+# 「這段內容到底是從哪裡來的」，不能一律標成「產品包裝辨識」。真實案例：
+# 使用者上傳的是 iOPEN Mall 商品頁面截圖（GMADP®乳酸菌口含錠），OCR 明顯
+# 含有零售頁面訊號（iOPEN Mall／店家選物／加入收藏／補貨中／購物車／
+# 賣家中心），卻被舊版無條件標成「產品包裝辨識」／「查看完整標示」，讓
+# 使用者誤以為這是官方包裝標示證據。
+#
+# 這裡不建立第二套跟既有 INGREDIENT_EVIDENCE_SOURCE_* 無關的分類系統——
+# 兩者回答不同問題：INGREDIENT_EVIDENCE_SOURCE_* 回答「這批成分證據可不可信
+# （官方資料庫 vs 語意辨識）」，這裡的 EVIDENCE_SOURCE_* 回答「使用者這次
+# 提供的原始內容，畫面本身看起來是什麼類型（包裝／零售頁面／廣告／純文字）」，
+# 兩者一起使用才能組成完整、誠實的證據來源說明。
+EVIDENCE_SOURCE_OFFICIAL_DATABASE = "official_database"
+EVIDENCE_SOURCE_PHYSICAL_PACKAGE = "physical_package"
+EVIDENCE_SOURCE_RETAILER_PAGE = "retailer_page"
+EVIDENCE_SOURCE_ADVERTISEMENT = "advertisement"
+EVIDENCE_SOURCE_USER_TEXT = "user_text"
+
+EVIDENCE_SOURCE_LABELS = {
+    EVIDENCE_SOURCE_OFFICIAL_DATABASE: "官方產品資料",
+    EVIDENCE_SOURCE_PHYSICAL_PACKAGE: "包裝辨識內容",
+    EVIDENCE_SOURCE_RETAILER_PAGE: "商品頁面辨識內容",
+    EVIDENCE_SOURCE_ADVERTISEMENT: "廣告內容辨識",
+    EVIDENCE_SOURCE_USER_TEXT: "使用者提供資訊",
+}
+
+# 只用來從 OCR 文字判斷「這張圖片看起來像什麼」的通用關鍵字，不是任何
+# 特定商家／平台的 hardcode 判斷（電商通路本身常見的頁面元件用詞，換成
+# 任何一個電商平台的截圖都會出現類似字樣）。
+_RETAILER_PAGE_OCR_KEYWORDS = [
+    "iopen", "iopen mall", "店家選物", "加入收藏", "補貨中", "購物車", "賣家中心",
+    "蝦皮", "momo", "pchome", "加入購物車", "已加入購物車", "已售完", "已收藏",
+    "商品規格", "運費", "蝦皮商城", "賣場",
+]
+_ADVERTISEMENT_OCR_KEYWORDS = [
+    "立即購買", "限時優惠", "限量搶購", "點我看更多", "sponsored", "獨家優惠",
+    "下單享折扣", "廣告",
+]
+
+
+def _extract_raw_ocr_text_for_evidence_source(pipeline_result: dict) -> str:
+    """優先使用多圖 Bundle 每張照片各自保留的原始 OCR 文字（見
+    multimodal_merge.py source_items[*].raw_analysis_text）——
+    pipeline_result["tool_stage"]["analysis_text"] 在 Bundle finalize 流程
+    裡（見 main.py::_build_pipeline_result_from_merged_stage()）已經被改寫
+    成「已辨識到的產品顯示名稱」，不是完整 OCR 原文，會漏掉零售頁面／廣告
+    的版面訊號字樣；沒有 Bundle（純文字／URL）時才 fallback 回
+    tool_stage.analysis_text。
+    """
+    bundle_stage = pipeline_result.get("multimodal_bundle_stage")
+    if isinstance(bundle_stage, dict):
+        texts = [
+            item.get("raw_analysis_text", "")
+            for item in (bundle_stage.get("source_items") or [])
+            if isinstance(item, dict) and item.get("raw_analysis_text")
+        ]
+        if texts:
+            return " ".join(texts)
+    analysis_text = (pipeline_result.get("tool_stage") or {}).get("analysis_text")
+    return analysis_text if isinstance(analysis_text, str) else ""
+
+
+def resolve_evidence_source_type(pipeline_result: dict) -> str:
+    """依這次輸入的實際內容，判斷使用者提供的證據屬於哪一種來源類型（見
+    EVIDENCE_SOURCE_* 的完整說明）。official_database 由呼叫端另外依
+    product_retrieval_stage.status=="found" 判斷（那是官方資料庫本身的
+    provenance，跟這裡的「使用者提供內容屬於什麼類型」是不同問題），這裡
+    只負責 physical_package／retailer_page／advertisement／user_text 四種。
+    """
+    input_type = _extract_input_type(pipeline_result)
+    if input_type != "image":
+        return EVIDENCE_SOURCE_USER_TEXT
+    normalized_text = _extract_raw_ocr_text_for_evidence_source(pipeline_result).lower()
+    if any(keyword in normalized_text for keyword in _RETAILER_PAGE_OCR_KEYWORDS):
+        return EVIDENCE_SOURCE_RETAILER_PAGE
+    if any(keyword in normalized_text for keyword in _ADVERTISEMENT_OCR_KEYWORDS):
+        return EVIDENCE_SOURCE_ADVERTISEMENT
+    return EVIDENCE_SOURCE_PHYSICAL_PACKAGE
 
 
 def resolve_ingredient_evidence(pipeline_result: dict, report: dict | None = None) -> tuple[list[str], str]:
@@ -4730,7 +5409,7 @@ def resolve_ingredient_evidence(pipeline_result: dict, report: dict | None = Non
     product_stage = _extract_product_retrieval_stage(pipeline_result)
     if product_stage.get("status") == "found":
         product = product_stage.get("product") or {}
-        verified = _dedupe_list(product.get("ingredients"))
+        verified = _dedupe_canonical_ingredients(product.get("ingredients"))
         if verified:
             return verified, INGREDIENT_EVIDENCE_SOURCE_VERIFIED_PRODUCT
 
@@ -4738,21 +5417,117 @@ def resolve_ingredient_evidence(pipeline_result: dict, report: dict | None = Non
     label_info = _extract_label_information(semantic_source)
     entities = _extract_entities(semantic_source)
 
+    # Release Acceptance Fix RA-1 Task G：這裡是「這次到底有哪些可用成分
+    # 證據」的統一出口（風險摘要／成分效果查詢都會用到這份清單），套用
+    # 多語言顯示正規化去重，避免「セサミン」「芝麻素」這種同一成分的不同
+    # 語言表述被當成兩個不同成分重複列出；label_info.get("ingredients")
+    # 這裡是「完整成分列表」當成分析證據使用的 fallback，不是
+    # 「查看完整標示」那個獨立的 raw label 顯示欄位，套用正規化不影響
+    # 那邊的原始文字呈現。
     for candidate in (
         label_info.get("active_or_key_ingredients"),
         label_info.get("ingredients"),
         entities.get("ingredients"),
     ):
-        deduped = _dedupe_list(candidate)
+        deduped = _dedupe_canonical_ingredients(candidate)
         if deduped:
             return deduped, INGREDIENT_EVIDENCE_SOURCE_SEMANTIC
 
     if report:
-        fallback = _dedupe_list(report.get("active_ingredients"))
+        fallback = _dedupe_canonical_ingredients(report.get("active_ingredients"))
         if fallback:
             return fallback, INGREDIENT_EVIDENCE_SOURCE_SEMANTIC
 
     return [], INGREDIENT_EVIDENCE_SOURCE_NONE
+
+
+# ---------------------------------------------------------------------------
+# Release Acceptance Fix RA-1 Task C／Section 6-8：Ingredient Evidence
+# Resolver——「完整成分未知」不等於「完全沒有任何成分資訊」。官方紀錄即使
+# 沒有完整成分列表，只要警語／宣稱文字明確寫出「本品含X」「含有X」，就是
+# 一種可用的 partial evidence，必須誠實呈現（而不是叫使用者自己提供成分）。
+# ---------------------------------------------------------------------------
+
+INGREDIENT_EVIDENCE_STATUS_COMPLETE_PACKAGE = "complete_package"
+INGREDIENT_EVIDENCE_STATUS_OFFICIAL_STRUCTURED = "official_structured"
+INGREDIENT_EVIDENCE_STATUS_OFFICIAL_PARTIAL_MENTION = "official_partial_mention"
+INGREDIENT_EVIDENCE_STATUS_PACKAGE_ONLY = "package_only"
+INGREDIENT_EVIDENCE_STATUS_UNAVAILABLE = "unavailable"
+
+_OFFICIAL_INGREDIENT_MENTION_PATTERN = re.compile(
+    r"(?:本品|本產品)?(?:含有|內含|添加|含)([^，,。；;：:\s]{2,12})"
+)
+
+
+def extract_official_ingredient_mentions(texts: list) -> list:
+    """Section 7：從官方警語／宣稱／注意事項文字中抽出明確提及的成分名稱
+    （「本品含甘草素」→「甘草素」）。這不是完整成分表，只是官方文字明確
+    提及的部分成分，呼叫端必須用 official_partial_mention 這個狀態誠實
+    區分，不得當成完整成分清單，也不臆測任何文字中沒有明確寫出的成分。
+    """
+    mentions: list = []
+    for text in texts or []:
+        if not isinstance(text, str) or not text.strip():
+            continue
+        for match in _OFFICIAL_INGREDIENT_MENTION_PATTERN.finditer(text):
+            substance = match.group(1).strip()
+            if substance and substance not in mentions:
+                mentions.append(substance)
+    return mentions
+
+
+def resolve_ingredient_evidence_status(pipeline_result: dict, report: dict | None = None) -> dict:
+    """在既有 resolve_ingredient_evidence()（完全不變，繼續給既有呼叫端
+    使用）之外，額外判斷這次成分證據屬於哪一種「有用程度」，完全沒有結構化
+    成分清單時，嘗試從官方 claims／官方警語文字中抽出「本品含X」這類明確
+    提及的成分名稱，避免把「沒有完整成分表」誤答成「完全沒有任何成分
+    資訊」。回傳 {"ingredients", "source", "status", "official_ingredient_mentions"}。
+    """
+    ingredients, source = resolve_ingredient_evidence(pipeline_result, report)
+
+    product_stage = _extract_product_retrieval_stage(pipeline_result)
+    semantic_source = _extract_semantic_source(pipeline_result)
+    label_info = _extract_label_information(semantic_source)
+
+    has_full_label = bool(_dedupe_list(label_info.get("ingredients")))
+    has_active_label = bool(_dedupe_list(label_info.get("active_or_key_ingredients")))
+
+    official_mentions: list = []
+    if not ingredients:
+        product = (product_stage.get("product") or {}) if product_stage.get("status") == "found" else {}
+        candidate_texts = []
+        official_warning_text = product.get("official_warning_text")
+        if official_warning_text:
+            candidate_texts.append(official_warning_text)
+        for claim in (product.get("claims") or []):
+            if isinstance(claim, dict):
+                text = claim.get("text") or claim.get("claim_text")
+                if text:
+                    candidate_texts.append(text)
+            elif isinstance(claim, str):
+                candidate_texts.append(claim)
+        # 圖片／頁面辨識到的包裝警語本身也可能明確寫出「含X」，不是只有
+        # 官方資料庫紀錄才會有這種措辭。
+        candidate_texts.extend(_dedupe_list(label_info.get("warnings")))
+        official_mentions = extract_official_ingredient_mentions(candidate_texts)
+
+    if ingredients and source == INGREDIENT_EVIDENCE_SOURCE_VERIFIED_PRODUCT:
+        status = INGREDIENT_EVIDENCE_STATUS_OFFICIAL_STRUCTURED
+    elif ingredients and has_full_label and has_active_label:
+        status = INGREDIENT_EVIDENCE_STATUS_COMPLETE_PACKAGE
+    elif ingredients:
+        status = INGREDIENT_EVIDENCE_STATUS_PACKAGE_ONLY
+    elif official_mentions:
+        status = INGREDIENT_EVIDENCE_STATUS_OFFICIAL_PARTIAL_MENTION
+    else:
+        status = INGREDIENT_EVIDENCE_STATUS_UNAVAILABLE
+
+    return {
+        "ingredients": ingredients,
+        "source": source,
+        "status": status,
+        "official_ingredient_mentions": official_mentions,
+    }
 
 
 def has_sufficient_ingredient_data(context: dict) -> bool:
@@ -4763,9 +5538,16 @@ def has_sufficient_ingredient_data(context: dict) -> bool:
     辨識）有內容就視為足夠；完全沒有任何來源的成分證據時，才顯示 Insufficient
     Information Flex，避免硬湊出一張看起來像有分析結果、但其實沒有實際成分
     依據的風險卡。
+
+    Release Acceptance Fix RA-1 Task C：official_ingredient_mentions（官方
+    警語／宣稱文字明確提及的部分成分，見 resolve_ingredient_evidence_status()）
+    也視為足夠——「完整成分未知」不等於「完全沒有任何成分資訊」，不能因為
+    沒有完整清單就整段拒答。
     """
     context = context or {}
     if context.get("ingredient_evidence"):
+        return True
+    if context.get("official_ingredient_mentions"):
         return True
     return bool(context.get("verified_ingredients"))
 
@@ -4818,6 +5600,10 @@ def build_ingredient_risk_view(context: dict) -> dict:
     )
     all_ingredients = ingredient_evidence or verified_ingredients
     is_official_record = evidence_source == INGREDIENT_EVIDENCE_SOURCE_VERIFIED_PRODUCT
+    # Release Acceptance Fix RA-1 Task C：官方警語／宣稱文字明確提及的
+    # 部分成分（見 resolve_ingredient_evidence_status()）——不是完整成分
+    # 表，只在完全沒有結構化成分清單時才作為 fallback 顯示依據。
+    official_mentions = _dedupe_list(context.get("official_ingredient_mentions"))
 
     # Task 18／15：Answer-First——第一件事一定是直接回答「現在需不需要
     # 注意」，不是只丟出一個 high／medium／low 字樣讓使用者自己猜為什麼；
@@ -4835,6 +5621,14 @@ def build_ingredient_risk_view(context: dict) -> dict:
         else:
             pair_text = f"「{subject or obj}」" if (subject or obj) else "本次詢問的搭配"
         headline = f"【目前判斷】{emoji} {risk_label}。{pair_text}存在需要注意的搭配資訊{('，' + mechanism) if mechanism else '。'}"
+    elif not all_ingredients and official_mentions:
+        # Release Acceptance Fix RA-1 Section 7：完整成分表未取得，但官方
+        # 警語／宣稱明確提到本品含哪些成分——這是有用的 partial evidence，
+        # 不能跟「完全沒有任何成分資訊」用同一句「資料不足」帶過。
+        headline = (
+            f"【目前判斷】⚪ 目前官方紀錄沒有提供「{product_name}」的完整成分表，"
+            f"但官方警語／宣稱明確提到本品含「{'、'.join(official_mentions[:3])}」。"
+        )
     elif not all_ingredients:
         # Task 15：完全沒有成分證據——「資料不足，無法判定明確風險」，
         # 不是「沒有查到已知交互作用」（那句話暗示至少查過成分，這裡連
@@ -4845,11 +5639,14 @@ def build_ingredient_risk_view(context: dict) -> dict:
         # 查到」，不是「低風險」。
         headline = "【目前判斷】⚪ 目前未發現已知交互作用，但資料仍有限。"
 
-    ingredients_to_watch = all_ingredients[:5] or ["本次未取得可驗證的成分資料。"]
+    # Section 7：完全沒有結構化成分清單時，才 fallback 用官方部分提及成分，
+    # 不得跟結構化清單混在一起顯示，避免使用者誤以為那是完整成分表。
+    effective_ingredients = all_ingredients or official_mentions
+    ingredients_to_watch = effective_ingredients[:5] or ["本次未取得可驗證的成分資料。"]
     # Task 20：Top 3 成分作用摘要用的「真正成分名稱」清單，不含
     # ingredients_to_watch 可能出現的「本次未取得可驗證的成分資料」placeholder
     # 字串——main.py 用這個欄位去查 HAS_EFFECT，不是去查一句提示文字。
-    analysis_ingredients = all_ingredients[:3]
+    analysis_ingredients = effective_ingredients[:3]
 
     # Task 19：判斷依據——只能來自這次真的算出來的 evidence 欄位，最多 3 點，
     # 不是 GPT 生成的推理，也不得暗示「官方產品紀錄未找到」本身就是成分
@@ -4863,6 +5660,8 @@ def build_ingredient_risk_view(context: dict) -> dict:
         risk_basis.append(f"{len(all_ingredients)} 個主要成分目前沒有足夠交互作用資料。")
     if all_ingredients and not is_official_record:
         risk_basis.append("官方產品紀錄未找到，以下依圖片／頁面辨識出的成分分析。")
+    if not all_ingredients and official_mentions:
+        risk_basis.append("完整成分表目前未取得，以下為官方警語／宣稱明確提及的部分成分。")
     if not risk_basis:
         risk_basis.append("目前沒有足夠資料可供判斷，建議提供更完整的產品資訊。")
     risk_basis = risk_basis[:3]
@@ -4894,6 +5693,14 @@ def build_ingredient_risk_view(context: dict) -> dict:
         if is_official_record or not all_ingredients
         else "以下成分為根據圖片／頁面辨識出的資訊，尚未經官方產品紀錄驗證。"
     )
+    if not all_ingredients and official_mentions:
+        evidence_note = "完整成分表目前未取得，以上僅為官方警語／宣稱明確提及的部分成分，不是完整成分表。"
+
+    ingredient_evidence_status = context.get("ingredient_evidence_status") or (
+        INGREDIENT_EVIDENCE_STATUS_OFFICIAL_PARTIAL_MENTION
+        if not all_ingredients and official_mentions
+        else None
+    )
 
     return {
         # Round B.2 Task 14／15：risk_level／ingredient_risk_status 是同一個
@@ -4912,6 +5719,8 @@ def build_ingredient_risk_view(context: dict) -> dict:
         "sources": sources,
         "is_official_record": is_official_record,
         "evidence_note": evidence_note,
+        "ingredient_evidence_status": ingredient_evidence_status,
+        "official_ingredient_mentions": official_mentions,
     }
 
 
@@ -5025,6 +5834,10 @@ def build_full_label_view(context: dict) -> dict:
         "warnings": _dedupe_list(context.get("label_warnings")),
         "allergen_info": _dedupe_list(context.get("label_allergen_info")),
         "net_content": context.get("label_net_content") or None,
+        # Final Real-LINE Acceptance Defect 3：讓 templates.build_full_label_flex()
+        # 可以依這次證據的實際來源類型調整標題（例如零售頁面截圖不該標成
+        # 「完整標示資訊」），見 EVIDENCE_SOURCE_LABELS 的完整說明。
+        "evidence_source_type": context.get("evidence_source_type"),
     }
 
 
@@ -5074,35 +5887,67 @@ def build_url_product_data_view(context: dict) -> dict:
 INTERACTION_DETAIL_MAX_ITEMS = 5
 
 
+# RA-3 Section 6：Interaction Detail 必須真正使用既有的 reason_mechanism
+# ——舊版 build_interaction_detail_view() 主要取 symptoms／description，
+# 跟 Primary 卡（templates.build_interaction_flex()）顯示的內容重複，
+# reason_mechanism 這個既有欄位完全沒被用到。這裡不新增任何藥理
+# pathway／臨床比例／發生率／劑量門檻的猜測，只在資料集確實沒有這些
+# 欄位時，誠實說明「目前資料不足以判斷個別劑量差異或實際發生機率」。
+INTERACTION_DETAIL_EVIDENCE_BOUNDARY_NOTE = "目前資料不足以判斷個別劑量差異或實際發生機率。"
+
+NO_REASON_MECHANISM_FALLBACK = "目前資料庫沒有進一步的機制說明。"
+NO_SYMPTOMS_FALLBACK = "目前資料庫沒有進一步的影響說明。"
+
+
+def has_meaningful_interaction_detail(interaction_warnings: list) -> bool:
+    """RA-3 Section 6.3：Information Gain Gate——Primary 卡只顯示第一筆
+    interaction_warning 的 symptoms，如果 Detail 比起來沒有新增任何實質
+    evidence（沒有第二筆以上的項目、也沒有非空的 reason_mechanism 可以
+    多講），就不該顯示「查看判斷依據」按鈕，不能只是換個樣式重複同一件
+    事。
+    """
+    if not interaction_warnings:
+        return False
+    if len(interaction_warnings) >= 2:
+        return True
+    top = interaction_warnings[0]
+    return bool(str(top.get("reason_mechanism") or "").strip())
+
+
 def build_interaction_detail_view(context: dict) -> dict:
-    """Task 3：「查看詳細原因」postback 用的完整交互作用原因列表。
+    """Task 3／RA-3 Section 6.2：「查看判斷依據」postback 用的完整交互
+    作用原因列表——【為什麼需要留意】用 reason_mechanism（既有欄位，過去
+    完全沒被用到）、【可能影響】用 symptoms（跟 Primary 一致，不是重複而
+    是補充完整列表，不只第一筆）、【證據邊界】固定誠實聲明（資料集本身
+    沒有 dose／incidence／個別機率欄位）、【資料來源】沿用既有措辭。
 
     完全沿用建立 Analysis Context 當時已經算好的 interaction_warnings（見
     main.py _create_interaction_analysis_context()，直接複用
     generate_interaction_report() 的既有計分結果），不重新查詢知識庫、不
-    重新計分。
+    重新計分，不自行補藥理 pathway／臨床比例／發生率／劑量門檻。
     """
     context = context or {}
     interaction_warnings = context.get("interaction_warnings") or []
 
-    reasons = []
+    items = []
     for item in interaction_warnings[:INTERACTION_DETAIL_MAX_ITEMS]:
         subject = item.get("subject", "")
         object_ = item.get("object", "")
         severity_label = _user_facing_severity_label(item.get("severity"))
-        description = str(item.get("symptoms") or item.get("description") or "").strip()
-        line = f"「{subject}」與「{object_}」（{severity_label}）"
-        if description:
-            line += f"：{description}"
-        reasons.append(line)
-    if not reasons:
-        reasons = ["目前沒有更詳細的交互作用原因說明。"]
-
+        reason_mechanism = str(item.get("reason_mechanism") or "").strip() or NO_REASON_MECHANISM_FALLBACK
+        symptoms = str(item.get("symptoms") or "").strip() or NO_SYMPTOMS_FALLBACK
+        items.append(
+            {
+                "subject": subject, "object": object_, "severity_label": severity_label,
+                "reason_mechanism": reason_mechanism, "symptoms": symptoms,
+            }
+        )
     overflow_count = max(len(interaction_warnings) - INTERACTION_DETAIL_MAX_ITEMS, 0)
 
     return {
-        "reasons": reasons,
+        "items": items,
         "overflow_count": overflow_count,
+        "evidence_boundary_note": INTERACTION_DETAIL_EVIDENCE_BOUNDARY_NOTE,
         "disclaimer": context.get("knowledge_disclaimer") or "",
         "sources": context.get("source_summary") or ["系統交互作用知識庫"],
     }

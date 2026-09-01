@@ -554,6 +554,23 @@ def build_ingredient_risk_flex(risk_view: dict, effect_summaries: list[dict] | N
             {"type": "text", "scaling": True, "text": _limit_text(evidence_note, 100), "wrap": True, "size": "xs", "color": "#8A5A00"}
         )
 
+    # Final Release Stabilization Section 24：Ingredient Usefulness
+    # Contract——成分頁不該只是列名字，主卡先用一句話回答「辨識到幾項
+    # 主要成分、其中幾項系統查得到作用資料」，讓使用者對「有多少可用
+    # 資訊」有明確預期，再往下看細節。total_ingredient_count 沒有值時
+    # （既有呼叫端／測試未提供，向後相容）不顯示這句摘要。
+    total_ingredient_count = risk_view.get("total_ingredient_count")
+    effect_available_count = risk_view.get("effect_available_count")
+    if isinstance(total_ingredient_count, int) and total_ingredient_count > 0:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {
+                "type": "text", "scaling": True,
+                "text": f"已辨識 {total_ingredient_count} 項主要成分，目前系統有 {effect_available_count or 0} 項可查到成分作用資料。",
+                "wrap": True, "size": "sm", "color": TEXT_SECONDARY_COLOR,
+            }
+        )
+
     if effect_summaries:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append(
@@ -600,11 +617,24 @@ def build_ingredient_risk_flex(risk_view: dict, effect_summaries: list[dict] | N
     # Task 25：只有真的有 analysis_id（能安全建立延伸查詢）時才顯示按鈕，
     # 沒有的呼叫端（例如既有測試直接呼叫、不帶 analysis_id）維持原本無按鈕
     # 的樣子，不 regression。
+    # Final Release Stabilization Section 26：只有少數成分有作用資料時，
+    # 按鈕名稱不該叫「查看全部成分與作用」（暗示會看到「全部」都有作用），
+    # 改成「查看已知成分作用」，如實反映內容。
+    if (
+        isinstance(total_ingredient_count, int)
+        and total_ingredient_count > 0
+        and isinstance(effect_available_count, int)
+        and effect_available_count < total_ingredient_count
+    ):
+        ingredient_effects_button_label = "查看已知成分作用"
+    else:
+        ingredient_effects_button_label = "查看全部成分與作用"
+
     footer_buttons = None
     if analysis_id:
         footer_buttons = [
             _postback_button(
-                "查看全部成分與作用",
+                ingredient_effects_button_label,
                 f"action=view_ingredient_effects&analysis_id={analysis_id}",
                 style="primary",
             ),
@@ -629,6 +659,116 @@ def build_ingredient_risk_flex(risk_view: dict, effect_summaries: list[dict] | N
     )
 
 
+# ---------------------------------------------------------------------------
+# Professor Release Round B.3 Task I／J：Multi-question Compact Answer Card。
+#
+# 一則訊息一次問多題（或短時間連續傳多則問題）時，不逐題各送一張既有的
+# 大型卡片（產品查詢卡／成分風險卡／交互作用卡／功效卡各自的完整版面），
+# 改成一張精簡整理卡：每題最多【標題】＋1~2 行答案，最多同時顯示 4 題，
+# 超過的部分透過「查看其他回答」postback 分頁；不重複顯示 disclaimer／
+# 資料來源／技術資料庫名稱／Analysis ID，全部只在卡片最底部出現一次
+# （沿用 _build_bubble() 既有的固定 disclaimer，見該函式）。
+# ---------------------------------------------------------------------------
+
+
+def _multi_question_answer_block(answer: dict) -> dict:
+    lines = answer.get("lines") or []
+    contents: list[dict] = [
+        {
+            "type": "text", "scaling": True,
+            "text": f"【{_limit_text(answer.get('title') or '', 20)}】",
+            "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR,
+        }
+    ]
+    for line in lines[:2]:
+        contents.append(
+            {
+                "type": "text", "scaling": True,
+                "text": _limit_text(str(line), 120),
+                "wrap": True, "size": "sm", "color": TEXT_SECONDARY_COLOR,
+            }
+        )
+    return {"type": "box", "layout": "vertical", "spacing": "xs", "margin": "md", "contents": contents}
+
+
+def build_multi_question_summary_flex(view: dict) -> dict:
+    """Task I：一則訊息主卡「幫您一起整理好了」。
+
+    view 需要：answers（這一頁最多 4 筆，見 resolve_multi_question_answers()
+    的輸出結構）、total_count（全部題數）、current_page／total_pages、
+    analysis_id。
+    """
+    answers = view.get("answers") or []
+    total_count = view.get("total_count", len(answers))
+    current_page = view.get("current_page", 1)
+    total_pages = view.get("total_pages", 1)
+    analysis_id = view.get("analysis_id")
+
+    body_contents: list[dict] = [
+        {
+            "type": "box",
+            "layout": "vertical",
+            "paddingAll": "16px",
+            "cornerRadius": "10px",
+            "backgroundColor": "#E8F0FE",
+            "contents": [
+                {"type": "text", "scaling": True, "text": "幫您一起整理好了", "weight": "bold", "size": "lg", "color": "#202124"},
+                {"type": "text", "scaling": True, "text": f"共回答 {total_count} 個問題", "size": "sm", "color": "#5F6368"},
+            ],
+        },
+    ]
+    for answer in answers:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_multi_question_answer_block(answer))
+
+    # Task J：超過 4 題時，這一頁只顯示這 4 題，底部提示還有幾題已整理——
+    # 除了最後一頁，其餘每頁的題數就是呼叫端使用的分頁大小，用它推算目前
+    # 為止已顯示的累計題數，不需要 templates.py 額外依賴 main.py 的分頁
+    # 常數（避免不必要的模組耦合）。
+    if current_page < total_pages and answers:
+        shown_so_far = current_page * len(answers)
+        remaining = max(total_count - shown_so_far, 0)
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {
+                "type": "text", "scaling": True,
+                "text": f"另外還有 {remaining} 個問題已整理。",
+                "wrap": True, "size": "xs", "color": "#5F6368", "margin": "md",
+            }
+        )
+
+    footer_buttons: list[dict] = []
+    if analysis_id:
+        has_interaction_found = any(
+            a.get("category") == "interaction" and a.get("status") == "found" for a in answers
+        )
+        if has_interaction_found:
+            footer_buttons.append(
+                _postback_button("查看交互作用原因", f"action=view_interaction_detail&analysis_id={analysis_id}")
+            )
+        if current_page < total_pages:
+            footer_buttons.append(
+                _postback_button(
+                    "查看其他回答",
+                    f"action=view_more_question_answers&analysis_id={analysis_id}&page={current_page + 1}",
+                    style="primary",
+                )
+            )
+        footer_buttons.append(_postback_button("查看完整標示", f"action=view_full_label&analysis_id={analysis_id}"))
+        footer_buttons.append(_postback_button("查看資料來源", f"action=view_sources&analysis_id={analysis_id}"))
+        # Task I：Footer buttons 最多 3 個，優先順序：交互作用安全提醒／
+        # 分頁導覽 > 完整標示 > 資料來源。
+        footer_buttons = footer_buttons[:3]
+
+    return _build_bubble(
+        header_title="多問題整理",
+        header_subtitle=f"第 {current_page}／{total_pages} 頁" if total_pages > 1 else "一次幫您整理好",
+        header_color="#1A73E8",
+        body_contents=body_contents,
+        footer_buttons=footer_buttons or None,
+    )
+
+
 def build_ingredient_effects_detail_flex(view: dict) -> dict:
     """Round B.1 Task 25／Round B.2.1 Task 18：「查看全部成分與作用」
     postback 的詳細清單——顯示 analysis_ingredients（拿去做 interaction／
@@ -637,10 +777,16 @@ def build_ingredient_effects_detail_flex(view: dict) -> dict:
     與「本次需要注意」（interaction_warnings，如有），不得把 Effect 當成
     Risk。
 
-    超過 6 項時分頁（每頁最多 6 項），view 需要額外帶
-    total_count／current_page／total_pages／analysis_id 才會顯示分頁按鈕；
-    沒有帶（例如既有呼叫端／測試只傳 items）時只顯示這一頁內容，不出現
-    分頁按鈕，向後相容。
+    view 需要額外帶 total_count／current_page／total_pages／analysis_id
+    才會顯示分頁按鈕；沒有帶（例如既有呼叫端／測試只傳 items）時只顯示
+    這一頁內容，不出現分頁按鈕，向後相容。
+
+    Release Acceptance Fix RA-1 Task D／Section 11-12：呼叫端（main.py）
+    只會把「有作用證據」的成分放進 items／分頁（每頁最多 4 項），完全沒有
+    作用證據的成分改放進 no_effect_ingredients，這裡統一 group 成一句話
+    顯示，不逐一產生「目前無作用資料」卡片；items 為空、且 no_effect_
+    ingredients 也為空時（理論上不會發生，呼叫端有更早的防線）才顯示
+    「本次未取得可辨識的成分資料」。
     """
     product_name = view.get("product_name") or "本次查詢的產品"
     items = view.get("items") or []
@@ -648,6 +794,11 @@ def build_ingredient_effects_detail_flex(view: dict) -> dict:
     current_page = view.get("current_page", 1)
     total_pages = view.get("total_pages", 1)
     analysis_id = view.get("analysis_id")
+    # Release Acceptance Fix RA-1 Task D／Section 11-12：完全沒有作用證據
+    # 的成分（呼叫端已經排除在分頁之外，不佔用分頁名額），統一 group 成一句
+    # 話顯示，不逐一產生「目前無作用資料」卡片；呼叫端只在其中一頁（通常
+    # 是最後一頁）帶這個欄位，避免同一句話在每一頁重複出現。
+    no_effect_ingredients = [name for name in (view.get("no_effect_ingredients") or []) if name]
 
     body_contents: list[dict] = [
         {"type": "text", "scaling": True, "text": _limit_text(product_name, 60), "weight": "bold", "size": "lg", "wrap": True, "color": TEXT_PRIMARY_COLOR},
@@ -677,8 +828,29 @@ def build_ingredient_effects_detail_flex(view: dict) -> dict:
     if items:
         body_contents.pop()  # 移除最後一個多餘的分隔線
 
+    if no_effect_ingredients:
+        preview = "、".join(_limit_text(name, 20) for name in no_effect_ingredients[:10])
+        body_contents.append(
+            {
+                "type": "text", "scaling": True,
+                "text": f"以下成分目前在系統中沒有可驗證的作用資料：{preview}。",
+                "wrap": True, "size": "sm", "color": TEXT_SECONDARY_COLOR, "margin": "md",
+            }
+        )
+
     body_contents.append(
         {"type": "text", "scaling": True, "text": _EFFECT_SCOPE_NOTE, "wrap": True, "size": "xs", "color": "#8A5A00", "margin": "md"}
+    )
+    # Final Release Stabilization Section 27：Effect Safety——Ingredient
+    # HAS_EFFECT 是成分層級的知識庫整理，不是「這個產品」的核准功效，兩者
+    # 必須明確分開講，不能讓使用者以為查到成分作用等於這個產品真的有這個
+    # 保健功效。
+    body_contents.append(
+        {
+            "type": "text", "scaling": True,
+            "text": "以下為成分層級資料，不代表此產品具有相同保健功效。",
+            "wrap": True, "size": "xs", "color": "#8A5A00",
+        }
     )
 
     footer_buttons = None
@@ -716,8 +888,19 @@ def build_full_label_flex(view: dict) -> dict:
     """「查看完整標示」卡（Task 8）：使用者明確點擊才顯示，不受 Primary Card
     的精簡字數預算限制，可以完整列出辨識到的成分／用法／警語／過敏原／
     內容量，這裡是使用者自己要求的「完整資訊」，不是主卡預設呈現。
+
+    Final Real-LINE Acceptance Defect 3：evidence_source_type 不是
+    "physical_package"（零售頁面截圖／廣告截圖）時，標題不得繼續講「完整
+    標示資訊」——那個字面代表這是完整、可信的官方包裝標示內容，改用中性
+    的辨識內容標題，未提供時（既有呼叫端／既有測試）安全 fallback 為原本
+    的「完整標示資訊」，不影響既有卡片。
     """
     product_name = view.get("product_name") or "本次查詢的產品"
+    evidence_source_type = view.get("evidence_source_type")
+    is_physical_package = evidence_source_type in (None, "physical_package")
+    header_title = "完整標示資訊" if is_physical_package else "辨識內容"
+    header_subtitle = "本次辨識到的完整內容" if is_physical_package else "本次辨識到的內容（非官方包裝標示）"
+    ingredients_section_title = "完整辨識成分" if is_physical_package else "辨識到的成分"
     ingredients = view.get("ingredients") or ["本次未取得可辨識的成分資料。"]
     usage = view.get("usage")
     warnings = view.get("warnings") or []
@@ -727,7 +910,7 @@ def build_full_label_flex(view: dict) -> dict:
     body_contents: list[dict] = [
         {"type": "text", "scaling": True, "text": _limit_text(product_name, 60), "weight": "bold", "size": "lg", "wrap": True, "color": TEXT_PRIMARY_COLOR},
         {"type": "separator", "color": "#E0E0E0"},
-        _section("完整辨識成分", ingredients, TEXT_SECONDARY_COLOR, item_size="md"),
+        _section(ingredients_section_title, ingredients, TEXT_SECONDARY_COLOR, item_size="md"),
     ]
     if usage:
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
@@ -755,8 +938,8 @@ def build_full_label_flex(view: dict) -> dict:
         )
 
     return _build_bubble(
-        header_title="完整標示資訊",
-        header_subtitle="本次辨識到的完整內容",
+        header_title=header_title,
+        header_subtitle=header_subtitle,
         header_color="#5F6368",
         body_contents=body_contents,
     )
@@ -849,6 +1032,14 @@ def build_insufficient_info_flex(view: dict) -> dict:
     missing_reason = view.get("missing_reason") or "目前提供的資訊還不足以完成這項分析。"
     how_to_fix = view.get("how_to_fix") or "請提供更完整的資訊或更清楚的照片，我再為您查詢一次。"
     accent_color = CARD_ACCENT_COLORS["insufficient"]
+    # Release Acceptance Fix RA-1 Section 8：header 預設仍是「資料不足，
+    # 需要您補充」（既有呼叫端相容），但像「查看成分風險」這種使用者本來
+    # 就是因為不知道成分才查詢的情境，措辭不該像在要求使用者自己知道
+    # 答案，呼叫端可以自訂 header_title／header_subtitle。
+    header_title = view.get("header_title") or "資料不足，需要您補充"
+    header_subtitle = view.get("header_subtitle") or "這項分析目前還無法完成"
+    missing_label = view.get("missing_label") or "缺少什麼"
+    how_to_fix_label = view.get("how_to_fix_label") or "如何補充"
 
     body_contents = [
         {"type": "text", "scaling": True, "text": _limit_text(headline, 60), "weight": "bold", "size": "lg", "wrap": True, "color": TEXT_PRIMARY_COLOR},
@@ -858,7 +1049,7 @@ def build_insufficient_info_flex(view: dict) -> dict:
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "scaling": True, "text": "缺少什麼", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
+                {"type": "text", "scaling": True, "text": missing_label, "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
                 {"type": "text", "scaling": True, "text": _limit_text(missing_reason, 200), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
             ],
         },
@@ -868,17 +1059,223 @@ def build_insufficient_info_flex(view: dict) -> dict:
             "layout": "vertical",
             "spacing": "xs",
             "contents": [
-                {"type": "text", "scaling": True, "text": "如何補充", "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
+                {"type": "text", "scaling": True, "text": how_to_fix_label, "weight": "bold", "size": "sm", "color": TEXT_PRIMARY_COLOR},
                 {"type": "text", "scaling": True, "text": _limit_text(how_to_fix, 200), "wrap": True, "size": "md", "color": TEXT_SECONDARY_COLOR},
             ],
         },
     ]
 
     return _build_bubble(
-        header_title="資料不足，需要您補充",
-        header_subtitle="這項分析目前還無法完成",
+        header_title=header_title,
+        header_subtitle=header_subtitle,
         header_color=accent_color,
         body_contents=body_contents,
+    )
+
+
+# ---------------------------------------------------------------------------
+# RA-3 Section 4：safety_query 專屬 Primary 卡——「這個安全嗎？」不得再用
+# build_risk_report_flex()（完整風險報告：法規段落／來源段落／成分列表／
+# 宣稱列表／AI摘要／本次重點／建議事項，答非所問的根因）當 Primary。
+#
+# 版面固定：1 句結論 → 最多 3 個理由 → 1 個下一步 → 最多 2 個按鈕，
+# 不重複顯示同一個資訊兩次（结論已經回答「能不能」，不需要再重複一次
+# AI 摘要／本次重點）。
+# ---------------------------------------------------------------------------
+
+SAFETY_QUERY_NEXT_STEP_TEXT = "如有疑慮，請洽詢醫師或藥師，勿僅依本結果自行判斷。"
+
+
+def build_safety_query_flex(report: dict) -> dict:
+    if report.get("input_type") == "link":
+        # 既有的網頁內容查證卡（_build_url_claim_flex()）本來就是
+        # build_risk_report_flex() 內部對 input_type=="link" 的既有分流
+        # ——這裡沿用同一個分流，不影響既有的 URL Analysis Context 呈現。
+        return _build_url_claim_flex(report)
+    conclusion_emoji = report.get("conclusion_emoji") or "⚪"
+    conclusion_text = report.get("conclusion_text") or "目前資訊不足，無法判定是否適合食用。"
+    risk_level = report.get("risk_level")
+    accent_color = {"high": "#D93025", "medium": "#F29900"}.get(risk_level, "#5F6368")
+    background_color = {"high": "#FCE8E6", "medium": "#FEF7E0"}.get(risk_level, "#F1F3F4")
+
+    body_contents: list[dict] = [
+        {
+            "type": "box", "layout": "vertical", "paddingAll": "16px",
+            "cornerRadius": "10px", "backgroundColor": background_color,
+            "contents": [
+                {
+                    "type": "text", "scaling": True,
+                    "text": f"{conclusion_emoji} {conclusion_text}",
+                    "weight": "bold", "size": "lg", "wrap": True, "color": accent_color,
+                },
+            ],
+        },
+    ]
+
+    reasons = (report.get("safety_reasons") or [])[:3]
+    if reasons:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_section("原因", reasons, accent_color))
+
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(
+        {
+            "type": "box", "layout": "vertical", "spacing": "xs",
+            "contents": [
+                {"type": "text", "scaling": True, "text": "下一步", "weight": "bold", "size": "sm", "color": "#188038"},
+                {"type": "text", "scaling": True, "text": SAFETY_QUERY_NEXT_STEP_TEXT, "wrap": True, "size": "md", "color": "#3C4043"},
+            ],
+        }
+    )
+
+    footer_buttons = []
+    analysis_id = report.get("analysis_id")
+    if analysis_id:
+        ingredient_evidence_status = report.get("ingredient_evidence_status")
+        if ingredient_evidence_status != "unavailable":
+            label = "查看成分重點" if ingredient_evidence_status == "official_partial_mention" else "查看成分風險"
+            footer_buttons.append(
+                _postback_button(label, f"action=analyze_ingredient_risk&analysis_id={analysis_id}", style="primary")
+            )
+        footer_buttons.append(
+            _postback_button(
+                "查看資料來源", f"action=view_sources&analysis_id={analysis_id}",
+                style="secondary" if footer_buttons else "primary",
+            )
+        )
+    footer_buttons = footer_buttons[:2]
+
+    return _build_bubble(
+        header_title="保健食品風險分析", header_subtitle="安全性判斷",
+        header_color=accent_color, body_contents=body_contents, footer_buttons=footer_buttons,
+    )
+
+
+# ---------------------------------------------------------------------------
+# RA-3 Section 5：claim_analysis_query 專屬 Primary 卡——「這個真的有效
+# 嗎？」不得再用 build_risk_report_flex() 當 Primary。第一行直接回答，
+# 最多顯示 3 個主要宣稱各自的判斷結果，更多才顯示「查看其他宣稱」提示
+# （本輪不新增分頁機制，只誠實告知還有幾則）。
+# ---------------------------------------------------------------------------
+
+
+def build_claim_analysis_flex(report: dict) -> dict:
+    if report.get("input_type") == "link":
+        return _build_url_claim_flex(report)
+    conclusion_text = report.get("conclusion_text") or "目前不能只靠這些宣稱內容確認效果是否屬實。"
+    claim_views = report.get("claim_views") or []
+    overflow_count = report.get("claim_overflow_count") or 0
+
+    body_contents: list[dict] = [
+        {
+            "type": "box", "layout": "vertical", "paddingAll": "16px",
+            "cornerRadius": "10px", "backgroundColor": "#E8F0FE",
+            "contents": [
+                {
+                    "type": "text", "scaling": True,
+                    "text": f"⚪ {conclusion_text}",
+                    "weight": "bold", "size": "lg", "wrap": True, "color": "#1A73E8",
+                },
+            ],
+        },
+    ]
+
+    for view in claim_views:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {
+                "type": "box", "layout": "vertical", "spacing": "xs",
+                "contents": [
+                    {
+                        "type": "text", "scaling": True,
+                        "text": f"宣稱：{_limit_text(view.get('claim_text') or '', 60)}",
+                        "weight": "bold", "size": "sm", "wrap": True, "color": "#202124",
+                    },
+                    {
+                        "type": "text", "scaling": True,
+                        "text": f"目前判斷：{view.get('verdict') or CLAIM_VERDICT_UNDETERMINED_FALLBACK}",
+                        "wrap": True, "size": "sm", "color": "#5F6368",
+                    },
+                ],
+            }
+        )
+
+    if overflow_count > 0:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(
+            {
+                "type": "text", "scaling": True,
+                "text": f"另外還有 {overflow_count} 則宣稱未在此列出，實際內容請以包裝／廣告原文為準。",
+                "wrap": True, "size": "xs", "color": "#5F6368",
+            }
+        )
+
+    return _build_bubble(
+        header_title="宣稱內容查證", header_subtitle="效果是否屬實",
+        header_color="#1A73E8", body_contents=body_contents,
+    )
+
+
+CLAIM_VERDICT_UNDETERMINED_FALLBACK = "無法判定"
+
+
+# ---------------------------------------------------------------------------
+# Final Real-LINE Acceptance Defect C：general 意圖專屬 Primary 卡——
+# REPORT_BUILDERS 裡最後一個還指向 build_risk_report_flex()（完整風險
+# 報告：法規段落／來源段落／成分列表／宣稱列表／AI 摘要／本次重點全部
+# 塞在同一張卡）的意圖。版面與 build_safety_query_flex() 一致：1 句結論
+# → 最多 3 個理由 → 1 個下一步，不重複顯示同一個資訊兩次。
+# ---------------------------------------------------------------------------
+
+GENERAL_QUERY_NEXT_STEP_TEXT = "如需要更明確的查證，可以提供產品名稱、包裝照片或許可證字號，我再進一步協助確認。"
+
+
+def build_general_query_flex(report: dict) -> dict:
+    if report.get("input_type") == "link":
+        # 既有的網頁內容查證卡（_build_url_claim_flex()）本來就是
+        # build_risk_report_flex() 內部對 input_type=="link" 的既有分流，
+        # 這裡沿用同一個分流，不影響既有的 URL Analysis Context 呈現。
+        return _build_url_claim_flex(report)
+
+    conclusion_emoji = report.get("conclusion_emoji") or "⚪"
+    conclusion_text = report.get("conclusion_text") or "目前資訊不足，無法給出明確結論。"
+    risk_level = report.get("risk_level")
+    accent_color = {"high": "#D93025", "medium": "#F29900"}.get(risk_level, "#5F6368")
+    background_color = {"high": "#FCE8E6", "medium": "#FEF7E0"}.get(risk_level, "#F1F3F4")
+
+    body_contents: list[dict] = [
+        {
+            "type": "box", "layout": "vertical", "paddingAll": "16px",
+            "cornerRadius": "10px", "backgroundColor": background_color,
+            "contents": [
+                {
+                    "type": "text", "scaling": True,
+                    "text": f"{conclusion_emoji} {conclusion_text}",
+                    "weight": "bold", "size": "lg", "wrap": True, "color": accent_color,
+                },
+            ],
+        },
+    ]
+
+    reasons = (report.get("general_reasons") or [])[:3]
+    if reasons:
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+        body_contents.append(_section("原因", reasons, accent_color))
+
+    body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    body_contents.append(
+        {
+            "type": "box", "layout": "vertical", "spacing": "xs",
+            "contents": [
+                {"type": "text", "scaling": True, "text": "下一步", "weight": "bold", "size": "sm", "color": "#188038"},
+                {"type": "text", "scaling": True, "text": GENERAL_QUERY_NEXT_STEP_TEXT, "wrap": True, "size": "md", "color": "#3C4043"},
+            ],
+        }
+    )
+
+    return _build_bubble(
+        header_title="保健食品初步查詢", header_subtitle="AI 概要判斷",
+        header_color=accent_color, body_contents=body_contents,
     )
 
 
@@ -1433,6 +1830,31 @@ def build_product_query_flex(report: dict) -> dict:
         },
     ]
 
+    # RA-2 Section 7：過期警告優先權高於成分作用顯示——放在主卡最上方
+    # （conclusion 之前），只有 is_expired=True 才顯示（見
+    # multimodal_merge._extract_expiry_date_evidence()：未來日期／只有
+    # 製造日期時 is_expired 一律是 False，這裡不會誤觸發)。
+    expiry_evidence = report.get("expiry_evidence")
+    if isinstance(expiry_evidence, dict) and expiry_evidence.get("is_expired"):
+        expiry_display = expiry_evidence.get("expiry_date_normalized") or expiry_evidence.get("expiry_date_raw")
+        body_contents.insert(
+            0,
+            {
+                "type": "box",
+                "layout": "vertical",
+                "paddingAll": "12px",
+                "cornerRadius": "10px",
+                "backgroundColor": "#FCE8E6",
+                "contents": [
+                    {
+                        "type": "text", "scaling": True,
+                        "text": f"⚠️ 包裝標示的有效期限為 {expiry_display}，已經過期，請勿再食用，如有不適請洽詢醫師或藥師。",
+                        "weight": "bold", "size": "sm", "wrap": True, "color": "#C5221F",
+                    },
+                ],
+            },
+        )
+
     if not product_identified:
         body_contents.append(
             {"type": "text", "scaling": True, "text": _limit_text(no_product_message, 100), "wrap": True, "size": "md", "color": "#3C4043"}
@@ -1456,6 +1878,19 @@ def build_product_query_flex(report: dict) -> dict:
         top_warning = (report.get("top_warnings") or [None])[0]
         if top_warning:
             recognition_items.append(f"注意：{_limit_text(top_warning, 60)}")
+
+        # Release Candidate R1 Section 13：官方查到（record_type 有值）時
+        # 附上許可／登記字號與申請商，供使用者核對，不佔用主卡篇幅顯示
+        # 完整官方資料（那是「查看資料來源」按鈕的內容）。
+        record_type = report.get("record_type")
+        if record_type:
+            license_no = report.get("license_no")
+            if license_no:
+                license_label = "許可證字號" if record_type == "health_food_permit" else "登記字號"
+                recognition_items.append(f"{license_label}：{_limit_text(str(license_no), 40)}")
+            applicant = report.get("applicant")
+            if applicant:
+                recognition_items.append(f"申請商：{_limit_text(applicant, 40)}")
 
         # Round B.2.8 Task C／Section 6-7：海外／其他法規類別觀察——只有
         # verification_status 決定用詞，觀察到的（package_observation）
@@ -1499,9 +1934,42 @@ def build_product_query_flex(report: dict) -> dict:
             }
         )
 
+        # Release Candidate R1 Section 13 STATE A／B：官方查到時的固定
+        # 免責聲明，一律只出現一次，不得與其他區塊重複；record_type 沒有
+        # 值（not_found+package，STATE D）時不顯示，避免暗示「查到官方
+        # 資料」。
+        if report.get("record_type") and not report.get("status_conflict_flag"):
+            disclaimer_text = (
+                "查到官方許可不代表一定適合每一位使用者。"
+                if report.get("record_type") == "health_food_permit"
+                else "這不等於健康食品許可，僅供資料核對參考。"
+            )
+            body_contents.append(
+                {
+                    "type": "text", "scaling": True,
+                    "text": disclaimer_text,
+                    "wrap": True,
+                    "size": "xxs",
+                    "color": "#80868B",
+                    "margin": "md",
+                }
+            )
+
+    # Release Candidate R1 Section 13, 41：按鈕數量必須依「官方資料庫是否
+    # 真的查到」決定，不能只看 product_identified（那只代表有沒有辨識出
+    # 品牌／品名）——STATE D（not_found+package）product_identified 也是
+    # True，但按鈕數量上限是 2，不是 3。report 沒有這個新欄位時（既有測試
+    # 直接建構 report dict、未包含這個 key），安全 fallback 為
+    # product_identified，維持既有行為不變。
+    is_found_in_database = report.get("is_found_in_database", product_identified)
     footer_buttons = (
-        _product_verification_buttons(report.get("analysis_id"))
-        if product_identified
+        _product_verification_buttons(
+            report.get("analysis_id"),
+            report.get("ingredient_evidence_status"),
+            report.get("has_full_label_evidence", True),
+            report.get("evidence_source_type"),
+        )
+        if is_found_in_database
         else _extension_query_buttons(report.get("analysis_id"))
     )
 
@@ -2371,52 +2839,113 @@ def build_interaction_flex(report: dict) -> dict:
         header_subtitle="AI 交互作用篩檢摘要",
         header_color=header_color,
         body_contents=body_contents,
-        footer_buttons=_interaction_extension_buttons(report.get("analysis_id")) if interaction_warnings else None,
+        footer_buttons=(
+            _interaction_extension_buttons(report.get("analysis_id"), interaction_warnings)
+            if interaction_warnings else None
+        ),
     )
 
 
-def _interaction_extension_buttons(analysis_id: str | None) -> list[dict] | None:
-    """Task 3：交互作用查詢主卡專用的延伸查詢按鈕「查看詳細原因」／「查看
-    資料來源」，沿用同一套 analysis_id／owner／TTL 驗證機制（見 main.py
+def _has_meaningful_interaction_detail(interaction_warnings: list | None) -> bool:
+    """RA-3 Section 6.3：Information Gain Gate——跟
+    report_agent.has_meaningful_interaction_detail() 是同一份邏輯，templates.py
+    刻意維持零跨模組 import 的既有慣例（純呈現層），這裡自行保留一份極小的
+    判斷，不建立共用依賴。Primary 卡只顯示第一筆 interaction_warning 的
+    symptoms，只有「還有第二筆以上」或「第一筆有非空 reason_mechanism」
+    才算有新增實質 evidence。
+    """
+    warnings = interaction_warnings or []
+    if not warnings:
+        return False
+    if len(warnings) >= 2:
+        return True
+    return bool(str(warnings[0].get("reason_mechanism") or "").strip())
+
+
+def _interaction_extension_buttons(analysis_id: str | None, interaction_warnings: list | None = None) -> list[dict] | None:
+    """Task 3／RA-3 Section 6.1：交互作用查詢主卡專用的延伸查詢按鈕，沿用
+    同一套 analysis_id／owner／TTL 驗證機制（見 main.py
     _create_interaction_analysis_context()），不建立新的暫存資料結構。
+
+    合併原本「查看詳細原因」／「查看資料來源」兩個按鈕成一個「查看判斷
+    依據」——資料來源本來就已經內嵌在詳細原因卡片裡（見
+    build_interaction_detail_flex()），不需要分開兩個按鈕呈現同一件事。
+
+    Section 6.3 Information Gain Gate：如果 Detail 內容跟 Primary 比起來
+    沒有新增任何實質 evidence，完全不顯示這個按鈕，不能只是換樣式重複
+    同一件事。
     """
     if not analysis_id:
         return None
+    if not _has_meaningful_interaction_detail(interaction_warnings):
+        return None
     return [
         _postback_button(
-            "查看詳細原因",
+            "查看判斷依據",
             f"action=view_interaction_detail&analysis_id={analysis_id}",
             style="primary",
-        ),
-        _postback_button(
-            "查看資料來源",
-            f"action=view_sources&analysis_id={analysis_id}",
-            style="secondary",
         ),
     ]
 
 
 def build_interaction_detail_flex(view: dict) -> dict:
-    """Task 3／12：「查看詳細原因」postback 顯示的完整交互作用原因列表，
-    使用者明確點擊才會看到，不受主卡字數預算限制。
+    """Task 3／12／RA-3 Section 6.1-6.2：「查看判斷依據」postback 顯示的
+    完整交互作用判斷依據，使用者明確點擊才會看到，不受主卡字數預算限制。
+
+    每組配對依序顯示【為什麼需要留意】（reason_mechanism）、【可能影響】
+    （symptoms）——不是 Primary 的重複，是完整列出＋補上 Primary 沒有
+    顯示的機制說明；【證據邊界】固定誠實聲明；【資料來源】沿用既有措辭。
     """
-    reasons = view.get("reasons") or ["目前沒有更詳細的交互作用原因說明。"]
+    items = view.get("items") or []
     overflow_count = view.get("overflow_count") or 0
+    evidence_boundary_note = view.get("evidence_boundary_note") or ""
     disclaimer = view.get("disclaimer") or ""
     sources = _limited_items(view.get("sources") or [], 4, "系統交互作用知識庫")
 
-    body_contents: list[dict] = [
-        _section("詳細原因", reasons, "#D93025", item_size="md"),
-    ]
-    if overflow_count:
+    body_contents: list[dict] = []
+    if items:
+        for item in items:
+            body_contents.append(
+                {
+                    "type": "box", "layout": "vertical", "spacing": "xs",
+                    "contents": [
+                        {
+                            "type": "text", "scaling": True,
+                            "text": f"「{item.get('subject', '')}」與「{item.get('object', '')}」（{item.get('severity_label', '')}）",
+                            "weight": "bold", "size": "md", "wrap": True, "color": "#D93025",
+                        },
+                        {"type": "text", "scaling": True, "text": "為什麼需要留意", "weight": "bold", "size": "xs", "color": "#5F6368"},
+                        {"type": "text", "scaling": True, "text": item.get("reason_mechanism", ""), "wrap": True, "size": "sm", "color": "#3C4043"},
+                        {"type": "text", "scaling": True, "text": "可能影響", "weight": "bold", "size": "xs", "color": "#5F6368", "margin": "sm"},
+                        {"type": "text", "scaling": True, "text": item.get("symptoms", ""), "wrap": True, "size": "sm", "color": "#3C4043"},
+                    ],
+                }
+            )
+            body_contents.append({"type": "separator", "color": "#E0E0E0"})
+    else:
+        body_contents.append(
+            {"type": "text", "scaling": True, "text": "目前沒有更詳細的交互作用原因說明。", "wrap": True, "size": "md", "color": "#3C4043"}
+        )
         body_contents.append({"type": "separator", "color": "#E0E0E0"})
+
+    if evidence_boundary_note:
+        body_contents.append(
+            {
+                "type": "box", "layout": "vertical", "spacing": "xs",
+                "contents": [
+                    {"type": "text", "scaling": True, "text": "證據邊界", "weight": "bold", "size": "xs", "color": "#5F6368"},
+                    {"type": "text", "scaling": True, "text": evidence_boundary_note, "wrap": True, "size": "xs", "color": "#5F6368"},
+                ],
+            }
+        )
+        body_contents.append({"type": "separator", "color": "#E0E0E0"})
+
+    if overflow_count:
         body_contents.append(
             {"type": "text", "scaling": True, "text": f"另有 {overflow_count} 項內容已分析，此處僅列出較重要項目。", "wrap": True, "size": "xs", "color": "#5F6368"}
         )
     if disclaimer:
-        body_contents.append({"type": "separator", "color": "#E0E0E0"})
         body_contents.append({"type": "text", "scaling": True, "text": _limit_text(disclaimer, 220), "wrap": True, "size": "xs", "color": "#5F6368"})
-    body_contents.append({"type": "separator", "color": "#E0E0E0"})
     body_contents.append(
         {
             "type": "box",
@@ -2430,7 +2959,7 @@ def build_interaction_detail_flex(view: dict) -> dict:
     )
 
     return _build_bubble(
-        header_title="交互作用詳細原因",
+        header_title="交互作用判斷依據",
         header_subtitle="完整分析內容",
         header_color="#D93025",
         body_contents=body_contents,
@@ -2534,31 +3063,64 @@ def _extension_query_buttons(analysis_id: str | None) -> list[dict] | None:
     ]
 
 
-def _product_verification_buttons(analysis_id: str | None) -> list[dict] | None:
-    """Task 7／8：產品辨識主卡專用的三顆延伸查詢按鈕，比
-    _extension_query_buttons() 多一顆「查看完整標示」（action=view_full_label，
-    見 main.py _handle_analysis_extension_postback()），沿用同一套
-    analysis_id／owner／TTL 驗證機制，不建立新的暫存資料結構。
+def _product_verification_buttons(
+    analysis_id: str | None,
+    ingredient_evidence_status: str | None = None,
+    has_full_label_evidence: bool = True,
+    evidence_source_type: str | None = None,
+) -> list[dict] | None:
+    """Task 7／8：產品辨識主卡專用的延伸查詢按鈕，沿用同一套 analysis_id／
+    owner／TTL 驗證機制，不建立新的暫存資料結構。
+
+    Release Acceptance Fix RA-1 Section 8, 23：Evidence-aware Buttons——
+    「查看成分風險」按鈕只在這次真的有可用的成分證據（結構化清單或官方
+    警語明確提及的部分成分）時才顯示；「查看完整標示」只在真的有包裝／
+    標示證據時才顯示（純文字 product-name-only 查詢從未拍過照片時沒有
+    任何標示可看）。兩者皆無值時（既有呼叫端未提供，例如既有測試直接
+    呼叫這個函式）安全 fallback 為「仍顯示」，維持既有行為不變。
+
+    Final Real-LINE Acceptance Defect 3：evidence_source_type 不是
+    "physical_package"（例如零售頁面截圖／廣告截圖）時，按鈕文字改用中性
+    的「查看辨識內容」，不得繼續顯示「查看完整標示」——那個字面意味著這是
+    完整、可信的官方包裝標示證據，零售頁面／廣告截圖不能給使用者這種印象。
+    這裡刻意用字串字面比對（不 import report_agent 的常數），維持
+    templates.py 零跨模組 import 的既有慣例；未提供時（既有呼叫端／既有
+    測試）安全 fallback 為 "physical_package" 同等行為，不影響既有卡片。
     """
     if not analysis_id:
         return None
-    return [
-        _postback_button(
-            "查看成分風險",
-            f"action=analyze_ingredient_risk&analysis_id={analysis_id}",
-            style="primary",
-        ),
-        _postback_button(
-            "查看完整標示",
-            f"action=view_full_label&analysis_id={analysis_id}",
-            style="secondary",
-        ),
+    show_ingredient_button = ingredient_evidence_status != "unavailable"
+    buttons: list[dict] = []
+    if show_ingredient_button:
+        ingredient_button_label = (
+            "查看成分重點" if ingredient_evidence_status == "official_partial_mention" else "查看成分風險"
+        )
+        buttons.append(
+            _postback_button(
+                ingredient_button_label,
+                f"action=analyze_ingredient_risk&analysis_id={analysis_id}",
+                style="primary",
+            )
+        )
+    if has_full_label_evidence:
+        full_label_button_label = (
+            "查看完整標示" if evidence_source_type in (None, "physical_package") else "查看辨識內容"
+        )
+        buttons.append(
+            _postback_button(
+                full_label_button_label,
+                f"action=view_full_label&analysis_id={analysis_id}",
+                style="secondary" if buttons else "primary",
+            )
+        )
+    buttons.append(
         _postback_button(
             "查看資料來源",
             f"action=view_sources&analysis_id={analysis_id}",
-            style="secondary",
-        ),
-    ]
+            style="secondary" if buttons else "primary",
+        )
+    )
+    return buttons
 
 
 # ---------------------------------------------------------------------------
@@ -2634,12 +3196,18 @@ def _multimodal_bundle_buttons(bundle_id: str) -> list[dict]:
     ]
 
 
-def build_multimodal_image_receipt_flex(item_count: int, bundle_id: str) -> dict:
+def build_multimodal_image_receipt_flex(item_count: int, bundle_id: str, pending_question_count: int = 0) -> dict:
     """Round B.1 Task 2：第 1 張照片專用的收圖確認卡——只說「已收到」，
     不得出現「正在分析」「AI 正在查詢資料庫」這類暗示正式分析已經開始的
     字眼（使用者這時候可能還要繼續傳背面／成分表照片）。第 2～5 張改用
     build_multimodal_image_receipt_text()（Task 3：簡短文字 receipt，不用
     每張都跳一張大 Flex），這裡只保留 item_count<=1 的完整卡片版本。
+
+    Round B.3.1 Task F／Section 11：pending_question_count>0 代表使用者
+    先傳了問題、這張照片才把 Query-First Pending 的問題 transfer 進新
+    bundle（見 main.py 的完整說明），額外補一行告知使用者系統記得剛剛的
+    問題，不需要重新輸入；沒有 pending 問題時（絕大多數情況）完全不影響
+    既有卡片內容。
     """
     headline = "📷 已收到第 1 張照片。"
     subtext = "如果還有產品背面、成分表或其他角度，可以繼續傳給我。資料傳完後，再按「開始分析」。"
@@ -2648,6 +3216,14 @@ def build_multimodal_image_receipt_flex(item_count: int, bundle_id: str) -> dict
         {"type": "text", "scaling": True, "text": headline, "weight": "bold", "size": "lg", "wrap": True, "color": "#202124"},
         {"type": "text", "scaling": True, "text": subtext, "wrap": True, "size": "md", "color": "#3C4043", "margin": "md"},
     ]
+    if pending_question_count:
+        body_contents.append(
+            {
+                "type": "text", "scaling": True,
+                "text": f"也會一起回答剛剛記下的 {pending_question_count} 個問題。",
+                "wrap": True, "size": "sm", "color": "#1A73E8", "margin": "md",
+            }
+        )
 
     return _build_bubble(
         header_title="多張圖片整理中",
@@ -2674,6 +3250,42 @@ def build_multimodal_question_recorded_text(question_text: str) -> str:
     供其他既有呼叫端／測試相容使用）。
     """
     return f"✅ 已記下問題：『{_limit_text(question_text, 60)}』"
+
+
+def build_multimodal_question_added_text(question_text: str, total_count: int) -> str:
+    """Round B.3 Task E：collecting 階段第二題（單獨傳送）時使用——同時
+    回顯這一題內容，並告知目前累積題數，讓使用者確認系統真的記住了前一題
+    （不是覆蓋掉）。"""
+    return f"✅ 也記下『{_limit_text(question_text, 60)}』，目前共 {total_count} 個問題。"
+
+
+def build_multimodal_question_count_only_text(total_count: int) -> str:
+    """Round B.3 Task E：collecting 階段第三題以上（單獨傳送）時使用——
+    不再逐題回顯內容（避免訊息越來越長），只回報目前累積題數。"""
+    return f"✅ 收到，目前共記下 {total_count} 個問題。"
+
+
+def build_multimodal_batch_questions_recorded_text(total_count: int) -> str:
+    """Round B.3 Task E：一則訊息內一次拆出多個問題時使用——只回覆一則
+    簡短文字，不逐題 push，也不代表『已經回答完畢』，只是先確認收到。"""
+    return f"✅ 收到，我整理到 {total_count} 個問題，會一起幫您回答。"
+
+
+def build_query_first_pending_recorded_text(question_count: int) -> str:
+    """Round B.3.1 Task 10：使用者先問問題、還沒傳照片（Query-First）時的
+    純文字回覆——不用 Flex，不立即分析／不送等待訊息，只誠實記下問題，
+    等使用者之後傳照片或產品名稱時再一起回答（見 main.py
+    PENDING_CONTEXTUAL_QUESTIONS_BY_OWNER 的完整說明）。
+    """
+    if question_count == 1:
+        return "✅ 我先記下這個問題。請再傳產品照片或產品名稱，我會一起幫您整理。"
+    return f"✅ 我先記下這 {question_count} 個問題。請再傳產品照片或產品名稱，我會一起幫您整理。"
+
+
+def build_multimodal_question_duplicate_text(total_count: int) -> str:
+    """Round B.3 Task D：使用者重複送出完全相同的問題（例如長輩不小心
+    連續點兩次送出）時使用，誠實告知已經記錄過，不重複計入題數。"""
+    return f"這個問題稍早已經記錄過了，目前共 {total_count} 個問題。"
 
 
 def build_multimodal_question_recorded_flex(question_text: str, image_count: int, bundle_id: str) -> dict:
@@ -2719,14 +3331,32 @@ def build_multimodal_still_processing_text(processing_count: int) -> str:
     return f"還有 {processing_count} 張照片正在整理。\n\n整理完成後我會自動開始分析，不用再按一次。"
 
 
-def build_multimodal_ready_text(ready_count: int, failed_count: int) -> str:
+def build_multimodal_ready_text(
+    ready_count: int, failed_count: int, insufficient_evidence_count: int = 0
+) -> str:
     """Round B.2.4 Task 13：Message Economy——使用者還沒按過「開始分析」，
     但照片都整理完成時的通知，改回覆純文字，不再附一次「開始分析／取消
     重來」Flex（第 1 張收圖 Flex 已經有這兩顆按鈕，不需要每次整理完成都
     重複附一份）。取代 build_multimodal_ready_flex()（仍保留供其他既有
     呼叫端／測試相容使用，本輪只是不再是預設呼叫路徑）。
+
+    Final Real-LINE Acceptance Defect B（B3／B4）：ready_count 只代表「這些
+    照片都已經跑完 OCR／Vision，進入終態」，不代表「每一張都清楚可用」。
+    insufficient_evidence_count > 0 時（其中有照片被判定為
+    product_related_insufficient——明顯跟產品有關，但關鍵標示不足以可靠
+    辨識），不能再無條件說「已整理完成」，那會跟同一輪推播過的「部分標示
+    不足以可靠辨識」互相矛盾；改用誠實反映「目前已有可分析資訊，但部分
+    內容仍需要補拍」的措辭，仍然允許使用者直接按「開始分析」（不阻擋既有
+    can-proceed-with-partial-evidence 的既有能力），只是不再宣稱完整。
     """
-    text = f"✅ {ready_count} 張照片已整理完成，可以按上方「開始分析」。"
+    if insufficient_evidence_count > 0:
+        text = (
+            f"已收到 {ready_count} 張照片，其中部分內容還需要補拍。\n"
+            "目前已有可分析資訊，可以直接按上方「開始分析」；"
+            "如果方便，補拍後可以得到較完整的結果。"
+        )
+    else:
+        text = f"✅ {ready_count} 張照片已整理完成，可以按上方「開始分析」。"
     if failed_count > 0:
         text += "\n" + build_multimodal_partial_failure_notice(failed_count, ready_count)
     return text

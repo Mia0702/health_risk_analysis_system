@@ -27,6 +27,17 @@ _HYPOTHETICAL_OR_QUESTION_PATTERN = re.compile(
     r"(?:如果|假如|要是|倘若|嗎|可以.*一起|能不能|能否|可不可以|一起吃|一起用|一起服用|會怎樣|會不會)"
 )
 
+# RA-3 Section 2：P0 root cause fix——「魚油跟紅麴」「紅麴跟魚油」這類
+# 沒有「可以一起吃嗎」等疑問句型、但明確用「跟／和／與」把兩個項目連在
+# 一起的說法，語意上就是在問／描述這兩者的搭配組合，不能因為沒有疑問語氣
+# 就退回 mentioned_no_context（進而讓整次查詢被判成 product_only，真實
+# LINE 案例已確認資料庫其實查得到魚油×紅麴的已收錄交互作用，卻因為這裡
+# 誤判而完全不計分）。只有連接詞本身還不夠——必須同一個 clause 裡「同時」
+# 出現另一個已知的 interaction target（見 _classify_clause() 的
+# other_terms 參數），才視為 pair_query，避免「我跟朋友一起去買魚油」這種
+# 「跟」字純粹是介系詞、沒有第二個搭配標的的句子被誤判。
+_PAIRING_CONNECTOR_PATTERN = re.compile(r"跟|和|與")
+
 _CLAUSE_SPLIT_PATTERN = re.compile(r"[，,。！!?？\n]")
 
 
@@ -44,13 +55,17 @@ def _clause_contains_term(clause: str, term: str) -> bool:
     return False
 
 
-def _classify_clause(clause: str) -> str:
+def _classify_clause(clause: str, other_terms: list[str] | None = None) -> str:
     if _NEGATION_PATTERN.search(clause):
         return "negated"
     if _CONFIRMED_PATTERN.search(clause) and not _HYPOTHETICAL_OR_QUESTION_PATTERN.search(clause):
         return "confirmed"
     if _HYPOTHETICAL_OR_QUESTION_PATTERN.search(clause):
         return "pair_query"
+    if other_terms and _PAIRING_CONNECTOR_PATTERN.search(clause):
+        for other in other_terms:
+            if _clause_contains_term(clause, other):
+                return "pair_query"
     return "mentioned_no_context"
 
 
@@ -109,7 +124,8 @@ def classify_interaction_context(raw_text: str | None, subjects: list[str] | Non
             # 已確認同時使用，只能落在語境不明，不進入任何計分清單。
             continue
 
-        clause_kinds = {_classify_clause(clause) for clause in obj_clauses}
+        other_terms = [other for other in objects if other != obj]
+        clause_kinds = {_classify_clause(clause, other_terms) for clause in obj_clauses}
         if "negated" in clause_kinds:
             negated.append(obj)
         elif "confirmed" in clause_kinds:

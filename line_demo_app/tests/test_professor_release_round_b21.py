@@ -111,7 +111,7 @@ def _fake_question_semantic_extraction(monkeypatch, entities_by_question: dict |
     monkeypatch.setattr(main, "analyze_user_text_or_link", _fake_analyze)
 
 
-def _image_pipeline_result(*, brand=None, product=None, raw_text="", active_or_key_ingredients=None):
+def _image_pipeline_result(*, brand=None, product=None, raw_text="營養標示 成分", active_or_key_ingredients=None):
     return {
         "pipeline": {"input_type": "image"},
         "original_input": {"image_path": "img.jpg"},
@@ -249,10 +249,12 @@ def test_no_start_request_ready_card_emitted_once(monkeypatch):
     )
     push_sent = _push_capture(monkeypatch)
     main._run_image_analysis_and_push("u1", "msg1", bundle["bundle_id"], reservation["item_id"])
-    assert len(push_sent) == 1
-    # Round B.2.4 Task 13：Message Economy——「已整理完成」改回覆純文字。
-    assert push_sent[0][0] == "text"
-    assert "已整理完成" in push_sent[0][1]
+    # RA-3：完全沒有文字／identity 時，domain 分類是 uncertain，除了既有的
+    # 「已整理完成」ready 通知外，還會多一則 uncertain 提示；只驗證 ready
+    # 通知本身仍是純文字、只出現一次，不要求整體只有一則推播。
+    ready_texts = [text for kind, text in push_sent if kind == "text" and "已整理完成" in text]
+    assert len(ready_texts) == 1
+    assert all(kind == "text" for kind, _ in push_sent)
 
 
 def test_failed_item_explicit_notice(monkeypatch):
@@ -595,6 +597,11 @@ def test_interaction_still_gets_red_yeast_rice_question_entity(monkeypatch):
 
 
 def test_view_ingredient_effects_paginates(monkeypatch):
+    """Release Acceptance Fix RA-1 Section 12：分頁改成只計算「有作用證據」
+    的成分（每頁最多 4 項）——這裡改成全部 8 個成分都有作用資料，才會真的
+    產生 2 頁；完全沒有作用資料的成分改走 compact 文字（見上方
+    test_view_ingredient_effects_postback_uses_full_ingredient_list()）。
+    """
     analysis_id = analysis_context.create_analysis_context(
         owner_user_id="u1",
         product_name="測試產品",
@@ -604,7 +611,7 @@ def test_view_ingredient_effects_paginates(monkeypatch):
     )
     monkeypatch.setattr(
         main, "run_ingredient_effect_retrieval",
-        lambda name: {"status": "not_found", "effects": [], "matched_ingredient_name": None},
+        lambda name: {"status": "found", "effects": [{"name": "測試作用"}], "matched_ingredient_name": name},
     )
     reply_sent = _reply_capture(monkeypatch)
     main._handle_analysis_extension_postback("view_ingredient_effects", analysis_id, "u1", "token")
@@ -645,7 +652,9 @@ def test_39_item_label_not_called_39_key_ingredients(monkeypatch):
     )
     reply_sent = _reply_capture(monkeypatch)
     main._handle_analysis_extension_postback("view_ingredient_effects", analysis_id, "u1", "token")
-    text = _flex_text(reply_sent[0][2])
+    # Release Acceptance Fix RA-1 Section 12：完全沒有作用證據時改回一張
+    # compact 純文字，不是 Flex——這裡改讀 text 回覆本體。
+    kind, text = reply_sent[0]
     assert "主要分析成分" not in text or "39" not in text
 
 
@@ -678,7 +687,10 @@ def test_package_observation_source_section():
         ],
     }
     sections = main._build_evidence_source_sections(context)
-    package_section = next(s for s in sections if "產品包裝辨識" in s)
+    # Final Real-LINE Acceptance Defect 3：區塊標題改成依 evidence_source_type
+    # 顯示（這裡的 context 沒有設這個欄位，安全 fallback 為 physical_package
+    # 的標籤「包裝辨識內容」），原本寫死的「產品包裝辨識」字面已經被取代。
+    package_section = next(s for s in sections if "包裝辨識內容" in s)
     assert "第 1 張" in package_section
     assert "包裝標示字號" in package_section
     assert "尚未完成官方資料比對" in package_section
@@ -695,7 +707,10 @@ def test_package_source_never_implies_official():
         ],
     }
     sections = main._build_evidence_source_sections(context)
-    package_section = next(s for s in sections if "產品包裝辨識" in s)
+    # Final Real-LINE Acceptance Defect 3：區塊標題改成依 evidence_source_type
+    # 顯示（這裡的 context 沒有設這個欄位，安全 fallback 為 physical_package
+    # 的標籤「包裝辨識內容」），原本寫死的「產品包裝辨識」字面已經被取代。
+    package_section = next(s for s in sections if "包裝辨識內容" in s)
     assert "不代表官方資料驗證" in package_section
 
 
@@ -710,7 +725,10 @@ def test_officially_matched_identifier_shows_official_wording():
         ],
     }
     sections = main._build_evidence_source_sections(context)
-    package_section = next(s for s in sections if "產品包裝辨識" in s)
+    # Final Real-LINE Acceptance Defect 3：區塊標題改成依 evidence_source_type
+    # 顯示（這裡的 context 沒有設這個欄位，安全 fallback 為 physical_package
+    # 的標籤「包裝辨識內容」），原本寫死的「產品包裝辨識」字面已經被取代。
+    package_section = next(s for s in sections if "包裝辨識內容" in s)
     assert "官方許可／登記字號" in package_section
 
 

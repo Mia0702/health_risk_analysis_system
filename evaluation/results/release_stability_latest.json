@@ -1,0 +1,2504 @@
+{
+  "generated_at": "2026-08-28T16:09:56.441422+00:00",
+  "neo4j_connected": true,
+  "product_registry": {
+    "status": "ok",
+    "product_total": 565,
+    "supplement_total": 9284,
+    "current_looking_count": 459,
+    "status_conflict_count": 10,
+    "status_conflict_records": [
+      {
+        "name": "LS-66®孢子乳酸菌粉末 (自衛授食字第1071302587號公告實施日〔108年7月1日〕起不得製造)",
+        "license_no": "衛部健食字第A00241號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)"
+      },
+      {
+        "name": "三多好纖®健康飲 含鉻配方",
+        "license_no": "衛署健食字第A00212號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)"
+      },
+      {
+        "name": "台灣紅麴王膠囊",
+        "license_no": "衛部健食規字第000036號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)"
+      },
+      {
+        "name": "悠活紅麴植物膠囊",
+        "license_no": "衛署健食規字第000029號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)"
+      },
+      {
+        "name": "新優植紅麴素食膠囊",
+        "license_no": "衛署健食規字第000037號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)"
+      },
+      {
+        "name": "氣津堂乳酸菌菊苣飲(奶茶口味)",
+        "license_no": "衛部健食字第A00349號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)"
+      },
+      {
+        "name": "百內爾BN999膠囊食品",
+        "license_no": "衛部健食字第A00242號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)"
+      },
+      {
+        "name": "紅麴養生膠囊",
+        "license_no": "衛署健食規字第000024號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)"
+      },
+      {
+        "name": "維力康膠囊",
+        "license_no": "衛署健食字第A00036號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)"
+      },
+      {
+        "name": "邁爾斯活力普紅麴膠囊",
+        "license_no": "衛署健食規字第000034號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)"
+      }
+    ],
+    "status_suffix_non_empty_count": 106,
+    "status_suffix_records": [
+      {
+        "name": "KGCHECK纖醣健康錠",
+        "license_no": "衛部健食字第A00299號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "LS-66®孢子乳酸菌粉末 (自衛授食字第1071302587號公告實施日〔108年7月1日〕起不得製造)",
+        "license_no": "衛部健食字第A00241號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": true
+      },
+      {
+        "name": "Weider 清醇紅麴膠囊",
+        "license_no": "衛署健食規字第000023號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "三多健康紅麴膠囊",
+        "license_no": "衛署健食規字第000014號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "三多好纖®健康飲 含鉻配方",
+        "license_no": "衛署健食字第A00212號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": true
+      },
+      {
+        "name": "上善天然紅麴膠囊",
+        "license_no": "衛署健食規字第000015號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "世華台灣金線連膠囊",
+        "license_no": "衛署健食字第A00189號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "伊仕媚健康黃金魚油",
+        "license_no": "衛署健食規字第000009號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "保健牛蒡精華素",
+        "license_no": "衛署健食字第A00139號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "健常活益菌膠囊",
+        "license_no": "衛署健食字第A00205號",
+        "status": "廢止",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "健康新胺-水溶性殼醣胺",
+        "license_no": "衛署健食字第A00055號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "傑昇壓路基草本複方膠囊",
+        "license_no": "衛署健食字第A00200號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "優沛蕾活菌球低脂原味活性醱酵乳",
+        "license_no": "衛署健食字第A00020號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "光泉鈣質強化牛乳",
+        "license_no": "衛署健食字第A00140號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "克之寶紅麴膠囊",
+        "license_no": "衛署健食規字第000020號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "凝態活性發酵乳(大粒果實)",
+        "license_no": "衛署健食字第A00079號",
+        "status": "註銷",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "加特福GT&F奶粉",
+        "license_no": "衛署健食字第A00051號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "原萃纖®日式綠茶",
+        "license_no": "衛部健食字第A00346號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "可果美100％蕃茄汁（無添加食鹽）",
+        "license_no": "衛署健食字第A00038號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "可果美O tomate 100%蕃茄檸檬汁",
+        "license_no": "衛部健食字第A00304號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "可爾必思發酵乳 (安益乳)",
+        "license_no": "衛署健食字第A00096號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "台灣紅麴王膠囊",
+        "license_no": "衛部健食規字第000036號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": true
+      },
+      {
+        "name": "味全健康食用油",
+        "license_no": "衛署健食字第A00104號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "味全優酪乳",
+        "license_no": "衛署健食字第A00013號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "善又美草本複方膠囊",
+        "license_no": "衛部健食字第A00335號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "固立穩定 錠狀食品",
+        "license_no": "衛部健食字第A00303號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "國安-賜你康(粉末食品)",
+        "license_no": "衛署健食字第A00175號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "大地素材金穗豆漿低糖高纖",
+        "license_no": "衛署健食字第A00103號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "天河賞®健康魚油膠囊",
+        "license_no": "衛部健食規字第000061號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "天然紅麴",
+        "license_no": "衛署健食字第A00078號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "奧利多纖維飲料",
+        "license_no": "衛署健食字第A00041號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "如新華茂超級靈芝",
+        "license_no": "衛署健食字第A00035號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "宏醫活能素膠囊",
+        "license_no": "衛署健食字第A00131號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "康伯®食前健唐®錠",
+        "license_no": "衛部健食字第A00246號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "康貝兒PLUS乳酸菌",
+        "license_no": "衛署健食字第A00203號",
+        "status": "廢止",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "得意的一天健康三益葵花油",
+        "license_no": "衛署健食字第A00050號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "御品人蔘飲",
+        "license_no": "衛部健食字第A00306號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "御茶園每朝健康綠茶",
+        "license_no": "衛署健食字第A00074號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "悠活紅麴植物膠囊",
+        "license_no": "衛署健食規字第000029號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": true
+      },
+      {
+        "name": "挪威深海魚油薑黃+E膠囊",
+        "license_no": "衛署健食字第A00148號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "新優植紅麴素食膠囊",
+        "license_no": "衛署健食規字第000037號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": true
+      },
+      {
+        "name": "木糖醇+2無糖口香糖-清涼薄荷",
+        "license_no": "衛署健食字第A00095號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "木糖醇+2無糖口香糖-蘋果薄荷",
+        "license_no": "衛署健食字第A00094號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "東阪生技益護康錠",
+        "license_no": "衛部健食字第A00288號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "林鳳營健康點優酪乳 原味",
+        "license_no": "衛署健食字第A00037號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "桂格成長奶粉健康三益菌配方",
+        "license_no": "衛署健食字第A00025號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "桂格高鈣脫脂奶粉",
+        "license_no": "衛署健食字第A00080號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "植物活素燕麥飲品",
+        "license_no": "衛部健食字第A00325號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "極品牛樟芝菌絲體膠囊",
+        "license_no": "衛部健食字第A00244號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "歐妙精製魚油膠囊",
+        "license_no": "衛署健食字第A00005號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "氣津堂乳酸菌菊苣飲(奶茶口味)",
+        "license_no": "衛署健食字第A00214號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "氣津堂乳酸菌菊苣飲(奶茶口味)",
+        "license_no": "衛部健食字第A00349號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": true
+      },
+      {
+        "name": "洛神花保健膠囊",
+        "license_no": "衛署健食字第A00046號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "活力紅麴膠囊",
+        "license_no": "衛署健食規字第000033號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "特級紅麴膠囊",
+        "license_no": "衛署健食規字第000007號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "珍藍藻錠 (暫停生產)",
+        "license_no": "衛署健食字第A00198號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "田中寶養生液",
+        "license_no": "衛署健食字第A00064號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "田中寶養生液",
+        "license_no": "衛署健食字第A00082號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "田邊甲殼質健康膠囊",
+        "license_no": "衛署健食字第A00119號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "白蘭氏木寡醣 + 乳酸菌粉狀",
+        "license_no": "衛署健食字第A00149號",
+        "status": "註銷",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "百內爾BN999膠囊食品",
+        "license_no": "衛部健食字第A00242號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": true
+      },
+      {
+        "name": "益品年食用油",
+        "license_no": "衛署健食字第A00047號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "益品年食用油",
+        "license_no": "衛署健食字第A00057號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "益淨麴紅麴膠囊",
+        "license_no": "衛署健食字第A00231號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "益百康",
+        "license_no": "衛署健食字第A00031號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "益通麴紅麴膠囊",
+        "license_no": "衛署健食規字第000022號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "益酸寧濃縮細粒",
+        "license_no": "衛部健食字第A00337號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "益齒達®無糖口香糖－沁甜草莓",
+        "license_no": "衛署健食字第A00108號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "福樂一番鮮草莓鮮奶優酪乳",
+        "license_no": "衛署健食字第A00021號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "福樂一番鮮鮮奶優酪乳",
+        "license_no": "衛署健食字第A00019號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "福樂健康雙效優酪乳",
+        "license_no": "衛署健食字第A00115號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "福樂鈣多多低脂優酪乳",
+        "license_no": "衛署健食字第A00193號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "福樂鈣多多健康牛乳-低脂配方",
+        "license_no": "衛署健食字第A00192號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "紅麴養生膠囊",
+        "license_no": "衛署健食規字第000024號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": true
+      },
+      {
+        "name": "紐崔萊深海鮭魚油膠囊",
+        "license_no": "衛署健食字第A00188號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "紐崔萊複合乳酸菌",
+        "license_no": "衛署健食字第A00233號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "統一®黃金蜆錠",
+        "license_no": "衛署健食字第A00208號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "統一健康3D錠狀食品",
+        "license_no": "衛署健食字第A00120號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "統一木瓜牛乳",
+        "license_no": "衛署健食字第A00136號",
+        "status": "註銷",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "統一植醇牛奶",
+        "license_no": "衛署健食字第A00085號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "綠膳纖膠囊",
+        "license_no": "衛部健食字第A00255號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "維力康膠囊",
+        "license_no": "衛署健食字第A00036號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": true
+      },
+      {
+        "name": "纖姿亮妍飲",
+        "license_no": "衛部健食字第A00297號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "羅根雙歧桿菌",
+        "license_no": "衛署健食字第A00009號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "舒甘調達食品膠囊",
+        "license_no": "衛署健食字第A00097號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "萊萃美超級魚油1000mg軟膠囊",
+        "license_no": "衛部健食規字第000063號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "葡萄王益菌王",
+        "license_no": "衛署健食字第A00088號",
+        "status": "廢止",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "薇達純淨魚油軟膠囊",
+        "license_no": "衛部健食規字第000040號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "藍波健康錠 (暫停生產)",
+        "license_no": "衛署健食字第A00168號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "複合益生菌",
+        "license_no": "衛署健食字第A00016號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "豐力富高鈣低脂奶粉",
+        "license_no": "衛署健食字第A00014號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "貝能菇蕈多醣體粉末",
+        "license_no": "衛部健食字第A00258號",
+        "status": "註銷",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "賜多利奶粉",
+        "license_no": "衛署健食字第A00002號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "賜多利奶粉",
+        "license_no": "衛署健食字第A00072號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "賜多利奶粉",
+        "license_no": "衛署健食字第A00075號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "邁爾斯活力普紅麴膠囊",
+        "license_no": "衛署健食規字第000034號",
+        "status": "核可",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": true
+      },
+      {
+        "name": "醣の安欣膠囊",
+        "license_no": "衛署健食字第A00234號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "采揚善清膠囊",
+        "license_no": "衛部健食規字第000032號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "金動力膠囊",
+        "license_no": "衛部健食字第A00317號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "雙暢優高品質機能優酪乳 低脂原味",
+        "license_no": "衛部健食字第A00279號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "雙鶴極品靈芝(膠囊及粉劑)",
+        "license_no": "衛署健食字第A00015號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "震達北蟲草(蛹蟲草)膠囊",
+        "license_no": "衛署健食字第A00087號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "青之寶膠囊",
+        "license_no": "衛部健食字第A00347號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "養生茶",
+        "license_no": "衛署健食字第A00084號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "黑松LGG優酪乳（原味）",
+        "license_no": "衛署健食字第A00054號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "黑烏龍茶",
+        "license_no": "衛署健食字第A00152號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      }
+    ],
+    "historical_or_inactive_count": 96,
+    "historical_or_inactive_records": [
+      {
+        "name": "KGCHECK纖醣健康錠",
+        "license_no": "衛部健食字第A00299號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "Weider 清醇紅麴膠囊",
+        "license_no": "衛署健食規字第000023號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "三多健康紅麴膠囊",
+        "license_no": "衛署健食規字第000014號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "上善天然紅麴膠囊",
+        "license_no": "衛署健食規字第000015號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "世華台灣金線連膠囊",
+        "license_no": "衛署健食字第A00189號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "伊仕媚健康黃金魚油",
+        "license_no": "衛署健食規字第000009號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "保健牛蒡精華素",
+        "license_no": "衛署健食字第A00139號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "健常活益菌膠囊",
+        "license_no": "衛署健食字第A00205號",
+        "status": "廢止",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "健康新胺-水溶性殼醣胺",
+        "license_no": "衛署健食字第A00055號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "傑昇壓路基草本複方膠囊",
+        "license_no": "衛署健食字第A00200號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "優沛蕾活菌球低脂原味活性醱酵乳",
+        "license_no": "衛署健食字第A00020號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "光泉鈣質強化牛乳",
+        "license_no": "衛署健食字第A00140號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "克之寶紅麴膠囊",
+        "license_no": "衛署健食規字第000020號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "凝態活性發酵乳(大粒果實)",
+        "license_no": "衛署健食字第A00079號",
+        "status": "註銷",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "加特福GT&F奶粉",
+        "license_no": "衛署健食字第A00051號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "原萃纖®日式綠茶",
+        "license_no": "衛部健食字第A00346號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "可果美100％蕃茄汁（無添加食鹽）",
+        "license_no": "衛署健食字第A00038號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "可果美O tomate 100%蕃茄檸檬汁",
+        "license_no": "衛部健食字第A00304號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "可爾必思發酵乳 (安益乳)",
+        "license_no": "衛署健食字第A00096號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "味全健康食用油",
+        "license_no": "衛署健食字第A00104號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "味全優酪乳",
+        "license_no": "衛署健食字第A00013號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "善又美草本複方膠囊",
+        "license_no": "衛部健食字第A00335號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "固立穩定 錠狀食品",
+        "license_no": "衛部健食字第A00303號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "國安-賜你康(粉末食品)",
+        "license_no": "衛署健食字第A00175號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "大地素材金穗豆漿低糖高纖",
+        "license_no": "衛署健食字第A00103號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "天河賞®健康魚油膠囊",
+        "license_no": "衛部健食規字第000061號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "天然紅麴",
+        "license_no": "衛署健食字第A00078號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "奧利多纖維飲料",
+        "license_no": "衛署健食字第A00041號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "如新華茂超級靈芝",
+        "license_no": "衛署健食字第A00035號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "宏醫活能素膠囊",
+        "license_no": "衛署健食字第A00131號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "康伯®食前健唐®錠",
+        "license_no": "衛部健食字第A00246號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "康貝兒PLUS乳酸菌",
+        "license_no": "衛署健食字第A00203號",
+        "status": "廢止",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "得意的一天健康三益葵花油",
+        "license_no": "衛署健食字第A00050號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "御品人蔘飲",
+        "license_no": "衛部健食字第A00306號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "御茶園每朝健康綠茶",
+        "license_no": "衛署健食字第A00074號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "挪威深海魚油薑黃+E膠囊",
+        "license_no": "衛署健食字第A00148號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "木糖醇+2無糖口香糖-清涼薄荷",
+        "license_no": "衛署健食字第A00095號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "木糖醇+2無糖口香糖-蘋果薄荷",
+        "license_no": "衛署健食字第A00094號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "東阪生技益護康錠",
+        "license_no": "衛部健食字第A00288號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "林鳳營健康點優酪乳 原味",
+        "license_no": "衛署健食字第A00037號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "桂格成長奶粉健康三益菌配方",
+        "license_no": "衛署健食字第A00025號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "桂格高鈣脫脂奶粉",
+        "license_no": "衛署健食字第A00080號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "植物活素燕麥飲品",
+        "license_no": "衛部健食字第A00325號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "極品牛樟芝菌絲體膠囊",
+        "license_no": "衛部健食字第A00244號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "歐妙精製魚油膠囊",
+        "license_no": "衛署健食字第A00005號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "氣津堂乳酸菌菊苣飲(奶茶口味)",
+        "license_no": "衛署健食字第A00214號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "洛神花保健膠囊",
+        "license_no": "衛署健食字第A00046號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "活力紅麴膠囊",
+        "license_no": "衛署健食規字第000033號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "特級紅麴膠囊",
+        "license_no": "衛署健食規字第000007號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "珍藍藻錠 (暫停生產)",
+        "license_no": "衛署健食字第A00198號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "田中寶養生液",
+        "license_no": "衛署健食字第A00064號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "田中寶養生液",
+        "license_no": "衛署健食字第A00082號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "田邊甲殼質健康膠囊",
+        "license_no": "衛署健食字第A00119號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "白蘭氏木寡醣 + 乳酸菌粉狀",
+        "license_no": "衛署健食字第A00149號",
+        "status": "註銷",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "益品年食用油",
+        "license_no": "衛署健食字第A00047號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "益品年食用油",
+        "license_no": "衛署健食字第A00057號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "益淨麴紅麴膠囊",
+        "license_no": "衛署健食字第A00231號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "益百康",
+        "license_no": "衛署健食字第A00031號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "益通麴紅麴膠囊",
+        "license_no": "衛署健食規字第000022號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "益酸寧濃縮細粒",
+        "license_no": "衛部健食字第A00337號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "益齒達®無糖口香糖－沁甜草莓",
+        "license_no": "衛署健食字第A00108號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "福樂一番鮮草莓鮮奶優酪乳",
+        "license_no": "衛署健食字第A00021號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "福樂一番鮮鮮奶優酪乳",
+        "license_no": "衛署健食字第A00019號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "福樂健康雙效優酪乳",
+        "license_no": "衛署健食字第A00115號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "福樂鈣多多低脂優酪乳",
+        "license_no": "衛署健食字第A00193號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "福樂鈣多多健康牛乳-低脂配方",
+        "license_no": "衛署健食字第A00192號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "紐崔萊深海鮭魚油膠囊",
+        "license_no": "衛署健食字第A00188號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "紐崔萊複合乳酸菌",
+        "license_no": "衛署健食字第A00233號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "統一®黃金蜆錠",
+        "license_no": "衛署健食字第A00208號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "統一健康3D錠狀食品",
+        "license_no": "衛署健食字第A00120號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "統一木瓜牛乳",
+        "license_no": "衛署健食字第A00136號",
+        "status": "註銷",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "統一植醇牛奶",
+        "license_no": "衛署健食字第A00085號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "綠膳纖膠囊",
+        "license_no": "衛部健食字第A00255號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "纖姿亮妍飲",
+        "license_no": "衛部健食字第A00297號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "羅根雙歧桿菌",
+        "license_no": "衛署健食字第A00009號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "舒甘調達食品膠囊",
+        "license_no": "衛署健食字第A00097號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "萊萃美超級魚油1000mg軟膠囊",
+        "license_no": "衛部健食規字第000063號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "葡萄王益菌王",
+        "license_no": "衛署健食字第A00088號",
+        "status": "廢止",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "薇達純淨魚油軟膠囊",
+        "license_no": "衛部健食規字第000040號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "藍波健康錠 (暫停生產)",
+        "license_no": "衛署健食字第A00168號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "複合益生菌",
+        "license_no": "衛署健食字第A00016號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "豐力富高鈣低脂奶粉",
+        "license_no": "衛署健食字第A00014號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "貝能菇蕈多醣體粉末",
+        "license_no": "衛部健食字第A00258號",
+        "status": "註銷",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "賜多利奶粉",
+        "license_no": "衛署健食字第A00002號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "賜多利奶粉",
+        "license_no": "衛署健食字第A00072號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "賜多利奶粉",
+        "license_no": "衛署健食字第A00075號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "醣の安欣膠囊",
+        "license_no": "衛署健食字第A00234號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "采揚善清膠囊",
+        "license_no": "衛部健食規字第000032號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "金動力膠囊",
+        "license_no": "衛部健食字第A00317號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "雙暢優高品質機能優酪乳 低脂原味",
+        "license_no": "衛部健食字第A00279號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "雙鶴極品靈芝(膠囊及粉劑)",
+        "license_no": "衛署健食字第A00015號",
+        "status": "併証",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "震達北蟲草(蛹蟲草)膠囊",
+        "license_no": "衛署健食字第A00087號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "青之寶膠囊",
+        "license_no": "衛部健食字第A00347號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "養生茶",
+        "license_no": "衛署健食字第A00084號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "黑松LGG優酪乳（原味）",
+        "license_no": "衛署健食字第A00054號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      },
+      {
+        "name": "黑烏龍茶",
+        "license_no": "衛署健食字第A00152號",
+        "status": "失效",
+        "status_suffix_raw": "(本證失效)",
+        "status_conflict_flag": false
+      }
+    ],
+    "missing_record_type_product": 0,
+    "missing_record_type_supplement": 252,
+    "missing_official_source_url_product": 0,
+    "alias_bearing_product_count": 15,
+    "alias_bearing_supplement_count": 224
+  },
+  "retrieval_structure": {
+    "status": "ok",
+    "product_exact_name_unique": false,
+    "product_exact_name_duplicates": {
+      "極品牛樟芝菌絲體膠囊": 2,
+      "長庚冬蟲夏草菌絲體膠囊": 2,
+      "加特福GT&F奶粉": 2,
+      "固立穩定 錠狀食品": 2,
+      "可果美O tomate 100%蕃茄檸檬汁": 2,
+      "氣津堂乳酸菌菊苣飲(奶茶口味)": 2,
+      "善又美草本複方膠囊": 2,
+      "益酸寧濃縮細粒": 2,
+      "青之寶膠囊": 2,
+      "舒甘調達食品膠囊": 2,
+      "鎂娜®紅景天膠囊": 2,
+      "金肽康五味子錠": 2,
+      "立康生醫益菌多顆粒": 2,
+      "精粹紅麴隨手包": 2,
+      "賜多利奶粉": 4,
+      "如新華茂超級靈芝": 2,
+      "洛神花保健膠囊": 2,
+      "益品年食用油": 2,
+      "田中寶養生液": 2
+    },
+    "supplement_exact_name_unique": false,
+    "supplement_exact_name_duplicates": {
+      "FANCL 甲殼素錠": 2,
+      "布拉益生菌膠囊食品": 2,
+      "愛司盟濃縮瑪咖膠囊": 2,
+      "愛司盟液體鈣軟膠囊": 2,
+      "愛司盟大豆卵磷脂軟膠囊": 2,
+      "舒固寶軟膠囊食品": 2,
+      "納豆錠": 2,
+      "薑黃膠囊": 2,
+      "VSL#3R 冷凍乾燥益生菌膠囊": 2,
+      "蘿莉 C 膠囊食品": 2,
+      "統統魚油膠囊": 2,
+      "保汝清膠囊": 2,
+      "慈音南瓜子膠囊食品": 2,
+      "新金爍爍軟膠囊食品": 2,
+      "活力捷軟膠囊": 2,
+      "愛司盟純淨魚油軟膠囊": 2,
+      "愛司盟 C-1000 玫瑰果錠": 2,
+      "愛司盟晶亮葉黃素軟膠囊": 2,
+      "愛司盟蜂膠膠囊": 2,
+      "愛司盟月見草油 1000 軟膠囊": 2,
+      "愛司盟維生素 C500 咀嚼錠": 2,
+      "愛司盟綜合酵素益菌錠": 2,
+      "月見草油軟膠囊": 3,
+      "愛視康膠囊食品": 2,
+      "加倍固關錠": 2,
+      "FANCL 纖美錠": 2,
+      "新生複方B加強糖衣錠食品": 2,
+      "藻油 DHA 200 植物性膠囊": 2,
+      "蜂皇乳膠囊": 2,
+      "特級葡萄籽膠囊": 2,
+      "葡萄糖胺軟骨素錠1500毫克": 2,
+      "兒童魚油膠囊": 3,
+      "亞麻仁油膠囊食品": 2,
+      "雄寶膠囊食品": 2,
+      "深海魚油膠囊": 2,
+      "魚油軟膠囊": 7,
+      "愛司盟紅妍螯合鐵複合膠囊": 3,
+      "麻勁強膠囊": 2,
+      "愛司盟葡萄籽氧妍膠囊": 2,
+      "愛司盟左旋精胺酸馬卡膠囊": 2,
+      "蔓越莓膠囊": 2,
+      "固關力錠狀食品": 2,
+      "得麗璇瑚介-U膠囊食品": 2,
+      "複方葉黃素加強膠囊": 2,
+      "美極 C 膠囊食品": 2,
+      "FANCL 元氣鐵質錠": 3,
+      "鳳梨木瓜酵素膠囊": 2,
+      "南極磷蝦油軟膠囊": 2,
+      "FANCL 純淨魚油 (EPA 及 DPA) 膠囊": 2,
+      "LAC 松樹皮菁華食品錠": 2,
+      "葉酸錠": 3,
+      "恩世蔓小魚魚油膠囊": 2,
+      "恩世蔓舒鎂膠囊": 2,
+      "恩世蔓長釋C錠": 2,
+      "FANCL 山桑萃取錠": 2,
+      "固之源錠食品": 2,
+      "欣禾欣保-肝精軟膠囊": 2,
+      "流行鏈球菌發酵物(含透明質酸鈉)軟膠囊": 3,
+      "綠唇貽貝膠囊": 3,
+      "綜合維生素膠囊": 3,
+      "蜂膠膠囊": 5,
+      "愛司盟彈力膠原蛋白錠": 2,
+      "啤酒酵母錠": 2,
+      "檸檬酸鈣錠": 4,
+      "琉璃苣油膠囊": 4,
+      "綜合維他命錠": 3,
+      "愛司盟南極磷蝦油軟膠囊": 2,
+      "成杏合您靈軟膠囊食品": 2,
+      "愛司盟活性益生菌膠囊": 2,
+      "液態鈣軟膠囊": 2,
+      "愛司盟舒視明葉黃素草本錠": 2,
+      "黑種草油膠囊": 3,
+      "愛司盟大蒜油軟膠囊": 2,
+      "愛司盟複方薑黃膠囊食品": 2,
+      "固舒股軟膠囊 (食品)": 2,
+      "能酯清膠囊": 2,
+      "愛司盟維生素 D3 400 軟膠囊": 2,
+      "維他命E軟膠囊": 3,
+      "頂立軟膠囊": 2,
+      "愛司盟蔓越莓濃縮精萃軟膠囊": 2,
+      "愛司盟綠茶菁萃膠囊食品": 2,
+      "朝鮮薊膠囊": 2,
+      "愛司盟褐藻萃取膠囊": 2,
+      "沖繩薑黃錠狀食品": 2,
+      "愛司盟-精粹 82 濃縮魚油": 2,
+      "良德 D3 維生素軟膠囊 (食品)": 2,
+      "甘百利肝精螯合軟膠囊 (食品)": 2,
+      "檸檬酸鈣軟膠囊": 2,
+      "愛司盟潤華美姬複合錠": 2,
+      "艾力達加強錠": 2,
+      "OMEGA-3 魚油膠囊": 2,
+      "輔酵素 Q10 膠囊": 2,
+      "生物素10000微克軟膠囊": 2,
+      "鹿胎盤軟膠囊": 2,
+      "甘胺酸鋅膠囊": 4,
+      "喚活錠狀食品": 2,
+      "大地之焠 S240 膠囊食品": 2,
+      "八兆元-III 膠囊食品": 2,
+      "大地之焠 S299A 膠囊食品": 2,
+      "綜合蔬果酵素膠囊": 2,
+      "維他命B群": 2,
+      "肌酸膠囊": 3,
+      "力達士維他命錠狀食品": 2,
+      "膠原C錠": 2,
+      "金盞花萃取葉黃素膠囊": 2,
+      "穀胱甘?膠囊": 2,
+      "時光安好玻玻亮葉黃素膠囊": 2,
+      "聖得靈-P 膠囊": 2,
+      "滂聖寧膠囊": 2,
+      "紐崔萊全方位優護魚油膠囊": 2,
+      "頂維他軟膠囊": 3,
+      "大地之焠 S233 膠囊食品": 2,
+      "大地之焠 S270 膠囊食品": 2,
+      "利美養 膠囊食品": 2,
+      "南瓜籽油膠囊": 2,
+      "識霸明力多膠囊狀食品": 2,
+      "識霸明力多膠囊狀食品 (素食)": 2,
+      "識霸膠囊狀食品": 2,
+      "信東-全方位綜合維他命膜衣錠": 2,
+      "L-肉酸液態膠囊": 3,
+      "澄清深海魚油膠囊": 2,
+      "愛司盟-明遠錠狀食品": 2,
+      "愛司盟檸檬酸鈣鎂鋅+D3錠": 2,
+      "南瓜籽油軟膠囊食品": 2,
+      "愛司盟葡萄糖胺複合營養錠": 2,
+      "金盞花萃取葉黃素軟膠囊食品": 2,
+      "高優智魚油軟膠囊食品": 2,
+      "電解質膠囊": 2,
+      "紐崔萊亮顏活力組合": 2,
+      "紐崔萊關鍵靈活組合": 2,
+      "藤黃果膠囊食品": 2,
+      "活力益菌膠囊食品": 2,
+      "DHA 藻油軟膠囊": 2,
+      "鈣精 III 膠囊": 2,
+      "森永彈珠汽水風味糖錠-罐裝-NEW": 2,
+      "蘋果醋膠囊": 2,
+      "乙群片": 2,
+      "黑種草籽油膠囊": 2,
+      "大地之焠 S300 膠囊食品": 2,
+      "益思健 膠囊": 2,
+      "女王的秘密 S777 膠囊食品": 2,
+      "大地之焠 S200 膠囊食品": 2,
+      "大地之焠 S290 膠囊食品": 2,
+      "大地之焠 S111 膠囊食品": 2,
+      "朝鮮薊萃取膠囊": 2,
+      "優樂寶膠囊": 2,
+      "優力仕膠囊": 2,
+      "愛司盟-孕媽咪 DHA 藻油軟膠囊": 2,
+      "愛司盟-舒唐膠囊": 2,
+      "愛司盟-葉酸食品錠": 2,
+      "賽多珍熱限素食膠囊食品": 2,
+      "活力佳素食膠囊食品": 2,
+      "S SELECT 血紅素鐵膠囊": 3,
+      "S SELECT 鋅酵母膠囊": 3,
+      "100% 蜂王乳錠": 2,
+      "滴落淨膠囊": 2,
+      "“壽元” 祈得康 B 錠": 2,
+      "新必維喜錠狀食品": 2,
+      "滴沚淨膠囊": 2,
+      "韻可欣 Q10錠狀食品": 2,
+      "益生菌 膠囊": 2,
+      "膠原C錠 PLUS": 2,
+      "壯力膠囊 PLUS": 2,
+      "左旋精胺酸膠囊": 2,
+      "FANCL 維他命 B 群錠": 3,
+      "可健通魚油軟膠囊食品": 2,
+      "健可清魚油軟膠囊食品": 2,
+      "維生素C錠": 5,
+      "安民膠囊": 2,
+      "益力源EX膠囊": 2,
+      "凱思維D膠囊": 2,
+      "綜合維生素礦物質和葉黃素錠": 2,
+      "全日營養明亮視界微脂體軟膠囊": 2,
+      "歐業勁鈣軟膠囊食品": 2,
+      "舒維魚油膠囊": 2,
+      "愛力倍益螯合鈣膠囊食品": 2,
+      "新禧勇力螯合鈣膠囊食品": 2,
+      "甘胺酸鎂膠囊": 2,
+      "白姬粹持續釋放膠囊 (食品)": 2,
+      "久依斯膜衣錠 (食品)": 2,
+      "愛司盟肝精複方軟膠囊": 2,
+      "御瑪卡 膠囊": 2,
+      "淺紫花益生菌 膠囊": 2,
+      "多元複鈣錠": 2,
+      "德爽 IMPACTR 無糖錠 - 柳橙味": 2,
+      "舒立好眠膠囊(食品)": 2,
+      "善賜維康 EX 錠": 2,
+      "橄欖葉萃取膠囊": 2,
+      "益固硒綜合維生素錠": 3,
+      "愛司盟-專利游離型葉黃素晶亮膠囊": 3,
+      "亮麗固樂勇軟膠囊食品": 2,
+      "FANCL鈣鎂複合錠": 2,
+      "新勝唯達糖衣錠錠狀食品": 2,
+      "新護力健糖衣錠食品": 2,
+      "FITLINE 孅萃膠囊": 2,
+      "愛斯特 C 膠囊食品": 2,
+      "美妍 C 膠囊食品": 2,
+      "保可明錠": 2,
+      "大豆卵磷脂軟膠囊": 2,
+      "恤可清魚油軟膠囊食品": 2,
+      "宥康舒明亮軟膠囊 (食品)": 2,
+      "南極磷蝦油+魚油膠囊": 2,
+      "宥康歐米加 369 第二代軟膠囊 (食品)": 2,
+      "欣硒佑康錠狀食品": 2,
+      "愛利他 BEX 錠狀食品": 2,
+      "護麗顏素-II 膠囊食品": 3,
+      "自健納豆膠囊 DX": 2,
+      "SUPERBA BOOST 磷蝦油軟膠囊": 3,
+      "愛司盟鈣鎂鋅三效合一錠": 2,
+      "愛司盟攝利淨南瓜籽軟膠囊": 2,
+      "愛司盟活力綜合維他命錠": 2,
+      "螺旋藻錠": 3,
+      "SUPERBA 2 磷蝦油軟膠囊": 3,
+      "維生素 D3 800IU 軟膠囊 (食品)": 2,
+      "色胺酸膠囊": 2,
+      "得麗璇瑚介-U 膠囊食品": 2,
+      "愛司盟活力捷 UCⅡ 複合錠": 2,
+      "冠易維生素 D3 軟膠囊食品": 2,
+      "愛司盟 2.5 益清錠": 2,
+      "心若樂_專業級益生菌": 2,
+      "晶可明-金盞花萃取物(含葉黃素酯)複方軟膠囊": 2,
+      "C收蔓越莓口含錠": 2,
+      "維生素C": 2,
+      "悅補左旋C 1000 一日錠": 2,
+      "男性綜合維他命膜衣錠": 2,
+      "菸鹼醯胺錠": 2,
+      "維他命B群錠": 3,
+      "維生素D3錠": 4,
+      "維生素B群+鐵錠": 2,
+      "維生素B群+鋅錠": 2,
+      "維生素B群錠": 3,
+      "生命綠韻補膠囊": 2,
+      "維他命B群糖衣錠": 2,
+      "維生素D錠": 2,
+      "活沛多 孕護綜合維他命膜衣錠": 2,
+      "維生素B群膠囊": 3,
+      "活沛多維他命D3膜衣錠": 2,
+      "生達醫研能沛綜合維他命緩釋錠": 2,
+      "維生素D3軟膠囊": 2,
+      "維他命C膠囊": 2,
+      "Well Age-1激密活凝素膠囊": 2,
+      "植萃維他命C膠囊": 2,
+      "維生素D": 2
+    },
+    "license_no_duplicates": {},
+    "product_normalized_name_collisions": {
+      "極品牛樟芝菌絲體膠囊": 2,
+      "長庚冬蟲夏草菌絲體膠囊": 2,
+      "加特福gt&f奶粉": 2,
+      "固立穩定錠狀食品": 2,
+      "可果美otomate100%蕃茄檸檬汁": 2,
+      "氣津堂乳酸菌菊苣飲奶茶口味": 2,
+      "善又美草本複方膠囊": 2,
+      "益酸寧濃縮細粒": 2,
+      "青之寶膠囊": 2,
+      "舒甘調達食品膠囊": 2,
+      "鎂娜紅景天膠囊": 2,
+      "威瑪舒培活力錠": 2,
+      "金肽康五味子錠": 2,
+      "立康生醫益菌多顆粒": 2,
+      "精粹紅麴隨手包": 2,
+      "賜多利奶粉": 4,
+      "如新華茂超級靈芝": 2,
+      "洛神花保健膠囊": 2,
+      "益品年食用油": 2,
+      "田中寶養生液": 2
+    },
+    "supplement_normalized_name_collisions": {
+      "fancl甲殼素錠": 2,
+      "布拉益生菌膠囊食品": 2,
+      "深海魚油膠囊食品": 2,
+      "愛司盟濃縮瑪咖膠囊": 2,
+      "愛司盟輔?q10軟膠囊": 2,
+      "愛司盟液體鈣軟膠囊": 2,
+      "愛司盟大豆卵磷脂軟膠囊": 2,
+      "舒固寶軟膠囊食品": 2,
+      "納豆錠": 2,
+      "薑黃膠囊": 2,
+      "vsl#3r冷凍乾燥益生菌膠囊": 2,
+      "綜合檸檬酸鈣加維生素k2錠": 2,
+      "蘿莉c膠囊食品": 2,
+      "統統魚油膠囊": 2,
+      "保汝清膠囊": 2,
+      "慈音南瓜子膠囊食品": 2,
+      "新金爍爍軟膠囊食品": 2,
+      "活力捷軟膠囊": 2,
+      "愛司盟純淨魚油軟膠囊": 2,
+      "愛司盟c1000玫瑰果錠": 2,
+      "愛司盟晶亮葉黃素軟膠囊": 2,
+      "愛司盟蜂膠膠囊": 2,
+      "愛司盟月見草油1000軟膠囊": 2,
+      "愛司盟維生素c500咀嚼錠": 2,
+      "愛司盟綜合酵素益菌錠": 2,
+      "月見草油軟膠囊": 3,
+      "艾多美螺旋藻膠囊100%": 2,
+      "愛視康膠囊食品": 2,
+      "加倍固關錠": 2,
+      "fancl纖美錠": 2,
+      "補益康甲基b12膠囊食品": 2,
+      "新生複方b加強糖衣錠食品": 2,
+      "藻油dha200植物性膠囊": 3,
+      "蜂皇乳膠囊": 2,
+      "特級葡萄籽膠囊": 2,
+      "葡萄糖胺軟骨素錠1500毫克": 2,
+      "兒童魚油膠囊": 3,
+      "亞麻仁油膠囊食品": 2,
+      "雄寶膠囊食品": 2,
+      "深海魚油膠囊": 3,
+      "魚油軟膠囊": 7,
+      "愛司盟紅妍螯合鐵複合膠囊": 3,
+      "麻勁強膠囊": 2,
+      "愛司盟葡萄籽氧妍膠囊": 2,
+      "愛司盟左旋精胺酸馬卡膠囊": 2,
+      "蔓越莓膠囊": 2,
+      "牛磺酸500mg膠囊": 2,
+      "全方位維生素b群加c活力錠": 2,
+      "固關力錠狀食品": 2,
+      "卵磷脂軟膠囊食品": 2,
+      "得麗璇瑚介u膠囊食品": 4,
+      "蜂王乳錠狀食品": 2,
+      "複方葉黃素加強膠囊": 2,
+      "美極c膠囊食品": 2,
+      "fancl元氣鐵質錠": 3,
+      "維生素b群膠囊": 4,
+      "愛司盟維生素b12錠狀食品": 2,
+      "鳳梨木瓜酵素膠囊": 2,
+      "維生素e軟膠囊": 2,
+      "南極磷蝦油軟膠囊": 2,
+      "fancl純淨魚油epa及dpa膠囊": 2,
+      "lac松樹皮菁華食品錠": 2,
+      "葉酸錠": 3,
+      "恩世蔓小魚魚油膠囊": 2,
+      "恩世蔓舒鎂膠囊": 2,
+      "恩世蔓長釋c錠": 2,
+      "fancl山桑萃取錠": 2,
+      "固之源錠食品": 2,
+      "欣禾欣保肝精軟膠囊": 2,
+      "流行鏈球菌發酵物含透明質酸鈉軟膠囊": 3,
+      "維生素c1000緩釋錠": 3,
+      "綠唇貽貝膠囊": 3,
+      "綜合維生素膠囊": 3,
+      "蜂膠膠囊": 5,
+      "愛司盟彈力膠原蛋白錠": 2,
+      "啤酒酵母錠": 2,
+      "檸檬酸鈣錠": 4,
+      "琉璃苣油膠囊": 4,
+      "綜合維他命錠": 3,
+      "愛司盟南極磷蝦油軟膠囊": 2,
+      "成杏合您靈軟膠囊食品": 2,
+      "愛司盟活性益生菌膠囊": 2,
+      "液態鈣軟膠囊": 2,
+      "愛司盟舒視明葉黃素草本錠": 2,
+      "黑種草油膠囊": 3,
+      "愛司盟大蒜油軟膠囊": 2,
+      "愛司盟複方薑黃膠囊食品": 2,
+      "魚油dhaepa+芝麻明e軟膠囊": 2,
+      "固舒股軟膠囊食品": 2,
+      "能酯清膠囊": 2,
+      "愛司盟維生素d3400軟膠囊": 2,
+      "維他命e軟膠囊": 3,
+      "頂立軟膠囊": 2,
+      "愛司盟蔓越莓濃縮精萃軟膠囊": 2,
+      "護麗顏素ii膠囊食品": 4,
+      "愛司盟綠茶菁萃膠囊食品": 2,
+      "南極磷蝦油膠囊食品": 2,
+      "朝鮮薊膠囊": 2,
+      "愛司盟褐藻萃取膠囊": 2,
+      "沖繩薑黃錠狀食品": 2,
+      "愛司盟精粹82濃縮魚油": 2,
+      "ucii二型膠原蛋白膠囊": 2,
+      "良德d3維生素軟膠囊食品": 2,
+      "甘百利肝精螯合軟膠囊食品": 2,
+      "檸檬酸鈣軟膠囊": 2,
+      "純淨奧秘加軟膠囊食品": 2,
+      "健舒沛369軟膠囊食品": 2,
+      "愛司盟潤華美姬複合錠": 2,
+      "艾力達加強錠": 2,
+      "維生素d3膠囊": 2,
+      "fancl鈣鎂錠": 3,
+      "omega3魚油膠囊": 2,
+      "輔酵素q10膠囊": 2,
+      "信東活力酵母鋅南瓜籽軟膠囊plus": 2,
+      "維生素d3800iu軟膠囊": 3,
+      "維生素e200iu軟膠囊": 2,
+      "生物素10000微克軟膠囊": 2,
+      "鹿胎盤軟膠囊": 2,
+      "甘胺酸鋅膠囊": 4,
+      "喚活錠狀食品": 2,
+      "lovita愛維他tg90新型緩釋魚油膠囊": 2,
+      "大地之焠s240膠囊食品": 2,
+      "八兆元iii膠囊食品": 4,
+      "dhc輔?q10+c‧膠囊食品": 2,
+      "大地之焠s299a膠囊食品": 2,
+      "綜合蔬果酵素膠囊": 2,
+      "維他命b群": 2,
+      "bcaa支鏈胺基酸膠囊": 2,
+      "肌酸膠囊": 3,
+      "力達士維他命錠狀食品": 2,
+      "lovita愛維他女性新型緩釋美妍活力b群": 2,
+      "膠原c錠": 2,
+      "維生素e400iu": 2,
+      "金盞花萃取葉黃素膠囊": 2,
+      "穀胱甘?膠囊": 2,
+      "維生素k2膠囊": 3,
+      "瑪卡膠囊食品": 2,
+      "女王的秘密s777q膠囊食品": 2,
+      "時光安好玻玻亮葉黃素膠囊": 2,
+      "聖得靈p膠囊": 2,
+      "滂聖寧膠囊": 2,
+      "紐崔萊全方位優護魚油膠囊": 2,
+      "頂維他軟膠囊": 3,
+      "大地之焠s233膠囊食品": 2,
+      "大地之焠s210膠囊食品": 2,
+      "大地之焠s270膠囊食品": 2,
+      "利美養膠囊食品": 2,
+      "南瓜籽油膠囊": 2,
+      "識霸明力多膠囊狀食品": 2,
+      "識霸明力多膠囊狀食品素食": 2,
+      "識霸膠囊狀食品": 2,
+      "信東全方位綜合維他命膜衣錠": 2,
+      "l肉酸液態膠囊": 3,
+      "澄清深海魚油膠囊": 2,
+      "愛司盟明遠錠狀食品": 2,
+      "愛司盟檸檬酸鈣鎂鋅+d3錠": 2,
+      "南瓜籽油軟膠囊食品": 2,
+      "愛司盟葡萄糖胺複合營養錠": 2,
+      "金盞花萃取葉黃素軟膠囊食品": 2,
+      "高優智魚油軟膠囊食品": 2,
+      "維生素b12錠": 2,
+      "紐崔萊doublex蔬果綜合營養片": 2,
+      "電解質膠囊": 2,
+      "紐崔萊亮顏活力組合": 2,
+      "紐崔萊關鍵靈活組合": 2,
+      "藤黃果膠囊食品": 2,
+      "活力益菌膠囊食品": 2,
+      "fitline孅萃膠囊": 3,
+      "avance黑醋栗籽油膠囊狀食品": 2,
+      "avance智匯魚油膠囊狀食品": 2,
+      "dha藻油軟膠囊": 2,
+      "維生素e400膠囊": 2,
+      "生命綠速補ii膠囊": 2,
+      "鈣精iii膠囊": 3,
+      "森永彈珠汽水風味糖錠罐裝new": 2,
+      "蘋果醋膠囊": 2,
+      "乙群片": 2,
+      "黑種草籽油膠囊": 2,
+      "大地之焠s300膠囊食品": 2,
+      "益思健膠囊": 2,
+      "女王的秘密s777膠囊食品": 2,
+      "大地之焠s200膠囊食品": 2,
+      "大地之焠s290膠囊食品": 2,
+      "大地之焠s111膠囊食品": 2,
+      "朝鮮薊萃取膠囊": 2,
+      "優樂寶膠囊": 2,
+      "優力仕膠囊": 2,
+      "愛司盟孕媽咪dha藻油軟膠囊": 2,
+      "愛司盟舒唐膠囊": 2,
+      "愛司盟葉酸食品錠": 2,
+      "賽多珍熱限素食膠囊食品": 2,
+      "活力佳素食膠囊食品": 2,
+      "sselect血紅素鐵膠囊": 3,
+      "sselect鋅酵母膠囊": 3,
+      "100%蜂王乳錠": 2,
+      "蜂王乳+芝麻明e錠": 2,
+      "lovita愛維他維生素e素食膠囊": 2,
+      "滴落淨膠囊": 2,
+      "“壽元”祈得康b錠": 2,
+      "新必維喜錠狀食品": 2,
+      "滴沚淨膠囊": 2,
+      "勇寶康ii膠囊": 2,
+      "唯芯寧芯舒康gph膠囊": 2,
+      "究欣q10錠狀食品": 2,
+      "韻可欣q10錠狀食品": 2,
+      "美樂家活力綜合維他錠銀髮配方錠狀食品": 2,
+      "miki愛可37酪梨油膠囊食品": 2,
+      "益生菌膠囊": 3,
+      "膠原c錠plus": 2,
+      "壯力膠囊plus": 2,
+      "寶元d3800iu軟膠囊食品": 2,
+      "左旋精胺酸膠囊": 2,
+      "fancl維他命b群錠": 3,
+      "可健通魚油軟膠囊食品": 2,
+      "健可清魚油軟膠囊食品": 2,
+      "大頤維樂康d3軟膠囊": 2,
+      "維生素c錠": 5,
+      "安民膠囊": 2,
+      "益力源ex膠囊": 2,
+      "凱思維d膠囊": 2,
+      "綜合維生素礦物質和葉黃素錠": 2,
+      "全日營養明亮視界微脂體軟膠囊": 2,
+      "歐業勁鈣軟膠囊食品": 2,
+      "舒維魚油膠囊": 2,
+      "愛力倍益螯合鈣膠囊食品": 2,
+      "新禧勇力螯合鈣膠囊食品": 2,
+      "甘胺酸鎂膠囊": 2,
+      "維生素d3軟膠囊": 3,
+      "白姬粹持續釋放膠囊食品": 2,
+      "久依斯膜衣錠食品": 2,
+      "愛司盟肝精複方軟膠囊": 2,
+      "御瑪卡膠囊": 2,
+      "淺紫花益生菌膠囊": 2,
+      "多元複鈣錠": 2,
+      "德爽impactr無糖錠柳橙味": 2,
+      "寧睡膠囊食品": 2,
+      "美研夢膠囊食品": 2,
+      "舒立好眠膠囊食品": 2,
+      "綜合b+鋅錠": 2,
+      "善賜維康ex錠": 2,
+      "威望養力膠囊": 2,
+      "橄欖葉萃取膠囊": 2,
+      "益固硒綜合維生素錠": 3,
+      "愛司盟專利游離型葉黃素晶亮膠囊": 3,
+      "亮麗固樂勇軟膠囊食品": 2,
+      "fancl鈣鎂複合錠": 2,
+      "新勝唯達糖衣錠錠狀食品": 2,
+      "新護力健糖衣錠食品": 2,
+      "愛斯特c膠囊食品": 2,
+      "美妍c膠囊食品": 2,
+      "保可明錠": 2,
+      "維生素d3錠": 5,
+      "大豆卵磷脂軟膠囊": 2,
+      "恤可清魚油軟膠囊食品": 2,
+      "宥康舒明亮軟膠囊食品": 2,
+      "卡洛美德益健維他命c膠囊食品": 2,
+      "金石南瓜子ii膠囊食品": 2,
+      "維生素b6錠": 2,
+      "南極磷蝦油+魚油膠囊": 2,
+      "mk活性維生素exα": 2,
+      "宥康歐米加369第二代軟膠囊食品": 2,
+      "欣硒佑康錠狀食品": 2,
+      "愛利他bex錠狀食品": 2,
+      "自健納豆膠囊dx": 2,
+      "陽光活力d3800iu": 2,
+      "superbaboost磷蝦油軟膠囊": 3,
+      "愛司盟鈣鎂鋅三效合一錠": 2,
+      "愛司盟攝利淨南瓜籽軟膠囊": 2,
+      "愛司盟活力綜合維他命錠": 2,
+      "維生素d3800iu": 2,
+      "螺旋藻錠": 3,
+      "維生素d3800iu軟膠囊食品": 3,
+      "superba2磷蝦油軟膠囊": 3,
+      "色胺酸膠囊": 2,
+      "深海魚油omega3膠囊": 2,
+      "維生素d3錠狀食品": 2,
+      "愛司盟活力捷ucii複合錠": 2,
+      "冠易維生素d3軟膠囊食品": 2,
+      "愛司盟25益清錠": 2,
+      "優選b群緩釋錠": 2,
+      "康蓓bex錠": 2,
+      "心若樂專業級益生菌": 2,
+      "威瑪舒培薑黃養護錠": 2,
+      "晶可明金盞花萃取物含葉黃素酯複方軟膠囊": 2,
+      "c收蔓越莓口含錠": 2,
+      "康萃維生素d3錠": 2,
+      "維生素c": 2,
+      "悅補左旋c1000一日錠": 2,
+      "男性綜合維他命膜衣錠": 2,
+      "菸鹼醯胺錠": 2,
+      "維他命b群錠": 3,
+      "風利順加鋅膠囊": 2,
+      "允諾b12膠囊": 2,
+      "維生素b群+鐵錠": 2,
+      "維生素b群+鋅錠": 2,
+      "維生素b群錠": 3,
+      "悠康旭甘薑黃蠔蜆錠": 2,
+      "生命綠韻補膠囊": 2,
+      "最近太操勞雙層錠五味子蜆精配方": 2,
+      "維他命b群糖衣錠": 2,
+      "維生素d錠": 2,
+      "銀寶善存50+女性綜合維他命": 2,
+      "善存男性綜合維他命": 2,
+      "善存女性綜合維他命": 2,
+      "善存成人綜合維他命錠": 2,
+      "銀寶善存50+綜合維他命": 2,
+      "活沛多孕護綜合維他命膜衣錠": 2,
+      "維他命c1000口含錠": 2,
+      "銀寶善存50+男性綜合維他命": 2,
+      "活沛多維他命d3膜衣錠": 2,
+      "生達醫研能沛綜合維他命緩釋錠": 2,
+      "維他命c膠囊": 2,
+      "wellage1激密活凝素膠囊": 2,
+      "維生素c500口含錠": 2,
+      "植萃維他命c膠囊": 2,
+      "維生素d": 2
+    }
+  },
+  "ingredient_coverage": {
+    "status": "ok",
+    "rows": [
+      {
+        "ingredient": "魚油",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "紅麴",
+        "kg_node_found": true,
+        "has_effect_count": 2,
+        "conflicts_with_count": 9,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "DHA",
+        "kg_node_found": true,
+        "has_effect_count": 2,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "EPA",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "維生素E",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "維生素D",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "維生素C",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "葉黃素",
+        "kg_node_found": true,
+        "has_effect_count": 3,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "鐵",
+        "kg_node_found": true,
+        "has_effect_count": 1,
+        "conflicts_with_count": 4,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "鎂",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "鈣",
+        "kg_node_found": true,
+        "has_effect_count": 1,
+        "conflicts_with_count": 3,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "益生菌",
+        "kg_node_found": true,
+        "has_effect_count": 3,
+        "conflicts_with_count": 5,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "膠原蛋白",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "葡萄糖胺",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "維生素B1",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "維生素B2",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "維生素B6",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "維生素B12",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "菸鹼醯胺",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "生物素",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "葉酸",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "葡萄糖酸亞鐵",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": true
+      },
+      {
+        "ingredient": "氧化鎂",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "本多酸鈣",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      },
+      {
+        "ingredient": "芝麻素",
+        "kg_node_found": false,
+        "has_effect_count": 0,
+        "conflicts_with_count": 0,
+        "canonical_alias_used": false
+      }
+    ],
+    "total_checked": 25,
+    "has_effect_covered": 6,
+    "has_effect_coverage_ratio": 0.24
+  },
+  "interaction_coverage": {
+    "status": "ok",
+    "known_pairs": [
+      {
+        "pair": "魚油 x 紅麴",
+        "forward_assessed_count": 1,
+        "backward_assessed_count": 0,
+        "order_independent": false,
+        "forward_status": "ok",
+        "backward_status": "ok"
+      }
+    ]
+  },
+  "usage_parser": {
+    "status": "ok",
+    "cases": [
+      {
+        "case": "A: 每日2顆",
+        "usage": "每日2顆",
+        "usage_conflict": false,
+        "serving_size_text": null,
+        "maximum_limit_text": null,
+        "has_recommended_dosage": true,
+        "expected": "recommended_dosage, no conflict"
+      },
+      {
+        "case": "B: 每次1錠，每日2次",
+        "usage": "每次1錠，每日2次。",
+        "usage_conflict": false,
+        "serving_size_text": null,
+        "maximum_limit_text": null,
+        "has_recommended_dosage": true,
+        "expected": "recommended_dosage + frequency"
+      },
+      {
+        "case": "C: 每一份量4顆",
+        "usage": "每一份量4顆",
+        "usage_conflict": false,
+        "serving_size_text": "每一份量4顆",
+        "maximum_limit_text": null,
+        "has_recommended_dosage": false,
+        "expected": "serving_size only"
+      },
+      {
+        "case": "D: 一日請勿超過4顆",
+        "usage": "一日請勿超過4顆",
+        "usage_conflict": false,
+        "serving_size_text": null,
+        "maximum_limit_text": "一日請勿超過4顆",
+        "has_recommended_dosage": false,
+        "expected": "maximum_limit only"
+      },
+      {
+        "case": "E: 每份量4顆 + 一日請勿超過4顆",
+        "usage": "每一份量4顆，一日請勿超過4顆。",
+        "usage_conflict": false,
+        "serving_size_text": "每一份量4顆",
+        "maximum_limit_text": "一日請勿超過4顆",
+        "has_recommended_dosage": false,
+        "expected": "serving_size + maximum_limit, NOT a conflict"
+      },
+      {
+        "case": "F: 每日建議2顆 + 一日請勿超過4顆",
+        "usage": "每日建議2顆，一日請勿超過4顆。",
+        "usage_conflict": false,
+        "serving_size_text": null,
+        "maximum_limit_text": "一日請勿超過4顆",
+        "has_recommended_dosage": true,
+        "expected": "recommended_dosage + maximum_limit, NOT a conflict"
+      },
+      {
+        "case": "G: photo1 usage None + photo2 usage present",
+        "usage": "每日2顆",
+        "usage_conflict": false,
+        "serving_size_text": null,
+        "maximum_limit_text": null,
+        "has_recommended_dosage": true,
+        "expected": "missing + evidence -> use evidence, NOT a conflict"
+      }
+    ],
+    "all_expected_non_conflicts_hold": true
+  },
+  "conversation_guard": {
+    "status": "ok",
+    "non_actionable_fixtures": [
+      {
+        "text": "哈囉",
+        "classified_kind": "greeting",
+        "is_out_of_scope": false,
+        "intercepted": true
+      },
+      {
+        "text": "你在幹嘛",
+        "classified_kind": "capability",
+        "is_out_of_scope": false,
+        "intercepted": true
+      },
+      {
+        "text": "你是誰",
+        "classified_kind": "capability",
+        "is_out_of_scope": false,
+        "intercepted": true
+      },
+      {
+        "text": "謝謝",
+        "classified_kind": "thanks",
+        "is_out_of_scope": false,
+        "intercepted": true
+      },
+      {
+        "text": "好的",
+        "classified_kind": "acknowledgement",
+        "is_out_of_scope": false,
+        "intercepted": true
+      },
+      {
+        "text": "嗯",
+        "classified_kind": "acknowledgement",
+        "is_out_of_scope": false,
+        "intercepted": true
+      },
+      {
+        "text": "傳錯了",
+        "classified_kind": "cancel_accidental",
+        "is_out_of_scope": false,
+        "intercepted": true
+      },
+      {
+        "text": "算了",
+        "classified_kind": "cancel_accidental",
+        "is_out_of_scope": false,
+        "intercepted": true
+      },
+      {
+        "text": "幫我寫Python",
+        "classified_kind": null,
+        "is_out_of_scope": true,
+        "intercepted": true
+      }
+    ],
+    "must_not_intercept_fixtures": [
+      {
+        "text": "威望身寶寧",
+        "classified_kind": null,
+        "is_out_of_scope": false,
+        "wrongly_intercepted": false
+      },
+      {
+        "text": "魚油有什麼作用",
+        "classified_kind": null,
+        "is_out_of_scope": false,
+        "wrongly_intercepted": false
+      },
+      {
+        "text": "可以跟紅麴一起吃嗎",
+        "classified_kind": null,
+        "is_out_of_scope": false,
+        "wrongly_intercepted": false
+      }
+    ],
+    "all_non_actionable_intercepted": true,
+    "no_false_positives_on_real_questions": true
+  },
+  "package_claims": {
+    "status": "ok",
+    "cases": [
+      {
+        "text": "每日2顆",
+        "field": "usage",
+        "expected_is_claim": false,
+        "actual_is_claim": false,
+        "matches_expectation": true
+      },
+      {
+        "text": "服藥者請詢問醫師",
+        "field": "warnings",
+        "expected_is_claim": false,
+        "actual_is_claim": false,
+        "matches_expectation": true
+      },
+      {
+        "text": "置於陰涼處",
+        "field": "storage",
+        "expected_is_claim": false,
+        "actual_is_claim": false,
+        "matches_expectation": true
+      },
+      {
+        "text": "已投保產品責任險",
+        "field": "insurance",
+        "expected_is_claim": false,
+        "actual_is_claim": false,
+        "matches_expectation": true
+      },
+      {
+        "text": "促進代謝",
+        "field": "marketing",
+        "expected_is_claim": true,
+        "actual_is_claim": true,
+        "matches_expectation": true
+      },
+      {
+        "text": "治療失眠",
+        "field": "marketing",
+        "expected_is_claim": true,
+        "actual_is_claim": true,
+        "matches_expectation": true
+      }
+    ],
+    "all_expectations_met": true
+  }
+}

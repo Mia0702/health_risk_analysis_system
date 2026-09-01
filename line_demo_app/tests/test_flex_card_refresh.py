@@ -177,7 +177,9 @@ def test_click_ingredient_risk_without_verified_ingredients_shows_insufficient_f
     assert len(sent) == 1
     kind, alt_text, flex_content = sent[0]
     assert kind == "flex"
-    assert flex_content["header"]["contents"][0]["text"] == "資料不足，需要您補充"
+    # Release Acceptance Fix RA-1 Section 8：措辭改成「我不能可靠列出或
+    # 推測成分」，不是要求使用者自己知道答案的「需要您補充」。
+    assert flex_content["header"]["contents"][0]["text"] == "目前沒有可用的成分資料"
 
 
 def test_has_sufficient_ingredient_data_helper():

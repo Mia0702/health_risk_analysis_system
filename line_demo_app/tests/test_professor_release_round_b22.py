@@ -514,7 +514,10 @@ def test_package_observation_appears_package_section():
         ],
     }
     sections = main._build_evidence_source_sections(context)
-    assert any("產品包裝辨識" in s for s in sections)
+    # Final Real-LINE Acceptance Defect 3：標題改成依 evidence_source_type
+    # 顯示，這裡的 context 沒有設這個欄位，安全 fallback 為 physical_package
+    # 的標籤「包裝辨識內容」。
+    assert any("包裝辨識內容" in s for s in sections)
 
 
 def test_interaction_appears_interaction_section():

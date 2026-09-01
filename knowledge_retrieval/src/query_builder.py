@@ -18,6 +18,39 @@ def _filter_generic_terms(values: list[str]) -> list[str]:
     return [value for value in values if value not in GENERIC_TERM_DENYLIST]
 
 
+# RA-2 Completion Pass Section 13：包裝完整原料表（label_information.
+# ingredients）常包含賦形劑／載體／包衣／崩散劑／色素／香料／甜味劑等
+# 「presentation-only」成分，這些不是使用者關心的活性成分，也幾乎不會是
+# 已知交互作用資料庫收錄的比對標的——把它們也送進 interaction query 只會
+# 污染 scope、增加誤配機率、拖慢查詢，讓交互作用結論可能被非核心原料
+# 觸發。這裡是「類別」關鍵字，不是任何特定產品／品牌名稱，通用於所有
+# 產品，不算 hardcode 驗收案例。
+_EXCIPIENT_OR_PRESENTATION_INGREDIENT_TERMS = {
+    "賦形劑", "載體", "包衣劑", "薄膜包衣", "腸溶衣", "崩散劑", "崩解劑",
+    "潤滑劑", "抗結塊劑", "乳化劑", "安定劑", "穩定劑", "膠囊殼",
+    "明膠膠囊殼", "植物膠囊殼", "明膠", "食用膠", "阿拉伯膠", "蟲膠",
+    "微晶纖維素", "纖維素", "羥丙基甲基纖維素", "硬脂酸鎂", "二氧化矽",
+    "二氧化鈦", "滑石粉", "麥芽糊精", "乳糖", "澱粉", "玉米澱粉",
+    "馬鈴薯澱粉", "葡萄糖漿",
+    "食用色素", "色素", "焦糖色素", "紅色六號", "黃色四號", "藍色一號",
+    "食用香料", "天然香料", "人工香料", "香料", "香精",
+    "甜味劑", "阿斯巴甜", "山梨糖醇", "蔗糖素", "甜菊糖", "赤藻糖醇",
+    "純水", "食用水", "精製水",
+    "excipient", "carrier", "coating", "colorant", "flavor", "flavoring",
+    "sweetener", "binder", "filler", "magnesium stearate",
+    "silicon dioxide", "titanium dioxide", "gelatin", "maltodextrin",
+}
+
+# 對「完全無法判斷是否為活性成分」的完整原料表 fallback，設一個保守上限
+# ——寧可少量、bounded 地送出候選，也不要把上百項原料整份塞進查詢。
+MAX_RAW_INGREDIENT_FALLBACK_TERMS = 8
+
+
+def _is_likely_excipient_or_presentation_ingredient(term: str) -> bool:
+    normalized = (term or "").strip().lower()
+    return normalized in {t.lower() for t in _EXCIPIENT_OR_PRESENTATION_INGREDIENT_TERMS}
+
+
 def _normalize_string_values(values: list) -> list[str]:
     cleaned: list[str] = []
     seen = set()
@@ -165,12 +198,45 @@ def build_knowledge_query(extracted_information: dict) -> dict:
     label_info = semantic_input.get("label_information") or {}
     entities = semantic_input.get("entities") or {}
 
-    subjects = []
-    subjects.extend(_get_entity_list(label_info, ["active_or_key_ingredients"]))
-    subjects.extend(_get_entity_list(label_info, ["ingredients"]))
-    subjects.extend(_get_entity_list(entities, ["ingredients"]))
-    subjects.extend(_get_entity_list(entities, ["products"]))
-    subjects = _filter_generic_terms(_normalize_string_values(subjects))
+    # RA-2 Completion Pass Section 13：Interaction Query Term Contract。
+    # subjects 只能由「有辨識度的具體證據」組成，優先順序：
+    #   A. label_information.active_or_key_ingredients（GPT 已經標記為
+    #      主要／關鍵成分的 curated 清單）
+    #   B/C. entities.ingredients／entities.products（使用者訊息或語意
+    #      萃取明確指出的具體標的）
+    # label_information.ingredients 是包裝「完整原料表」，可能有上百項
+    # 賦形劑／載體／色素／香料等 presentation-only 成分，不能無條件全部
+    # 塞進查詢——只有在完全沒有任何 curated signal 時，才把它當成
+    # bounded fallback（見下方），且要先濾掉常見的 presentation-only
+    # 類別詞、並設防禦性上限，不能整份塞入。
+    curated_subjects = []
+    curated_subjects.extend(_get_entity_list(label_info, ["active_or_key_ingredients"]))
+    curated_subjects.extend(_get_entity_list(entities, ["ingredients"]))
+    curated_subjects.extend(_get_entity_list(entities, ["products"]))
+    subjects = _filter_generic_terms(_normalize_string_values(curated_subjects))
+
+    raw_label_ingredients = _normalize_string_values(_get_entity_list(label_info, ["ingredients"]))
+    excluded_excipient_terms: list[str] = []
+    excluded_bounded_terms: list[str] = []
+    if not subjects and raw_label_ingredients:
+        # 完全沒有任何 curated signal 可用時，才 fallback 到完整原料表——
+        # 先排除明顯的 presentation-only 類別詞，再取前
+        # MAX_RAW_INGREDIENT_FALLBACK_TERMS 項，寧可少量、bounded，也不要
+        # 把整份原料表當成查詢標的。
+        filtered_raw = []
+        for term in raw_label_ingredients:
+            if _is_likely_excipient_or_presentation_ingredient(term):
+                excluded_excipient_terms.append(term)
+            else:
+                filtered_raw.append(term)
+        filtered_raw = _filter_generic_terms(filtered_raw)
+        subjects = filtered_raw[:MAX_RAW_INGREDIENT_FALLBACK_TERMS]
+        excluded_bounded_terms = filtered_raw[MAX_RAW_INGREDIENT_FALLBACK_TERMS:]
+    elif raw_label_ingredients:
+        # 已經有 curated signal 時，完整原料表完全不使用——這裡只是為了
+        # coverage metadata 誠實記錄「這些原料本次沒有被拿去查詢」，不影響
+        # subjects 本身。
+        excluded_bounded_terms = [term for term in raw_label_ingredients if term not in subjects]
 
     objects = []
     objects.extend(_get_entity_list(entities, ["drugs"]))
@@ -197,6 +263,11 @@ def build_knowledge_query(extracted_information: dict) -> dict:
             if term not in objects:
                 objects.append(term)
 
+    # RA-2 Completion Pass Section 8：coverage metadata——誠實記錄這次
+    # 查詢實際檢查了哪些詞、哪些原料因為 presentation-only（賦形劑等）被
+    # 排除、哪些因為 bounded fallback 上限被排除，供呼叫端在「查無交互
+    # 作用」時能誠實說明「已針對可辨識的主要成分比對，不代表所有原料都
+    # 已被完整評估」，而不是暗示「全部成分都檢查過」。
     return {
         "subjects": subjects,
         "objects": objects,
@@ -206,4 +277,7 @@ def build_knowledge_query(extracted_information: dict) -> dict:
             "Contraindication_Food",
             "Contraindication_Supplement",
         ],
+        "interaction_terms_checked": list(subjects),
+        "interaction_terms_excluded_excipient": excluded_excipient_terms,
+        "interaction_terms_excluded_bounded": excluded_bounded_terms,
     }

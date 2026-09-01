@@ -50,6 +50,7 @@ def _load_research_pipeline_service():
             module.run_profile_relevant_interaction_lookup,
             module.run_ingredient_effect_retrieval,
             module.run_registration_candidate_suggestion,
+            module.run_universal_product_identity_resolution,
             module.run_knowledge_retrieval,
             # Round B.2 Task 5：collecting 階段的 semantic-only 圖片擷取
             # （analyze_user_image_semantic_only()，見下方）需要重用
@@ -62,6 +63,7 @@ def _load_research_pipeline_service():
             # run_knowledge_retrieval() 這幾步。
             module.run_image_tool,
             module.extract_text_from_image_tool_result,
+            module.extract_visual_domain_hint_from_image_tool_result,
             module.run_semantic_extraction,
             module.validate_pipeline_input,
             module.build_pipeline_success_payload,
@@ -80,9 +82,11 @@ def _load_research_pipeline_service():
     run_profile_relevant_interaction_lookup,
     run_ingredient_effect_retrieval,
     run_registration_candidate_suggestion,
+    run_universal_product_identity_resolution,
     run_knowledge_retrieval,
     _run_image_tool,
     _extract_text_from_image_tool_result,
+    extract_visual_domain_hint_from_image_tool_result,
     _run_semantic_extraction,
     _validate_pipeline_input,
     _build_pipeline_success_payload,
@@ -159,7 +163,24 @@ def analyze_user_image_semantic_only(image_path: str) -> dict:
         normalized_input = _validate_pipeline_input(input_type="image", image_path=image_path)
         original_input = {key: value for key, value in normalized_input.items() if key != "input_type"}
         tool_result = _run_image_tool(normalized_input["image_path"])
-        analysis_text = _extract_text_from_image_tool_result(tool_result)
+        try:
+            analysis_text = _extract_text_from_image_tool_result(tool_result)
+        except Exception:
+            # RA-3 Section 3：extract_text_from_image_tool_result() 對「OCR
+            # 文字為空」一律拋例外（既有共用行為，main pipeline 其他呼叫端
+            # 仍需要維持不變，不在這裡改它）。但這裡是 Pending Bundle
+            # collecting 專用入口——如果 image_tool 這次分析已經附上
+            # visual_domain_hint（同一次既有 Vision 呼叫的場景分類，見
+            # image_bridge.extract_visual_domain_hint_from_image_tool_
+            # result()），代表這不是真正的品質問題（is_readable=False 仍
+            # 會走 __NEEDS_RETAKE__ 分支、不會有 visual_domain_hint 需要
+            # 這裡救援），只是這張照片本來就沒有文字（例如美甲／風景），
+            # 改成用空字串繼續往下走語意萃取＋domain gate 判斷，不當成
+            # 整張圖片處理失敗；真的沒有 hint 時，維持既有失敗行為。
+            visual_domain_hint = extract_visual_domain_hint_from_image_tool_result(tool_result)
+            if visual_domain_hint is None:
+                raise
+            analysis_text = ""
         semantic_result = _run_semantic_extraction(
             text=analysis_text, source_tool="image_tool", source_type="image_ocr_text"
         )

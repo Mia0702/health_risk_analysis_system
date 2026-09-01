@@ -13,7 +13,9 @@ same product，沿用 A3.1 已建立的原則）。
 
 from __future__ import annotations
 
+import calendar
 import re
+from datetime import date
 
 # Round B.1 Task 10：尾端劑型 suffix，僅用於 identity 比對正規化，
 # display value 一律保留原始辨識文字。順序有意義——「軟膠囊」必須排在
@@ -23,6 +25,23 @@ _DOSAGE_FORM_SUFFIXES = ["軟膠囊", "膠囊", "錠劑", "錠", "顆粒"]
 # 常見標點（全形／半形），identity 比對時視為雜訊拿掉，不影響 display value。
 _PUNCTUATION_PATTERN = re.compile(r"[·．、,\.\-_／/]")
 _PAREN_PATTERN = re.compile(r"[（(]([^（()）]*)[）)]")
+
+# Professor Release Round B.3.1 Task D：entities.products 有時會同時收錄
+# 同一張圖片上的多種產品名稱表述（例如中文品名與英文品名並列印在同一包裝
+# 上），這是 Product Retrieval 需要嘗試的合理候選（見 main.py
+# _run_product_retrieval_with_name_variants()），因此這裡把它們一併納入
+# product_candidates，不再只看 label_information.product_name 單一欄位。
+# 但 entities.products 偶爾也會混入泛用成分／類別詞彙（見 Round B.2.9 Task A
+# 已修正的同類問題），必須先濾掉，避免這類詞彙變成 Product Retrieval 查詢
+# 候選、比對到完全不相關的商業產品——與 main.py／
+# research_pipeline/src/product_retrieval_bridge.py 的同名常數保持同步
+# （純粹是泛用成分／類別詞彙清單，不是任何特定品牌，也不是醫療知識庫）。
+_GENERIC_INGREDIENT_OR_CATEGORY_TERMS = {
+    "魚油", "深海魚油", "omega-3", "omega3", "omega 3",
+    "葉黃素", "紅麴", "紅曲",
+    "維生素d", "維他命d", "維生素c", "維他命c", "維生素b", "維他命b",
+    "dha", "epa", "益生菌", "膠原蛋白", "葡萄糖胺",
+}
 
 # Round B.1 Task 12／Round B.2.2 Task 8：只用 context 關鍵字判斷是否為
 # 「成分／原料商標」或「原料供應商／原料大廠」，不 hardcode 任何特定商標
@@ -333,8 +352,17 @@ def _classify_identity_conflict_level(
         ingredients_b = active_ingredients_by_index.get(idx_b) or set()
         both_have_ingredients = bool(ingredients_a) and bool(ingredients_b)
         ingredient_overlap = bool(ingredients_a & ingredients_b)
-        if not has_containment and similarity < 0.3 and both_have_ingredients and not ingredient_overlap:
-            return "hard"
+        if not has_containment and similarity < 0.3:
+            if both_have_ingredients and not ingredient_overlap:
+                return "hard"
+            if not both_have_ingredients:
+                # RA-2 Section 4：兩張都有明確、彼此完全不相似的 product
+                # identity 本身就是 ticket 列出的 hard conflict 判斷依據之
+                # 一，不應該因為其中一方沒有抽到成分資料（OCR／擷取失敗）
+                # 就找不到重疊證據，反而降級成允許使用者一鍵覆蓋的 soft。
+                # 只有在雙方都有成分且確實重疊時，才保留 soft（可能是同一
+                # 產品的不同標示角度）。
+                return "hard"
 
     return "soft"
 
@@ -382,6 +410,48 @@ def _dedupe(items) -> list[str]:
     return seen
 
 
+# Release Acceptance Fix RA-1 Task G／Section 18：Multilingual Ingredient
+# Canonicalization——日文片假名／英文學名與中文慣用名稱本質是同一個成分
+# （セサミン＝芝麻素、ビタミンE＝維生素E），user-facing 的「主要成分」
+# 清單不該把同一個成分的不同語言表述重複列出。只收錄通用、已知的語言別名
+# 對應（不是任何特定產品的 mapping），找不到對應就保留原文，不做任何
+# 語意層面的猜測；raw label（完整標示）不受影響，只影響 active_or_key_
+# ingredients 這份「主要成分」清單的顯示與去重。
+_INGREDIENT_DISPLAY_CANONICAL_MAP = {
+    "セサミン": "芝麻素",
+    "ビタミンe": "維生素E",
+    "ビタミンd": "維生素D",
+    "vitamin e": "維生素E",
+    "vitamin d": "維生素D",
+    "vitamin c": "維生素C",
+    "vitamin b": "維生素B",
+}
+
+
+def _canonicalize_ingredient_display_name(name: str) -> str:
+    if not isinstance(name, str):
+        return name
+    stripped = name.strip()
+    if not stripped:
+        return stripped
+    return _INGREDIENT_DISPLAY_CANONICAL_MAP.get(stripped.lower(), stripped)
+
+
+def _dedupe_canonical_ingredients(items) -> list[str]:
+    """先做語言別名正規化，再依正規化後的名稱去重——保留第一次出現時的
+    canonical 顯示字串（如果第一次出現的是別名，仍會被轉成 canonical
+    名稱，確保同一成分的所有表述都收斂成同一個顯示字串）。
+    """
+    seen: list[str] = []
+    for item in items or []:
+        if not isinstance(item, str):
+            continue
+        canonical = _canonicalize_ingredient_display_name(item.strip())
+        if canonical and canonical not in seen:
+            seen.append(canonical)
+    return seen
+
+
 # Round B.2.5（Usage-first Question Routing）／Round B.2.6（Usage Evidence
 # Priority & Dosage Safety Closure）：Source-Aware Usage Evidence——先前
 # 版本只取「第一張圖片的 usage 值」，其餘照片的食用方式資訊會被整段丟棄
@@ -408,10 +478,21 @@ USAGE_EVIDENCE_KIND_FORMAL_LABEL = "formal_label_usage"
 USAGE_EVIDENCE_KIND_EXPLICIT_DOSAGE = "explicit_package_dosage"
 USAGE_EVIDENCE_KIND_USAGE_NOTE = "package_usage_note"
 USAGE_EVIDENCE_KIND_PROMOTIONAL = "promotional_or_secondary_usage"
+# Final Release Stabilization Section 14：Structured Usage Evidence
+# Model——「一日請勿超過4顆」是攝取上限（maximum_limit），「每一份量4顆」
+# 是營養標示的一份定義（serving_size），兩者都不是「建議每天吃多少」
+# （recommended_dosage，仍歸類進既有 EXPLICIT_DOSAGE／FORMAL_LABEL）。
+# 三者是不同語意維度，不該被當成互相矛盾的「劑量衝突」比較（見下方
+# conflict 偵測只在 FORMAL_LABEL／EXPLICIT_DOSAGE 之間比較，MAXIMUM_LIMIT／
+# SERVING_SIZE 刻意排除在外）。
+USAGE_EVIDENCE_KIND_MAXIMUM_LIMIT = "maximum_limit_usage"
+USAGE_EVIDENCE_KIND_SERVING_SIZE = "serving_size_usage"
 
 _USAGE_EVIDENCE_PRIORITY = {
     USAGE_EVIDENCE_KIND_FORMAL_LABEL: 1,
     USAGE_EVIDENCE_KIND_EXPLICIT_DOSAGE: 2,
+    USAGE_EVIDENCE_KIND_MAXIMUM_LIMIT: 2,
+    USAGE_EVIDENCE_KIND_SERVING_SIZE: 2,
     USAGE_EVIDENCE_KIND_USAGE_NOTE: 3,
     USAGE_EVIDENCE_KIND_PROMOTIONAL: 4,
 }
@@ -428,6 +509,14 @@ _USAGE_FREQUENCY_PATTERNS = (
     ("per_meal", re.compile(r"每餐")),
     ("daily_total", re.compile(r"每日|每天|一天|一日")),
 )
+# Section 14：攝取上限——「請勿超過」「不可超過」「每日上限」這類明確
+# 表達「這是上限，不是建議量」的關鍵字，優先於一般數字劑量判斷。
+_USAGE_MAXIMUM_LIMIT_PATTERN = re.compile(
+    r"請勿超過|不可超過|不得超過|切勿超過|每日上限|每日不(?:得|可)?超過|最多(?:不超過)?"
+)
+# Section 14：每份量——營養標示常見的「每一份量／每份」，描述的是「一份
+# 是多少」，不是「建議每天吃多少份」，兩者不能混為一談（見 Section 16）。
+_USAGE_SERVING_SIZE_PATTERN = re.compile(r"每(?:一)?份(?:量)?|營養標示")
 
 
 def _split_usage_clauses(text: str) -> list[str]:
@@ -435,16 +524,26 @@ def _split_usage_clauses(text: str) -> list[str]:
 
 
 def _classify_usage_clause_kind(clause: str) -> str:
-    """Round B.2.6：純關鍵字規則，判斷順序有意義——正式標示欄位優先；
-    行銷／加量式次要敘述次之（即使同時含有數字劑量，也優先歸類成次要，
-    不得被誤判成正式建議，例如「加強保養早晚各2顆」不能因為有「2顆」就
-    被當成 explicit_package_dosage）；再來才是單純的數字＋單位劑量；其餘
-    （無數字、無關鍵字，例如純粹的搭配方式說明）歸類成補充用法說明。
+    """Round B.2.6／Final Release Stabilization Section 14：純關鍵字規則，
+    判斷順序有意義——正式標示欄位優先；行銷／加量式次要敘述次之（即使
+    同時含有數字劑量，也優先歸類成次要，不得被誤判成正式建議，例如
+    「加強保養早晚各2顆」不能因為有「2顆」就被當成
+    explicit_package_dosage）；接著才是攝取上限（maximum_limit）／每份量
+    （serving_size）——這兩者都是「有數字劑量，但不是建議每天吃多少」的
+    特例，必須比一般數字＋單位劑量判斷更早攔截，否則會被誤歸類成
+    explicit_package_dosage，進而在 merge 階段被誤判成跟真正的建議量
+    「劑量衝突」（見 _merge_usage_evidence() 的完整說明）；再來才是單純的
+    數字＋單位劑量（視為建議攝取量）；其餘（無數字、無關鍵字，例如純粹的
+    搭配方式說明）歸類成補充用法說明。
     """
     if _USAGE_FORMAL_ANCHOR_PATTERN.search(clause):
         return USAGE_EVIDENCE_KIND_FORMAL_LABEL
     if _USAGE_ESCALATION_PATTERN.search(clause):
         return USAGE_EVIDENCE_KIND_PROMOTIONAL
+    if _USAGE_MAXIMUM_LIMIT_PATTERN.search(clause):
+        return USAGE_EVIDENCE_KIND_MAXIMUM_LIMIT
+    if _USAGE_SERVING_SIZE_PATTERN.search(clause) and _USAGE_DOSAGE_PATTERN.search(clause):
+        return USAGE_EVIDENCE_KIND_SERVING_SIZE
     if _USAGE_DOSAGE_PATTERN.search(clause):
         return USAGE_EVIDENCE_KIND_EXPLICIT_DOSAGE
     return USAGE_EVIDENCE_KIND_USAGE_NOTE
@@ -467,6 +566,36 @@ def _usage_dosage_signature(clause: str) -> tuple[str, str] | None:
             frequency_kind = kind
             break
     return frequency_kind, number_token
+
+
+# RA-2 Completion Pass Section 16：Net Content vs Daily Reference
+# Quantity。日系保健食品包裝常見「27錠（成人1日量）中...1000錠」這種
+# 寫法——「27錠（成人1日量）」是「一日的參考／建議攝取量」
+# （daily_reference_quantity／serving_basis），不是這罐總共有幾錠
+# （package_net_count／net_content）；「1000錠」才是真正的總淨含量。
+_DAILY_REFERENCE_QUANTITY_PATTERN = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:錠|粒|包|顆|ml|毫升|g|公克)"
+    r"\s*[（(][^（）()]*(?:1日量|一日量|日量|1日份|一日份|每日份)[^（）()]*[）)]"
+)
+
+
+def _parse_net_content_daily_reference(raw_text) -> dict:
+    """只在明確比對到「N單位（...日量...）」這種格式時才拆分；比對不到
+    時，完全不改動既有行為——package_net_count 直接等於原始 net_content
+    全文（即使是「0.7g×30錠」「每包裝含30份」這類正常案例，也不強行二次
+    解析，保持既有顯示語意，不冒任何截斷風險，也不影響既有 net_content
+    欄位本身）。
+    """
+    text = raw_text.strip() if isinstance(raw_text, str) else ""
+    if not text:
+        return {"daily_reference_quantity": None, "package_net_count": None}
+    match = _DAILY_REFERENCE_QUANTITY_PATTERN.search(text)
+    if not match:
+        return {"daily_reference_quantity": None, "package_net_count": text}
+    daily_reference_quantity = match.group(0).strip()
+    remainder = (text[: match.start()] + text[match.end() :]).strip()
+    remainder = remainder.lstrip("中，,、 ").strip()
+    return {"daily_reference_quantity": daily_reference_quantity, "package_net_count": remainder or None}
 
 
 USAGE_SECONDARY_DISCREPANCY_NOTE = (
@@ -505,7 +634,10 @@ def _merge_usage_evidence(usage_evidence: list[dict]) -> dict:
             )
 
     if not all_clauses:
-        return {"usage": None, "usage_conflict": False, "usage_evidence": [], "usage_secondary_note": None}
+        return {
+            "usage": None, "usage_conflict": False, "usage_evidence": [], "usage_secondary_note": None,
+            "serving_size_text": None, "maximum_limit_text": None, "has_recommended_dosage": False,
+        }
 
     primary_clauses = [c for c in all_clauses if c["evidence_kind"] != USAGE_EVIDENCE_KIND_PROMOTIONAL]
     secondary_clauses = [c for c in all_clauses if c["evidence_kind"] == USAGE_EVIDENCE_KIND_PROMOTIONAL]
@@ -562,12 +694,60 @@ def _merge_usage_evidence(usage_evidence: list[dict]) -> dict:
                 usage_secondary_note = USAGE_SECONDARY_DISCREPANCY_NOTE
                 break
 
+    # Final Release Stabilization Section 14, 16：結構化欄位，供呼叫端
+    # 判斷「每份量4顆＋一日請勿超過4顆，但沒有獨立的建議攝取量」這種
+    # 組合，回答時才能明確區分「這是上限／這是一份的定義」與「這是建議
+    # 每天吃多少」，不會把每份量或上限誤答成建議量。
+    serving_size_text = next(
+        (c["raw_text"] for c in primary_clauses if c["evidence_kind"] == USAGE_EVIDENCE_KIND_SERVING_SIZE), None
+    )
+    maximum_limit_text = next(
+        (c["raw_text"] for c in primary_clauses if c["evidence_kind"] == USAGE_EVIDENCE_KIND_MAXIMUM_LIMIT), None
+    )
+    has_recommended_dosage = any(
+        c["evidence_kind"] in (USAGE_EVIDENCE_KIND_FORMAL_LABEL, USAGE_EVIDENCE_KIND_EXPLICIT_DOSAGE)
+        for c in primary_clauses
+    )
+
     return {
         "usage": merged_text,
         "usage_conflict": usage_conflict,
         "usage_evidence": all_clauses,
         "usage_secondary_note": usage_secondary_note,
+        "serving_size_text": serving_size_text,
+        "maximum_limit_text": maximum_limit_text,
+        "has_recommended_dosage": has_recommended_dosage,
     }
+
+
+# Release Candidate R1 Section 18：商標符號（®／™／©）與全形／半形標點不得
+# 單獨造成品牌 identity conflict——真實案例「三多 SENTOSA」（正面）與
+# 「三多®」（背面）本質是同一品牌的中英文並列表述與加註商標符號，不是兩個
+# 不同品牌。這裡只抽出品牌比對用的 token 集合（中文連續字元視為一個
+# token，英數字連續字元視為另一個 token，大小寫不敏感），不做任何語意層面
+# 的同義詞判斷，也不影響 display value（一律保留原始辨識文字）。
+_TRADEMARK_SYMBOL_PATTERN = re.compile(r"[®™©]")
+_BRAND_TOKEN_PATTERN = re.compile(r"[一-鿿]+|[A-Za-z0-9]+")
+
+
+def _brand_comparison_tokens(value: str) -> set[str]:
+    if not isinstance(value, str):
+        return set()
+    cleaned = _TRADEMARK_SYMBOL_PATTERN.sub("", value)
+    return {token.lower() for token in _BRAND_TOKEN_PATTERN.findall(cleaned) if token}
+
+
+def _brand_values_compatible(value_a: str, value_b: str) -> bool:
+    """Section 18：「三多 SENTOSA」／「三多®」／「三多」／「SENTOSA」都應
+    視為相容——其中一者的 token 集合完整包含於另一者，視為同一品牌的不同
+    表述（中英並列／加註商標符號／單獨使用其中一個名稱），不是不同品牌。
+    只有在雙方都至少抽得出一個 token 時才判斷，避免空字串誤判為相容。
+    """
+    tokens_a = _brand_comparison_tokens(value_a)
+    tokens_b = _brand_comparison_tokens(value_b)
+    if not tokens_a or not tokens_b:
+        return False
+    return tokens_a <= tokens_b or tokens_b <= tokens_a
 
 
 def _merge_identity_candidates(
@@ -641,6 +821,89 @@ def _extract_foreign_regulatory_observation(source_items: list[dict]) -> dict | 
                     "source_url": None,
                     "verification_status": "observed_on_package",
                 }
+    return None
+
+
+# ---------------------------------------------------------------------------
+# RA-2 Section 7：Expiry Date Detection——跟 _extract_foreign_regulatory_
+# observation() 同一套原則，純 deterministic 正規表示式掃描
+# raw_analysis_text，不靠 GPT 新欄位、不修改 semantic extraction schema／
+# prompt。「有效期限／保存期限／賞味期限」類標籤才視為到期日；
+# 「製造日期／製造年月日」類標籤只當成資訊性欄位，不觸發過期警告；
+# 「LOT／批號／製造番号」類標籤完全排除在日期解析之外（這些後面接的是
+# 批號，不是日期，即使剛好長得像數字也不能拿來判斷過期)。
+# ---------------------------------------------------------------------------
+
+_LOT_OR_BATCH_NUMBER_LABEL_PATTERN = re.compile(
+    r"(?:LOT|Lot|批號|批号|製造番号|製造編號|製造番號)\s*[:：]?\s*[A-Za-z0-9\-]+"
+)
+
+_EXPIRY_DATE_LABEL_PATTERN = re.compile(
+    r"(?:有效期限|保存期限|賞味期限|使用期限|消費期限|有效日期|EXP(?:IRY)?(?:\s*DATE)?|Best\s*before)"
+    r"\s*[:：]?\s*(西暦)?\s*(\d{4})[.\-/年](\d{1,2})(?:[.\-/月](\d{1,2}))?"
+)
+
+_MANUFACTURE_DATE_LABEL_PATTERN = re.compile(
+    r"(?:製造日期|製造年月日|製造日|MFG(?:\s*DATE)?|Manufactured(?:\s*on)?)"
+    r"\s*[:：]?\s*(西暦)?\s*(\d{4})[.\-/年](\d{1,2})(?:[.\-/月](\d{1,2}))?"
+)
+
+
+def _strip_lot_or_batch_numbers(raw_text: str) -> str:
+    """先把「LOT／批號／製造番号」這類批號標籤整段拿掉，避免批號後面接的
+    數字（例如「LOT 2023051」）被誤判成日期。"""
+    return _LOT_OR_BATCH_NUMBER_LABEL_PATTERN.sub("", raw_text or "")
+
+
+def _normalize_label_date_match(match: "re.Match") -> tuple[str, date | None]:
+    """把「2023.5」／「2023/05」／「2023-05」／「西暦2023.5」／「2023年5月
+    20日」這類半形/全形混雜寫法，統一轉成 "YYYY-MM" 或 "YYYY-MM-DD" 字串，
+    並回傳可比較的 date（沒有日資訊時，用該月最後一天代表「這個月都還在
+    有效期限內」的保守解讀——避免把「這個月才過期」的產品提早誤判成已過
+    期)。"""
+    year = int(match.group(2))
+    month = int(match.group(3))
+    day_group = match.group(4)
+    if not (1 <= month <= 12):
+        return match.group(0), None
+    if day_group:
+        day = int(day_group)
+        last_day = calendar.monthrange(year, month)[1]
+        if not (1 <= day <= last_day):
+            return f"{year:04d}-{month:02d}", date(year, month, last_day)
+        return f"{year:04d}-{month:02d}-{day:02d}", date(year, month, day)
+    last_day = calendar.monthrange(year, month)[1]
+    return f"{year:04d}-{month:02d}", date(year, month, last_day)
+
+
+def _extract_expiry_date_evidence(source_items: list[dict]) -> dict | None:
+    """回傳 {"expiry_date_raw", "expiry_date_normalized", "is_expired",
+    "manufacture_date_normalized", "source_type", "verification_status"}
+    或 None（完全沒有比對到任何已知的到期日標籤）。純包裝觀察，不宣稱
+    官方驗證；is_expired 一律用「今天」跟正規化後的到期日（沒有日資訊時
+    用當月最後一天）比較，未來日期或無法判斷都回傳 False，不用猜的。
+    """
+    today = date.today()
+    for item in source_items or []:
+        raw_text = _strip_lot_or_batch_numbers(item.get("raw_analysis_text") or "")
+        expiry_match = _EXPIRY_DATE_LABEL_PATTERN.search(raw_text)
+        if not expiry_match:
+            continue
+        expiry_display, expiry_value = _normalize_label_date_match(expiry_match)
+        if expiry_value is None:
+            continue
+        manufacture_display = None
+        manufacture_match = _MANUFACTURE_DATE_LABEL_PATTERN.search(raw_text)
+        if manufacture_match:
+            manufacture_display, _ = _normalize_label_date_match(manufacture_match)
+        return {
+            "expiry_date_raw": expiry_match.group(0).strip(),
+            "expiry_date_normalized": expiry_display,
+            "is_expired": expiry_value < today,
+            "manufacture_date_normalized": manufacture_display,
+            "source_type": "package_observation",
+            "verification_status": "observed_on_package",
+        }
     return None
 
 
@@ -720,6 +983,9 @@ def merge_bundle_items(bundle: dict, force_same_product: bool = False) -> dict:
     items = bundle.get("items") or []
 
     product_candidates: list[dict] = []
+    # Round B.3.1 Task D：見下方迴圈內的完整說明——刻意獨立於
+    # product_candidates，不參與 identity conflict 判斷。
+    product_name_alternates: list[dict] = []
     brand_candidates: list[dict] = []
     # Task 12：只出現在「商標／原料商標」語境下、沒有 package-level brand
     # 證據支持的 candidate，記在這裡供除錯／display 使用，但不進入會觸發
@@ -796,6 +1062,25 @@ def merge_bundle_items(bundle: dict, force_same_product: bool = False) -> dict:
         product_name = label_info.get("product_name")
         if isinstance(product_name, str) and product_name.strip():
             product_candidates.append({"value": product_name.strip(), "source_index": idx})
+        # Round B.3.1 Task D：同一張圖片的 entities.products 可能還有其他
+        # 產品名稱表述（例如英文品名跟中文品名並列印在同一包裝上）。這裡
+        # 刻意「不」併入 product_candidates（Task 1 Signal A／B／C 的
+        # _is_same_product_candidate() 是為了比對『同一產品的不同拍照角度
+        # ／不同措辭』設計的，中文與英文品名字面完全不同，會被誤判成
+        # identity_conflict），改存進獨立的 product_name_alternates，只供
+        # main.py 的 Product Retrieval 候選重試使用（見
+        # _run_product_retrieval_with_name_variants()），不參與 identity
+        # 一致性判斷。泛用成分／類別詞彙濾掉（見上方常數說明），不得成為
+        # Product Retrieval 查詢候選。
+        for item_product in (entities.get("products") or []):
+            if not isinstance(item_product, str):
+                continue
+            candidate_value = item_product.strip()
+            if not candidate_value or candidate_value.lower() in _GENERIC_INGREDIENT_OR_CATEGORY_TERMS:
+                continue
+            if candidate_value == product_name:
+                continue
+            product_name_alternates.append({"value": candidate_value, "source_index": idx})
         brand_name = label_info.get("brand_name")
         if isinstance(brand_name, str) and brand_name.strip():
             brand_value = brand_name.strip()
@@ -854,6 +1139,20 @@ def merge_bundle_items(bundle: dict, force_same_product: bool = False) -> dict:
     # 的問題），product identity 才需要用到已解出的品牌做前綴剝離＋
     # multi-signal equivalence（見 _resolve_product_identity()）。
     merged_brand_identity, brand_conflict, brand_candidate_values = _merge_identity_candidates(brand_candidates)
+
+    # Release Candidate R1 Section 18：既有 _merge_identity_candidates()
+    # 要求「全部來源 normalize 後完全相同」才不算衝突，對商標符號／中英
+    # 並列這類正常包裝表述太嚴格。只有在既有嚴格規則已經判定為衝突時，
+    # 才用 token-compatibility 再檢查一次是否其實是同一品牌的不同表述；
+    # 全部候選兩兩相容才放行，任一組不相容就維持原本的 conflict 判斷，
+    # 不放寬真正不同品牌的情況。
+    if brand_conflict and len(brand_candidate_values) >= 2 and all(
+        _brand_values_compatible(brand_candidate_values[0], other)
+        for other in brand_candidate_values[1:]
+    ):
+        merged_brand_identity = _pick_best_display_name(brand_candidate_values)
+        brand_conflict = False
+
     brand_core = _normalize_product_identity_for_comparison(merged_brand_identity) if merged_brand_identity else ""
     merged_product_identity, product_conflict, product_candidate_values = _resolve_product_identity(
         product_candidates,
@@ -933,6 +1232,9 @@ def merge_bundle_items(bundle: dict, force_same_product: bool = False) -> dict:
         usage_conflict = False
         usage_secondary_note = None
         merged_usage_evidence: list[dict] = []
+        usage_serving_size_text = None
+        usage_maximum_limit_text = None
+        usage_has_recommended_dosage = False
         final_net_content = None
         final_warnings: list[str] = []
         final_allergens: list[str] = []
@@ -947,7 +1249,7 @@ def merge_bundle_items(bundle: dict, force_same_product: bool = False) -> dict:
             analysis_ingredient_sources = active_key_ingredients_sources
         else:
             analysis_ingredient_sources = entities_ingredients_sources
-        active_or_key_ingredients = _dedupe([name for name, _ in analysis_ingredient_sources])
+        active_or_key_ingredients = _dedupe_canonical_ingredients([name for name, _ in analysis_ingredient_sources])
         # Round B.2.5／B.2.6：改用 _merge_usage_evidence()——不再只取第一張
         # 圖片的 usage 值，也不再把行銷／加量式次要敘述跟正式標示無差別
         # 並列，見該函式的完整說明。
@@ -956,6 +1258,9 @@ def merge_bundle_items(bundle: dict, force_same_product: bool = False) -> dict:
         usage_conflict = usage_merge_result["usage_conflict"]
         usage_secondary_note = usage_merge_result["usage_secondary_note"]
         merged_usage_evidence = usage_merge_result["usage_evidence"]
+        usage_serving_size_text = usage_merge_result["serving_size_text"]
+        usage_maximum_limit_text = usage_merge_result["maximum_limit_text"]
+        usage_has_recommended_dosage = usage_merge_result["has_recommended_dosage"]
         final_net_content = net_content_candidates[0]["value"] if net_content_candidates else None
         final_warnings = _dedupe([name for name, _ in warnings_sources])
         final_allergens = _dedupe([name for name, _ in allergens_sources])
@@ -1006,6 +1311,10 @@ def merge_bundle_items(bundle: dict, force_same_product: bool = False) -> dict:
         "question_intent": bundle.get("question_intent"),
         "supplemental_texts": list(bundle.get("supplemental_texts") or []),
         "product_candidates": _dedupe([c["value"] for c in product_candidates]),
+        # Round B.3.1 Task D：不參與 identity conflict 判斷，只供 Product
+        # Retrieval 候選重試使用，見 main.py
+        # _run_product_retrieval_with_name_variants()。
+        "product_name_alternates": _dedupe([c["value"] for c in product_name_alternates]),
         "brand_candidates": _dedupe([c["value"] for c in brand_candidates]),
         "secondary_trademark_candidates": _dedupe([c["value"] for c in secondary_trademark_candidates]),
         "merged_product_identity": merged_product_identity,
@@ -1030,7 +1339,21 @@ def merge_bundle_items(bundle: dict, force_same_product: bool = False) -> dict:
         "usage_raw_evidence": usage_evidence,
         "usage_conflict": usage_conflict,
         "usage_secondary_note": usage_secondary_note,
+        # Final Release Stabilization Section 14, 16：結構化欄位——
+        # serving_size（每份量）／maximum_limit（攝取上限）都不是
+        # recommended_dosage（建議每天吃多少），呼叫端據此判斷「有份量／
+        # 上限但沒有建議量」這種組合，回答時才能明確說明差異，不會把
+        # 每份量或上限誤答成建議量（見 Section 16 範例）。
+        "usage_serving_size_text": usage_serving_size_text,
+        "usage_maximum_limit_text": usage_maximum_limit_text,
+        "usage_has_recommended_dosage": usage_has_recommended_dosage,
         "net_content": final_net_content,
+        # RA-2 Completion Pass Section 16：只在明確比對到「N單位（...日量
+        # ...）」格式時才會有 daily_reference_quantity 值；一般案例（60錠／
+        # 30粒／0.7g×30錠／每包裝含30份）daily_reference_quantity 固定是
+        # None，package_net_count 就是原始 net_content 全文，不影響既有
+        # net_content 欄位本身的既有行為。
+        **_parse_net_content_daily_reference(final_net_content),
         "warnings": final_warnings,
         "allergens": final_allergens,
         # Task 6：包裝字號候選（每筆已含 source_index），供 main.py 決定
@@ -1046,6 +1369,12 @@ def merge_bundle_items(bundle: dict, force_same_product: bool = False) -> dict:
             None
             if identity_conflict_level == "hard"
             else _extract_foreign_regulatory_observation(source_items)
+        ),
+        # RA-2 Section 7：純 OCR 觀察，見 _extract_expiry_date_evidence()。
+        # hard conflict 時不計算，理由跟 foreign_product_evidence 相同——
+        # 兩個不同產品的包裝不應該混出一筆「這個 bundle 的到期日」。
+        "expiry_evidence": (
+            None if identity_conflict_level == "hard" else _extract_expiry_date_evidence(source_items)
         ),
         "identity_conflicts": identity_conflicts,
         # Round B.2.3 Task 2：none／soft／hard，取代單純的 bool，見
