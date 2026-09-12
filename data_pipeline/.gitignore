@@ -1,0 +1,30 @@
+# Raw source data is private by default. Keep directory placeholders, and
+# allow only the explicitly reviewed, non-private RAG smoke-test fixture set.
+/raw/**
+!/raw/**/
+!/raw/**/.gitkeep
+!/raw/literature/rag_smoke_test_2026-09-11/01_TW_health_food_definition.txt
+!/raw/literature/rag_smoke_test_2026-09-11/02_TW_health_food_license_validity.txt
+!/raw/literature/rag_smoke_test_2026-09-11/03_PUBMED_31422671_omega3_triglycerides.txt
+!/raw/literature/rag_smoke_test_2026-09-11/04_PUBMED_10838651_calcium_levothyroxine.txt
+!/raw/literature/rag_smoke_test_2026-09-11/05_SYNTHETIC_product_label_ocr.txt
+!/raw/literature/rag_smoke_test_2026-09-11/manifest.json
+!/raw/literature/rag_smoke_test_2026-09-11/README_TEST.md
+
+# Regenerable large staging artifacts
+/staging/**/*.parquet
+/staging/**/*.arrow
+/staging/**/*.feather
+/staging/**/*.pkl
+/staging/**/*.pickle
+/staging/**/*.joblib
+/staging/**/*.tmp
+/staging/**/*.part
+/staging/**/cache/**
+/staging/**/tmp/**
+
+# Explicitly retain documentation, manifests, schemas, and placeholders
+!README.md
+!manifests/**
+!schemas/**
+!**/.gitkeep

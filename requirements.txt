@@ -9,5 +9,6 @@ python-dotenv
 requests
 trafilatura
 pandas
+pypdf
 supabase
 neo4j

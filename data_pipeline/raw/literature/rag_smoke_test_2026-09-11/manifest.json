@@ -1,0 +1,54 @@
+{
+  "dataset_id": "rag-smoke-test-2026-09-11",
+  "title": "呷安心 PGVector RAG 小型測試文件包",
+  "created_at": "2026-09-11",
+  "default_status": "approved",
+  "default_visibility": "private",
+  "documents": [
+    {
+      "file_name": "01_TW_health_food_definition.txt",
+      "document_id": "TW-LAW-HEALTH-FOOD-DEFINITION",
+      "source_type": "government_law",
+      "country_code": "TW",
+      "source_url": "https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=L0040012",
+      "source_identifier": "健康食品管理法第2、3、6、7條",
+      "is_synthetic": false
+    },
+    {
+      "file_name": "02_TW_health_food_license_validity.txt",
+      "document_id": "TW-LAW-HEALTH-FOOD-LICENSE-VALIDITY",
+      "source_type": "government_law",
+      "country_code": "TW",
+      "source_url": "https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=L0040012",
+      "source_identifier": "健康食品管理法第7、8、9條",
+      "is_synthetic": false
+    },
+    {
+      "file_name": "03_PUBMED_31422671_omega3_triglycerides.txt",
+      "document_id": "PUBMED-31422671",
+      "source_type": "journal_summary",
+      "country_code": "US",
+      "source_url": "https://pubmed.ncbi.nlm.nih.gov/31422671/",
+      "source_identifier": "PMID:31422671; DOI:10.1161/CIR.0000000000000709",
+      "is_synthetic": false
+    },
+    {
+      "file_name": "04_PUBMED_10838651_calcium_levothyroxine.txt",
+      "document_id": "PUBMED-10838651",
+      "source_type": "journal_summary",
+      "country_code": "US",
+      "source_url": "https://pubmed.ncbi.nlm.nih.gov/10838651/",
+      "source_identifier": "PMID:10838651; DOI:10.1001/jama.283.21.2822",
+      "is_synthetic": false
+    },
+    {
+      "file_name": "05_SYNTHETIC_product_label_ocr.txt",
+      "document_id": "SYNTHETIC-LABEL-CALCIUM-D3-001",
+      "source_type": "synthetic_product_label",
+      "country_code": "TW",
+      "source_url": null,
+      "source_identifier": "SYNTHETIC_TEST_DATA",
+      "is_synthetic": true
+    }
+  ]
+}

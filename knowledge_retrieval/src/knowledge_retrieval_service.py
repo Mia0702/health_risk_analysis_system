@@ -5,6 +5,7 @@ from datetime import datetime
 from config.settings import OUTPUT_DIR
 from .adapters.local_csv_adapter import LocalCsvAdapter
 from .adapters.neo4j_adapter import Neo4jAdapter
+from .adapters.pgvector_adapter import PgVectorAdapter
 from .adapters.supabase_adapter import SupabaseAdapter
 from .adapters.tfda_adapter import TfdaAdapter
 from .interaction_checker import check_interactions, _severity_for_interaction
@@ -992,3 +993,25 @@ def suggest_registration_candidate(heard_name: str | None, debug: bool = False) 
         return {**base_result, "status": "not_found"}
 
     return {**base_result, "status": "found", "candidate": candidates[0]}
+
+
+def retrieve_rag_chunks(
+    query_embedding: list[float] | None,
+    *,
+    source_types: list[str] | None = None,
+    country_codes: list[str] | None = None,
+    match_threshold: float | None = None,
+    match_count: int | None = None,
+    embedding_model: str | None = None,
+    adapter: PgVectorAdapter | None = None,
+) -> dict:
+    """Retrieve approved long-form evidence without changing product query flows."""
+    rag_adapter = adapter or PgVectorAdapter()
+    return rag_adapter.search_chunks(
+        query_embedding,
+        source_types=source_types,
+        country_codes=country_codes,
+        match_threshold=match_threshold,
+        match_count=match_count,
+        embedding_model=embedding_model,
+    )
