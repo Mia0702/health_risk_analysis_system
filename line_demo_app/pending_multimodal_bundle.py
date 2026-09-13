@@ -166,6 +166,9 @@ def create_bundle(owner_line_user_id: str) -> dict:
         "status": "collecting",
         "items": [],
         "supplemental_texts": [],
+        # A question-like text waits for an explicit user choice.  It must not
+        # silently leave the image workflow or be merged as product evidence.
+        "pending_text": None,
         # Professor Release Round B.3 Task A：同一個 collecting session 可以
         # 累積多個問題（見 append_question()），不再只保留「最後一題」。
         # question_text／question_input_type／question_intent 三個舊欄位
@@ -583,6 +586,24 @@ def append_supplemental_text(bundle: dict, text: str) -> None:
     _touch(bundle)
 
 
+def set_pending_text(bundle: dict, text: str | None) -> None:
+    lock = _get_owner_lock(bundle.get("owner_line_user_id"))
+    with lock:
+        if bundle.get("status") != "collecting":
+            return
+        bundle["pending_text"] = text.strip() if isinstance(text, str) and text.strip() else None
+        _touch(bundle)
+
+
+def consume_pending_text(bundle: dict) -> str | None:
+    lock = _get_owner_lock(bundle.get("owner_line_user_id"))
+    with lock:
+        value = bundle.get("pending_text")
+        bundle["pending_text"] = None
+        _touch(bundle)
+        return value
+
+
 def set_question(bundle: dict, *, text: str, input_type: str, intent: str | None = None) -> None:
     """Round B.1 Task 4：使用者問出明確查詢意圖時，只記錄問題與（若已知）
     對應的 intent，不在這裡觸發 finalize——finalize 一律只由使用者明確按
@@ -723,6 +744,7 @@ def cancel_bundle(bundle: dict) -> None:
         bundle["question_text"] = None
         bundle["question_input_type"] = None
         bundle["question_intent"] = None
+        bundle["pending_text"] = None
         _STORE.pop(bundle["bundle_id"], None)
         owner = bundle.get("owner_line_user_id")
         if owner and _OWNER_INDEX.get(owner) == bundle["bundle_id"]:

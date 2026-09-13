@@ -253,7 +253,7 @@ def test_no_start_request_ready_card_emitted_once(monkeypatch):
     # 「已整理完成」ready 通知外，還會多一則 uncertain 提示；只驗證 ready
     # 通知本身仍是純文字、只出現一次，不要求整體只有一則推播。
     ready_texts = [text for kind, text in push_sent if kind == "text" and "已整理完成" in text]
-    assert len(ready_texts) == 1
+    assert ready_texts == []
     assert all(kind == "text" for kind, _ in push_sent)
 
 

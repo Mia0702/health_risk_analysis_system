@@ -22,6 +22,16 @@ from src.adapters.pgvector_adapter import (  # noqa: E402
 
 
 SUPPORTED_SUFFIXES = {".pdf", ".txt", ".text", ".html", ".htm"}
+_DEFAULT_SOURCE_URI = object()
+MANIFEST_REQUIRED_FIELDS = {
+    "file_name",
+    "document_id",
+    "source_type",
+    "country_code",
+    "source_url",
+    "source_identifier",
+    "is_synthetic",
+}
 
 
 @dataclass(frozen=True)
@@ -134,6 +144,74 @@ def _batched(items: list[dict[str, Any]], size: int) -> Iterable[list[dict[str, 
         yield items[start : start + size]
 
 
+def load_manifest(path: Path) -> dict[str, Any]:
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid manifest {path}: {exc}") from exc
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("documents"), list):
+        raise ValueError("Manifest must contain a documents array")
+    return manifest
+
+
+def match_manifest_documents(
+    paths: list[Path], manifest: dict[str, Any]
+) -> list[tuple[Path, dict[str, Any]]]:
+    input_names = [path.name for path in paths]
+    duplicate_inputs = sorted({name for name in input_names if input_names.count(name) > 1})
+    if duplicate_inputs:
+        raise ValueError(f"Duplicate input file_name: {', '.join(duplicate_inputs)}")
+
+    records: dict[str, dict[str, Any]] = {}
+    duplicate_records: set[str] = set()
+    for index, record in enumerate(manifest["documents"]):
+        if not isinstance(record, dict):
+            raise ValueError(f"Manifest document at index {index} must be an object")
+        missing_fields = sorted(MANIFEST_REQUIRED_FIELDS - record.keys())
+        if missing_fields:
+            raise ValueError(
+                f"Manifest document at index {index} is missing: {', '.join(missing_fields)}"
+            )
+        name = record["file_name"]
+        if not isinstance(name, str) or not name or Path(name).name != name:
+            raise ValueError(f"Invalid manifest file_name at index {index}")
+        for field in ("document_id", "source_type", "country_code", "source_identifier"):
+            if not isinstance(record[field], str) or not record[field].strip():
+                raise ValueError(f"Invalid manifest {field} for {name}")
+        if record["source_url"] is not None and not isinstance(record["source_url"], str):
+            raise ValueError(f"Invalid manifest source_url for {name}")
+        if not isinstance(record["is_synthetic"], bool):
+            raise ValueError(f"Invalid manifest is_synthetic for {name}")
+        if name in records:
+            duplicate_records.add(name)
+        records[name] = record
+    if duplicate_records:
+        raise ValueError(
+            f"Duplicate manifest file_name: {', '.join(sorted(duplicate_records))}"
+        )
+
+    missing = sorted(set(input_names) - records.keys())
+    extra = sorted(records.keys() - set(input_names))
+    if missing or extra:
+        details = []
+        if missing:
+            details.append(f"missing manifest records: {', '.join(missing)}")
+        if extra:
+            details.append(f"extra manifest records: {', '.join(extra)}")
+        raise ValueError("Manifest/input mismatch; " + "; ".join(details))
+    return [(path, records[path.name]) for path in paths]
+
+
+def manifest_metadata(manifest: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "file_name": record["file_name"],
+        "source_identifier": record["source_identifier"],
+        "is_synthetic": record["is_synthetic"],
+        "dataset_id": manifest.get("dataset_id"),
+        "manifest_title": manifest.get("title"),
+    }
+
+
 def index_document(
     path: Path,
     *,
@@ -143,14 +221,20 @@ def index_document(
     external_id: str,
     version: str = "1",
     country_code: str | None = None,
+    source_uri: str | None | object = _DEFAULT_SOURCE_URI,
+    retrieved_at: str | None = None,
+    metadata: dict[str, Any] | None = None,
     review_status: str = "pending",
     visibility: str = "private",
+    activate: bool = False,
     batch_size: int = 32,
     chunk_size: int = 1800,
     overlap: int = 200,
 ) -> dict[str, Any]:
     if batch_size <= 0:
         raise ValueError("batch_size must be positive")
+    if activate and review_status != "approved":
+        raise ValueError("Only approved documents may be activated")
     units = extract_text_units(path)
     chunks = chunk_text_units(units, chunk_size=chunk_size, overlap=overlap)
     if not chunks:
@@ -172,13 +256,14 @@ def index_document(
         external_id=external_id,
         version=version,
         source_type=source_type,
-        source_uri=str(path.resolve()),
+        source_uri=str(path.resolve()) if source_uri is _DEFAULT_SOURCE_URI else source_uri,
         title=path.stem,
         country_code=country_code,
+        retrieved_at=retrieved_at,
         review_status=review_status,
         visibility=visibility,
         content_hash=content_hash,
-        metadata={"file_name": path.name},
+        metadata=metadata or {"file_name": path.name},
         is_active=False,
     )
     document_id = document["id"]
@@ -200,7 +285,7 @@ def index_document(
                     }
                 )
             adapter.upsert_chunks(document_id, payloads)
-        if review_status == "approved":
+        if activate:
             adapter.activate_document_version(document_id)
     except Exception:
         adapter.delete_or_deactivate_document_chunks(document_id)
@@ -211,14 +296,15 @@ def index_document(
         "content_hash": content_hash,
         "chunk_count": len(chunks),
         "review_status": review_status,
-        "is_active": review_status == "approved",
+        "is_active": activate,
     }
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Index evidence documents into Supabase PGVector")
     parser.add_argument("paths", nargs="+", type=Path)
-    parser.add_argument("--source-type", required=True)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--source-type")
     parser.add_argument("--external-id")
     parser.add_argument("--version", default="1")
     parser.add_argument("--country-code")
@@ -229,22 +315,60 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--overlap", type=int, default=200)
     parser.add_argument("--retries", type=int, default=3)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--activate", action="store_true")
     return parser
 
 
 def main() -> int:
     args = build_parser().parse_args()
+    if not args.manifest and not args.source_type:
+        raise SystemExit("--source-type is required when --manifest is not used")
     if args.external_id and len(args.paths) != 1:
         raise SystemExit("--external-id may only be used with one path")
+    if args.manifest and args.external_id:
+        raise SystemExit("--external-id cannot be combined with --manifest")
+    if args.activate and args.review_status != "approved":
+        raise SystemExit("--activate requires --review-status approved")
+
+    try:
+        manifest = load_manifest(args.manifest) if args.manifest else None
+        if manifest:
+            matched = match_manifest_documents(args.paths, manifest)
+        else:
+            matched = [(path, None) for path in args.paths]
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
     if args.dry_run:
         results = []
-        for path in args.paths:
+        for path, record in matched:
             units = extract_text_units(path)
             chunks = chunk_text_units(units, chunk_size=args.chunk_size, overlap=args.overlap)
-            results.append({"path": str(path), "chunk_count": len(chunks)})
+            mapping = (
+                {
+                    "external_id": record["document_id"],
+                    "file_name": record["file_name"],
+                    "source_type": record["source_type"],
+                    "country_code": record["country_code"],
+                    "source_uri": record["source_url"],
+                    "retrieved_at": manifest.get("created_at"),
+                    "version": args.version,
+                    "review_status": args.review_status,
+                    "visibility": args.visibility,
+                    "metadata": manifest_metadata(manifest, record),
+                }
+                if record
+                else None
+            )
+            results.append(
+                {"path": str(path), "chunk_count": len(chunks), "mapping": mapping}
+            )
         print(json.dumps({"dry_run": True, "documents": results}, ensure_ascii=False, indent=2))
         return 0
 
+    from dotenv import load_dotenv
+
+    load_dotenv(PROJECT_ROOT / ".env", override=False)
     adapter = PgVectorAdapter()
     if not adapter.available:
         raise SystemExit("Supabase is unavailable; no documents were indexed")
@@ -254,19 +378,23 @@ def main() -> int:
         retries=args.retries,
     )
     results = []
-    for path in args.paths:
-        external_id = args.external_id or str(path.resolve())
+    for path, record in matched:
+        external_id = record["document_id"] if record else (args.external_id or str(path.resolve()))
         try:
             result = index_document(
                 path,
                 adapter=adapter,
                 embed_batch=embedder.embed_batch,
-                source_type=args.source_type,
+                source_type=record["source_type"] if record else args.source_type,
                 external_id=external_id,
                 version=args.version,
-                country_code=args.country_code,
+                country_code=record["country_code"] if record else args.country_code,
+                source_uri=record["source_url"] if record else str(path.resolve()),
+                retrieved_at=manifest.get("created_at") if manifest else None,
+                metadata=manifest_metadata(manifest, record) if record else None,
                 review_status=args.review_status,
                 visibility=args.visibility,
+                activate=args.activate,
                 batch_size=args.batch_size,
                 chunk_size=args.chunk_size,
                 overlap=args.overlap,

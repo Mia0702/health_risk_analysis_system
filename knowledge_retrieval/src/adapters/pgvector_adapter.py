@@ -43,6 +43,7 @@ class PgVectorAdapter:
         self.match_count = _int_setting("RAG_MATCH_COUNT", DEFAULT_MATCH_COUNT)
         self.client: Client | None = client
         self.available = client is not None
+        self.initialization_error: Exception | None = None
 
         if client is None:
             url = os.getenv("SUPABASE_URL")
@@ -51,9 +52,22 @@ class PgVectorAdapter:
                 try:
                     self.client = create_client(url, key)
                     self.available = True
-                except Exception:
+                except Exception as exc:
                     self.client = None
                     self.available = False
+                    self.initialization_error = exc
+            else:
+                missing = [
+                    name
+                    for name, value in (
+                        ("SUPABASE_URL", url),
+                        ("SUPABASE_SERVICE_ROLE_KEY", key),
+                    )
+                    if not value
+                ]
+                self.initialization_error = RuntimeError(
+                    f"Missing required environment variables: {', '.join(missing)}"
+                )
 
     def _require_available(self) -> Client:
         if not self.available or self.client is None:
@@ -92,6 +106,7 @@ class PgVectorAdapter:
         source_uri: str | None = None,
         title: str | None = None,
         country_code: str | None = None,
+        retrieved_at: str | None = None,
         visibility: str = "private",
         metadata: dict[str, Any] | None = None,
         embedding_model: str | None = None,
@@ -117,6 +132,7 @@ class PgVectorAdapter:
             "source_uri": source_uri,
             "title": title,
             "country_code": country_code.upper() if country_code else None,
+            **({"retrieved_at": retrieved_at} if retrieved_at else {}),
             "review_status": review_status,
             "visibility": visibility,
             "embedding_model": model,
@@ -177,6 +193,7 @@ class PgVectorAdapter:
         match_threshold: float | None = None,
         match_count: int | None = None,
         embedding_model: str | None = None,
+        allow_synthetic: bool = False,
     ) -> dict[str, Any]:
         if query_embedding is None:
             return {"status": "insufficient_input", "matches": []}
@@ -186,7 +203,12 @@ class PgVectorAdapter:
         except (TypeError, ValueError) as exc:
             return {"status": "insufficient_input", "matches": [], "error": str(exc)}
         if not self.available or self.client is None:
-            return {"status": "unavailable", "matches": []}
+            error = self.initialization_error
+            return {
+                "status": "unavailable",
+                "matches": [],
+                "error_type": type(error).__name__ if error else "ConnectionError",
+            }
 
         count = max(1, min(match_count or self.match_count, 50))
         threshold = match_threshold if match_threshold is not None else self.match_threshold
@@ -201,8 +223,62 @@ class PgVectorAdapter:
         try:
             response = self.client.rpc("match_rag_chunks", params).execute()
             rows = response.data or []
+            if rows:
+                document_ids = list(
+                    dict.fromkeys(row.get("document_id") for row in rows if row.get("document_id"))
+                )
+                documents_response = (
+                    self.client.table("rag_documents")
+                    .select(
+                        "id,external_id,title,source_type,source_uri,country_code,"
+                        "review_status,visibility,embedding_model,is_active,metadata"
+                    )
+                    .in_("id", document_ids)
+                    .execute()
+                )
+                documents = {
+                    str(document["id"]): document
+                    for document in (documents_response.data or [])
+                }
+                enriched_rows = []
+                for row in rows:
+                    document = documents.get(str(row.get("document_id")))
+                    if not document:
+                        continue
+                    metadata = document.get("metadata") or {}
+                    is_synthetic = bool(metadata.get("is_synthetic", False))
+                    if (
+                        document.get("review_status") != "approved"
+                        or not document.get("is_active")
+                        or document.get("embedding_model") != model
+                        or (not allow_synthetic and is_synthetic)
+                        or (
+                            not allow_synthetic
+                            and document.get("source_type") == "synthetic_product_label"
+                        )
+                    ):
+                        continue
+                    enriched_rows.append(
+                        {
+                            **row,
+                            "external_id": document.get("external_id"),
+                            "title": document.get("title"),
+                            "source_type": document.get("source_type"),
+                            "source_uri": document.get("source_uri"),
+                            "country_code": document.get("country_code"),
+                            "review_status": document.get("review_status"),
+                            "visibility": document.get("visibility"),
+                            "is_synthetic": is_synthetic,
+                            "document_metadata": metadata,
+                        }
+                    )
+                rows = enriched_rows[:count]
         except Exception as exc:
-            return {"status": "unavailable", "matches": [], "error": str(exc)}
+            return {
+                "status": "unavailable",
+                "matches": [],
+                "error_type": type(exc).__name__,
+            }
         if not rows:
             return {"status": "connected_no_match", "matches": []}
         return {"status": "found", "matches": rows}

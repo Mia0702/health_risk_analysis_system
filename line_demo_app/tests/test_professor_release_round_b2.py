@@ -213,12 +213,9 @@ def test_run_image_analysis_and_push_fills_reserved_item_silently(monkeypatch):
     push_sent = _push_capture(monkeypatch)
     main._run_image_analysis_and_push("u1", "msg1", bundle["bundle_id"], reservation["item_id"])
 
-    # RA-3：第一則是 domain 確認後的 collection Flex（見
-    # _push_domain_confirmed_receipt()），第二則才是既有的「已整理完成」
-    # 文字通知（Round B.2.4 Task 13：仍是純文字，不是 Flex）。
-    assert push_sent[0][0] == "flex"
-    assert push_sent[1] == ("text", push_sent[1][1])
-    assert "已整理完成" in push_sent[1][1]
+    # Webhook 已經回覆含 Quick Reply 的收圖確認；背景工作不得再 push
+    # 第二份收圖 receipt，只保留不同語意的「整理完成」通知。
+    assert push_sent == []
     counts = pmb.get_item_status_counts(bundle)
     assert counts == {"reserved": 0, "processing": 0, "ready": 1, "failed": 0}
     assert bundle["items"][0]["label_information"]["brand_name"] == "測試品牌"
@@ -250,7 +247,7 @@ def test_run_image_analysis_and_push_safe_when_bundle_gone(monkeypatch):
     assert push_sent == []
 
 
-def test_build_multimodal_image_ack_always_neutral_text_regardless_of_item_count():
+def test_build_multimodal_image_ack_returns_operation_flex_with_count():
     """RA-3 Section 3.1 intentional behavior change：舊版第 1 張照片會直接
     回覆完整的 collection Flex（含開始分析／取消重來按鈕），這正是 RA-3
     稽核出的 execution-order 問題根因——domain 尚未確認前就宣稱「已收到
@@ -259,13 +256,13 @@ def test_build_multimodal_image_ack_always_neutral_text_regardless_of_item_count
     _push_domain_confirmed_receipt() 在背景 domain 分類完成後才推播（見
     test_run_image_analysis_and_push_fills_reserved_item_silently）。
     """
-    fake_bundle = {"bundle_id": "bid"}
+    fake_bundle = {"bundle_id": "bid", "questions": []}
     kind, payload = main._build_multimodal_image_ack(1, fake_bundle)
-    assert kind == "text"
-    assert payload == main.MULTIMODAL_IMAGE_NEUTRAL_ACK_TEXT
+    assert kind == "flex"
+    assert "目前已收到 1 張" in str(payload)
     kind2, payload2 = main._build_multimodal_image_ack(2, fake_bundle)
-    assert kind2 == "text"
-    assert payload2 == main.MULTIMODAL_IMAGE_NEUTRAL_ACK_TEXT
+    assert kind2 == "flex"
+    assert "目前已收到 2 張" in str(payload2)
 
 
 # ---------------------------------------------------------------------------

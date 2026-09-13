@@ -24,18 +24,73 @@ class _RpcCall:
 
 
 class _Client:
-    def __init__(self, data=None, error=None):
+    def __init__(self, data=None, error=None, documents=None):
         self.data = data
         self.error = error
+        self.documents = documents or []
         self.calls = []
 
     def rpc(self, name, params):
         self.calls.append((name, params))
         return _RpcCall(self.data, self.error)
 
+    def table(self, name):
+        assert name == "rag_documents"
+        return _DocumentQuery(self.documents)
+
+
+class _DocumentQuery:
+    def __init__(self, documents):
+        self.documents = documents
+
+    def select(self, fields):
+        return self
+
+    def in_(self, field, values):
+        self.documents = [row for row in self.documents if row.get(field) in values]
+        return self
+
+    def execute(self):
+        return _Result(self.documents)
+
+
+class _TableClient:
+    def __init__(self):
+        self.payload = None
+        self.conflict = None
+
+    def table(self, name):
+        assert name == "rag_documents"
+        return self
+
+    def upsert(self, payload, on_conflict):
+        self.payload = payload
+        self.conflict = on_conflict
+        return self
+
+    def execute(self):
+        return _Result([{"id": "document-1"}])
+
 
 def _vector():
     return [0.01] * 1536
+
+
+def _document(**overrides):
+    return {
+        "id": "document-1",
+        "external_id": "PUBMED-1",
+        "title": "Evidence title",
+        "source_type": "journal_summary",
+        "source_uri": "https://example.test/evidence",
+        "country_code": "US",
+        "review_status": "approved",
+        "visibility": "private",
+        "embedding_model": "text-embedding-3-small",
+        "is_active": True,
+        "metadata": {"source_identifier": "PMID:1", "is_synthetic": False},
+        **overrides,
+    }
 
 
 def test_embedding_dimension_is_enforced(monkeypatch):
@@ -46,11 +101,32 @@ def test_embedding_dimension_is_enforced(monkeypatch):
     assert "dimension mismatch" in result["error"].lower()
 
 
+def test_document_payload_preserves_retrieved_at_and_metadata():
+    client = _TableClient()
+    adapter = PgVectorAdapter(client=client)
+    result = adapter.upsert_document_metadata(
+        external_id="PUBMED-1",
+        source_type="journal_summary",
+        source_uri="https://example.test/paper",
+        country_code="us",
+        retrieved_at="2026-09-11",
+        content_hash="hash",
+        metadata={"source_identifier": "PMID:1", "is_synthetic": False},
+    )
+    assert result["id"] == "document-1"
+    assert client.payload["retrieved_at"] == "2026-09-11"
+    assert client.payload["source_uri"] == "https://example.test/paper"
+    assert client.payload["country_code"] == "US"
+    assert client.payload["metadata"]["source_identifier"] == "PMID:1"
+    assert client.payload["metadata"]["is_synthetic"] is False
+
+
 def test_approved_rpc_results_are_returned_as_found():
-    row = {"chunk_id": "chunk-1", "content": "approved evidence", "similarity": 0.9}
-    adapter = PgVectorAdapter(client=_Client([row]))
+    row = {"chunk_id": "chunk-1", "document_id": "document-1", "content": "approved evidence", "similarity": 0.9}
+    adapter = PgVectorAdapter(client=_Client([row], documents=[_document()]))
     result = adapter.search_chunks(_vector())
-    assert result == {"status": "found", "matches": [row]}
+    assert result["status"] == "found"
+    assert result["matches"][0]["review_status"] == "approved"
 
 
 def test_country_and_source_filters_are_sent_to_sql_rpc():
@@ -77,6 +153,19 @@ def test_supabase_failure_is_unavailable():
     result = adapter.search_chunks(_vector())
     assert result["status"] == "unavailable"
     assert result["matches"] == []
+    assert result["error_type"] == "RuntimeError"
+    assert "error" not in result
+
+
+def test_missing_supabase_configuration_preserves_diagnostic(monkeypatch):
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+    adapter = PgVectorAdapter()
+    assert adapter.available is False
+    assert isinstance(adapter.initialization_error, RuntimeError)
+    message = str(adapter.initialization_error)
+    assert "SUPABASE_URL" in message
+    assert "SUPABASE_SERVICE_ROLE_KEY" in message
 
 
 def test_missing_query_embedding_is_insufficient_input():
@@ -109,3 +198,14 @@ def test_knowledge_service_delegates_rag_retrieval_to_adapter():
     )
     assert result["status"] == "found"
     assert result["kwargs"]["source_types"] == ["literature"]
+
+
+def test_synthetic_evidence_is_excluded_by_default_and_can_be_enabled():
+    row = {"chunk_id": "chunk-1", "document_id": "document-1", "content": "synthetic", "similarity": 0.99}
+    document = _document(
+        source_type="synthetic_product_label",
+        metadata={"source_identifier": "SYNTHETIC_TEST_DATA", "is_synthetic": True},
+    )
+    adapter = PgVectorAdapter(client=_Client([row], documents=[document]))
+    assert adapter.search_chunks(_vector())["status"] == "connected_no_match"
+    assert adapter.search_chunks(_vector(), allow_synthetic=True)["status"] == "found"

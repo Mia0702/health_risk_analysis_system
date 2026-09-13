@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -15,6 +17,29 @@ from src.knowledge_retrieval_service import retrieve_rag_chunks  # noqa: E402
 
 
 INSUFFICIENT_DATA_MESSAGE = "沒有找到足夠的已審核資料，無法根據目前知識庫確認。"
+SENSITIVE_ENV_NAMES = (
+    "OPENAI_API_KEY",
+    "SUPABASE_SERVICE_ROLE_KEY",
+)
+
+
+class RAGQueryUnavailable(RuntimeError):
+    pass
+
+
+def _masked_exception(exc: Exception) -> str:
+    message = str(exc)
+    for name in SENSITIVE_ENV_NAMES:
+        value = os.getenv(name)
+        if value:
+            message = message.replace(value, f"[REDACTED:{name}]")
+    message = re.sub(r"sk-[A-Za-z0-9_-]{12,}", "[REDACTED:OPENAI_API_KEY]", message)
+    message = re.sub(
+        r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+        "[REDACTED:SUPABASE_SERVICE_ROLE_KEY]",
+        message,
+    )
+    return f"{type(exc).__name__}: {message}"
 
 
 def _build_query_embedding(question: str, *, model: str, dimensions: int) -> list[float]:
@@ -81,6 +106,10 @@ def query_rag(
         embedding_model=adapter.embedding_model,
         adapter=adapter,
     )
+    if result.get("status") == "unavailable":
+        error_type = result.get("error_type") or "ConnectionError"
+        error = result.get("error") or "Supabase PGVector is unavailable"
+        raise RAGQueryUnavailable(f"{error_type}: {error}")
     return format_results(result.get("matches", []), threshold=threshold)
 
 
@@ -96,11 +125,17 @@ def main() -> int:
     args = build_parser().parse_args()
     if args.top_k <= 0 or args.top_k > 50:
         raise SystemExit("--top-k must be between 1 and 50")
+    from dotenv import load_dotenv
+
+    load_dotenv(PROJECT_ROOT / ".env", override=False)
     adapter = PgVectorAdapter()
     threshold = args.threshold if args.threshold is not None else adapter.match_threshold
     threshold = max(0.0, min(threshold, 1.0))
     if not adapter.available:
-        print("Supabase PGVector 無法使用，未執行查詢。", file=sys.stderr)
+        error = adapter.initialization_error or ConnectionError(
+            "Supabase client is unavailable"
+        )
+        print(f"Supabase PGVector 無法使用：{_masked_exception(error)}", file=sys.stderr)
         return 1
     try:
         output = query_rag(
@@ -112,8 +147,8 @@ def main() -> int:
             threshold=threshold,
             top_k=args.top_k,
         )
-    except Exception:
-        print("RAG 查詢失敗，未輸出查詢憑證或設定內容。", file=sys.stderr)
+    except Exception as exc:
+        print(f"RAG 查詢失敗：{_masked_exception(exc)}", file=sys.stderr)
         return 1
     print(output)
     return 0

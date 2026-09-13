@@ -17,9 +17,22 @@ from linebot.v3.messaging import (
     TextMessage,
     FlexMessage,
     FlexContainer,
+    MessageAction,
+    QuickReply,
+    QuickReplyItem,
 )
 
 configuration = Configuration(access_token=LINE_CHANNEL_ACCESS_TOKEN or '')
+IMAGE_COLLECTION_ACK_TEXT = "圖片收到，正在確認內容…"
+
+
+def _image_controls() -> QuickReply:
+    return QuickReply(
+        items=[
+            QuickReplyItem(action=MessageAction(label="開始分析", text="開始分析")),
+            QuickReplyItem(action=MessageAction(label="取消本次查詢", text="取消本次查詢")),
+        ]
+    )
 
 
 def create_webhook_handler() -> WebhookParser:
@@ -39,7 +52,10 @@ def reply_text(reply_token: str, text: str) -> None:
         line_api.reply_message(
             ReplyMessageRequest(
                 reply_token=reply_token,
-                messages=[TextMessage(text=text)],
+                messages=[TextMessage(
+                    text=text,
+                    quickReply=_image_controls() if text == IMAGE_COLLECTION_ACK_TEXT else None,
+                )],
             )
         )
 
@@ -54,6 +70,7 @@ def reply_flex(reply_token: str, alt_text: str, flex_content: dict) -> None:
                     FlexMessage(
                         altText=alt_text,
                         contents=FlexContainer.from_dict(flex_content),
+                        quickReply=_image_controls() if alt_text == "已收到圖片" else None,
                     )
                 ],
             )

@@ -3020,13 +3020,19 @@ def build_category_recommendation_flex(report: dict) -> dict:
 # 這個 helper 只給新的四張卡片共用即可，不用去改動 build_risk_report_flex。
 # ---------------------------------------------------------------------------
 
-def _postback_button(label: str, data: str, style: str = "secondary", display_text: str | None = None) -> dict:
+def _postback_button(
+    label: str,
+    data: str,
+    style: str = "secondary",
+    display_text: str | None = None,
+    color: str | None = None,
+) -> dict:
     """一般延伸查詢用的 postback 按鈕（"key=value&..." 格式，與既有
     action=confirm_ingredient_product&stable_id=... 的格式一致），
     與個人化設定專用的 _profile_postback_button()（"profile:{action}" 格式）
     分開，避免混淆兩種不同的 postback data 格式。
     """
-    return {
+    button = {
         "type": "button", "scaling": True,
         "style": style,
         "height": "sm",
@@ -3037,6 +3043,9 @@ def _postback_button(label: str, data: str, style: str = "secondary", display_te
             "displayText": display_text or label,
         },
     }
+    if color:
+        button["color"] = color
+    return button
 
 
 def _extension_query_buttons(analysis_id: str | None) -> list[dict] | None:
@@ -3184,14 +3193,16 @@ def _multimodal_bundle_buttons(bundle_id: str) -> list[dict]:
     分析內容。"""
     return [
         _postback_button(
-            "開始分析",
+            "✅ 圖片傳完，開始分析",
             f"action=start_multimodal_analysis&bundle_id={bundle_id}",
             style="primary",
+            color="#16883E",
         ),
         _postback_button(
-            "取消重來",
+            "✕ 取消這次查詢",
             f"action=cancel_multimodal_bundle&bundle_id={bundle_id}",
             style="secondary",
+            color="#9B3A3A",
         ),
     ]
 
@@ -3209,12 +3220,13 @@ def build_multimodal_image_receipt_flex(item_count: int, bundle_id: str, pending
     問題，不需要重新輸入；沒有 pending 問題時（絕大多數情況）完全不影響
     既有卡片內容。
     """
-    headline = "📷 已收到第 1 張照片。"
-    subtext = "如果還有產品背面、成分表或其他角度，可以繼續傳給我。資料傳完後，再按「開始分析」。"
+    headline = "已收到圖片"
+    subtext = "還可以繼續傳送產品正面、背面或成分表；傳完後請按下方綠色按鈕。"
 
     body_contents = [
-        {"type": "text", "scaling": True, "text": headline, "weight": "bold", "size": "lg", "wrap": True, "color": "#202124"},
-        {"type": "text", "scaling": True, "text": subtext, "wrap": True, "size": "md", "color": "#3C4043", "margin": "md"},
+        {"type": "text", "scaling": True, "text": headline, "weight": "bold", "size": "xl", "wrap": True, "color": "#202124"},
+        {"type": "text", "scaling": True, "text": f"目前已收到 {item_count} 張", "weight": "bold", "size": "lg", "wrap": True, "color": "#16883E", "margin": "md"},
+        {"type": "text", "scaling": True, "text": subtext, "wrap": True, "size": "lg", "color": "#303030", "margin": "md"},
     ]
     if pending_question_count:
         body_contents.append(
@@ -3226,11 +3238,30 @@ def build_multimodal_image_receipt_flex(item_count: int, bundle_id: str, pending
         )
 
     return _build_bubble(
-        header_title="多張圖片整理中",
-        header_subtitle=f"目前共 {item_count} 張照片",
-        header_color="#1A73E8",
+        header_title="圖片查詢",
+        header_subtitle="請確認照片傳送進度",
+        header_color="#146C43",
         body_contents=body_contents,
         footer_buttons=_multimodal_bundle_buttons(bundle_id),
+    )
+
+
+def build_multimodal_text_choice_flex(bundle_id: str, pending_text: str) -> dict:
+    """Large, explicit choice card for question-like text during collection."""
+    preview = _limit_text(pending_text, 100)
+    return _build_bubble(
+        header_title="請確認這段文字的用途",
+        header_subtitle="圖片查詢仍在進行中",
+        header_color="#7A4E00",
+        body_contents=[
+            {"type": "text", "text": "您正在進行圖片查詢，這段文字要作為產品補充，還是改問新問題？", "size": "lg", "weight": "bold", "wrap": True, "color": "#202124"},
+            {"type": "text", "text": f"「{preview}」", "size": "md", "wrap": True, "color": "#444444", "margin": "md"},
+        ],
+        footer_buttons=[
+            _postback_button("加入圖片說明", f"action=add_pending_text_to_image&bundle_id={bundle_id}", style="primary", color="#16883E"),
+            _postback_button("改問新問題", f"action=switch_pending_text_to_question&bundle_id={bundle_id}", style="secondary", color="#9B3A3A"),
+            _postback_button("返回圖片查詢", f"action=return_to_image_collection&bundle_id={bundle_id}", style="secondary"),
+        ],
     )
 
 

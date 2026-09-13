@@ -240,7 +240,8 @@ def test_first_image_does_not_emit_full_analysis(monkeypatch):
     kind, alt, flex = sent[0]
     assert kind == "flex"
     text = _flex_text(flex)
-    assert "已收到第 1 張照片" in text
+    assert "已收到圖片" in text
+    assert "目前已收到 1 張" in text
     # 不得出現完整分析卡片的典型內容（成分／風險判定段落標題）。
     assert "本次重點" not in text
     assert "呷安心建議" not in text

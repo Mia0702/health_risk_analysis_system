@@ -279,7 +279,7 @@ def test_defect2_ikea_with_page_counter_net_content_still_excluded_via_webhook(m
     _post_image_event(monkeypatch)
 
     # 立即回覆一律中性，不得宣稱已收到產品照片／開始分析。
-    assert reply_sent == [("text", main.MULTIMODAL_IMAGE_NEUTRAL_ACK_TEXT)]
+    assert len(reply_sent) == 1 and reply_sent[0][0:2] == ("flex", "已收到圖片")
 
     # 背景任務跑完後：這張圖必須被判定為非領域並排除，provisional bundle
     # 被安全取消（唯一一張圖），不得留下任何 Pending Bundle。

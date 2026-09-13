@@ -4,6 +4,7 @@ import time
 import traceback
 import unicodedata
 import uuid
+import threading
 from datetime import datetime, timedelta
 
 # Windows 主控台常用 cp950（Big5）編碼，但 OCR／GPT 辨識出的文字可能包含 Big5 沒有的字元
@@ -48,6 +49,7 @@ from report_agent import (
     extract_page_context_claims_and_evidence,
     build_url_product_data_view,
     build_ingredient_effect_summaries,
+    build_rag_evidence_text,
     EVIDENCE_SOURCE_LABELS,
     EVIDENCE_SOURCE_PHYSICAL_PACKAGE,
     resolve_evidence_source_type,
@@ -76,6 +78,7 @@ from templates import (
     build_url_detailed_analysis_flex,
     build_url_product_data_flex,
     build_multimodal_image_receipt_flex,
+    build_multimodal_text_choice_flex,
     build_multimodal_image_receipt_text,
     build_multimodal_question_recorded_flex,
     build_multimodal_question_recorded_text,
@@ -106,7 +109,11 @@ import pending_multimodal_bundle
 import multimodal_merge
 
 try:
-    from app_config import LINE_DEMO_INPUT_DIR
+    from app_config import (
+        LINE_DEMO_INPUT_DIR,
+        IMAGE_COLLECTION_REMINDER_SECONDS,
+        IMAGE_COLLECTION_EXPIRE_SECONDS,
+    )
     from input_router import detect_text_input_type
     from line_utils import (
         create_webhook_handler,
@@ -134,7 +141,11 @@ try:
     from profile_input_parser import parse_profile_list_input
     from profile_context import build_user_profile_context
 except ImportError:
-    from .app_config import LINE_DEMO_INPUT_DIR
+    from .app_config import (
+        LINE_DEMO_INPUT_DIR,
+        IMAGE_COLLECTION_REMINDER_SECONDS,
+        IMAGE_COLLECTION_EXPIRE_SECONDS,
+    )
     from .input_router import detect_text_input_type
     from .line_utils import (
         create_webhook_handler,
@@ -164,6 +175,137 @@ except ImportError:
 
 app = FastAPI()
 parser = create_webhook_handler()
+
+# Process-local guards are sufficient for this single-process demo.  The bundle
+# store is process-local too, so keeping the timer and idempotency lifecycle in
+# the same process avoids introducing a second persistence model.
+WEBHOOK_EVENT_ID_TTL_SECONDS = 10 * 60
+_PROCESSED_WEBHOOK_EVENTS: dict[str, float] = {}
+_WEBHOOK_EVENT_LOCK = threading.Lock()
+_IMAGE_COLLECTION_TIMERS: dict[str, tuple[str, threading.Timer, threading.Timer]] = {}
+_IMAGE_COLLECTION_TIMER_LOCK = threading.Lock()
+_IMAGE_TIMER_FACTORY = threading.Timer
+
+
+def _event_id(event: object) -> str | None:
+    value = getattr(event, "webhook_event_id", None) or getattr(event, "webhookEventId", None)
+    if value:
+        return str(value)
+    # Production LINE webhook events provide webhookEventId.  Do not dedupe on
+    # message.id alone: replay/test envelopes without webhookEventId may reuse
+    # it across otherwise independent deliveries.
+    return None
+
+
+def _claim_webhook_event(event: object, now: float | None = None) -> bool:
+    event_id = _event_id(event)
+    if not event_id:
+        return True
+    current = time.monotonic() if now is None else now
+    with _WEBHOOK_EVENT_LOCK:
+        expired = [key for key, seen_at in _PROCESSED_WEBHOOK_EVENTS.items()
+                   if current - seen_at >= WEBHOOK_EVENT_ID_TTL_SECONDS]
+        for key in expired:
+            _PROCESSED_WEBHOOK_EVENTS.pop(key, None)
+        if event_id in _PROCESSED_WEBHOOK_EVENTS:
+            return False
+        _PROCESSED_WEBHOOK_EVENTS[event_id] = current
+        return True
+
+
+def _cancel_image_collection_timer(user_id: str | None) -> None:
+    if not user_id:
+        return
+    with _IMAGE_COLLECTION_TIMER_LOCK:
+        entry = _IMAGE_COLLECTION_TIMERS.pop(user_id, None)
+    if entry:
+        entry[1].cancel()
+        entry[2].cancel()
+
+
+def _cleanup_image_collection(user_id: str | None, bundle: dict | None) -> None:
+    """Single cleanup path for cancel, expiry, switching topic and failures."""
+    _cancel_image_collection_timer(user_id)
+    if bundle is not None:
+        pending_multimodal_bundle.cancel_bundle(bundle)
+
+
+def _finish_image_timer(user_id: str, token: str) -> None:
+    with _IMAGE_COLLECTION_TIMER_LOCK:
+        entry = _IMAGE_COLLECTION_TIMERS.get(user_id)
+        if entry and entry[0] == token:
+            _IMAGE_COLLECTION_TIMERS.pop(user_id, None)
+
+
+def _on_image_collection_reminder(user_id: str, bundle_id: str, token: str) -> None:
+    try:
+        with _IMAGE_COLLECTION_TIMER_LOCK:
+            entry = _IMAGE_COLLECTION_TIMERS.get(user_id)
+            if not entry or entry[0] != token:
+                return
+        bundle = pending_multimodal_bundle.get_bundle(bundle_id, user_id)
+        if bundle is None or bundle.get("status") != "collecting":
+            return
+        pending_text = bundle.get("pending_text")
+        if pending_text:
+            push_flex(
+                user_id,
+                "請確認文字用途",
+                build_multimodal_text_choice_flex(bundle_id, pending_text),
+            )
+        else:
+            push_flex(
+                user_id,
+                "圖片查詢等待操作",
+                build_multimodal_image_receipt_flex(len(bundle.get("items") or []), bundle_id),
+            )
+    except Exception as exc:
+        print("圖片收集提醒失敗：", type(exc).__name__)
+
+
+def _on_image_collection_expire(user_id: str, bundle_id: str, token: str) -> None:
+    try:
+        with _IMAGE_COLLECTION_TIMER_LOCK:
+            entry = _IMAGE_COLLECTION_TIMERS.get(user_id)
+            if not entry or entry[0] != token:
+                return
+        bundle = pending_multimodal_bundle.get_bundle(bundle_id, user_id)
+        if bundle is None or bundle.get("status") != "collecting":
+            return
+        _cleanup_image_collection(user_id, bundle)
+        push_text(user_id, "本次圖片查詢已逾時結束，現在可以直接輸入新的問題。")
+    except Exception as exc:
+        print("圖片查詢逾時清理失敗：", type(exc).__name__)
+        bundle = pending_multimodal_bundle.get_bundle(bundle_id, user_id)
+        if bundle is not None:
+            _cleanup_image_collection(user_id, bundle)
+    finally:
+        _finish_image_timer(user_id, token)
+
+
+def _schedule_image_collection_timeout(user_id: str, bundle_id: str) -> str:
+    token = uuid.uuid4().hex
+    reminder_timer = _IMAGE_TIMER_FACTORY(
+        IMAGE_COLLECTION_REMINDER_SECONDS,
+        _on_image_collection_reminder,
+        args=(user_id, bundle_id, token),
+    )
+    expire_timer = _IMAGE_TIMER_FACTORY(
+        IMAGE_COLLECTION_EXPIRE_SECONDS,
+        _on_image_collection_expire,
+        args=(user_id, bundle_id, token),
+    )
+    reminder_timer.daemon = True
+    expire_timer.daemon = True
+    with _IMAGE_COLLECTION_TIMER_LOCK:
+        previous = _IMAGE_COLLECTION_TIMERS.get(user_id)
+        _IMAGE_COLLECTION_TIMERS[user_id] = (token, reminder_timer, expire_timer)
+    if previous:
+        previous[1].cancel()
+        previous[2].cancel()
+    reminder_timer.start()
+    expire_timer.start()
+    return token
 
 ERROR_REPLY_TEXT = '分析時發生問題，請稍後再試。若是圖片或語音，請確認內容清楚後重新傳送。'
 
@@ -3537,6 +3679,18 @@ def _build_outgoing_message(pipeline_result: dict, intent: str, user_id: str | N
     if is_pipeline_failed(pipeline_result):
         return ("text", build_failure_notice(pipeline_result))
 
+    # General medical questions historically return before a report is built
+    # when semantic extraction has no package claim.  Let verified RAG evidence
+    # through that gate, while leaving no-evidence/product routing unchanged.
+    knowledge_result = (
+        (pipeline_result.get("knowledge_retrieval_stage") or {}).get("result") or {}
+    )
+    rag = knowledge_result.get("rag_evidence") if isinstance(knowledge_result, dict) else None
+    if intent == "general" and isinstance(rag, dict) and rag.get("status") == "available":
+        rag_text = build_rag_evidence_text(pipeline_result)
+        if rag_text:
+            return ("text", rag_text)
+
     # Professor Release A3.1 Task 11：不修改 intent taxonomy（classify_intent()
     # 本身完全不變），但真實 E2E 發現純 URL 常常被分類成 product_query／
     # health_food_query，若照舊套用產品查詢卡（build_product_query_flex），
@@ -3621,6 +3775,9 @@ def _build_outgoing_message(pipeline_result: dict, intent: str, user_id: str | N
             # Agent，不能因為新增這條零證據 fallback 而漏答。
             claims, _evidence_mentions = extract_claims_and_evidence_mentions(pipeline_result)
             if not claims:
+                rag_text = build_rag_evidence_text(pipeline_result)
+                if rag_text:
+                    return ("text", rag_text)
                 return ("text", INSUFFICIENT_EVIDENCE_ZERO_TEXT)
 
     if intent == "ingredient_query":
@@ -3635,6 +3792,13 @@ def _build_outgoing_message(pipeline_result: dict, intent: str, user_id: str | N
 
     report_fn, flex_fn, alt_text = REPORT_BUILDERS.get(intent, REPORT_BUILDERS["general"])
     report = report_fn(pipeline_result)
+
+    # RAG evidence is additive to the existing product, Neo4j and interaction
+    # paths.  The report layer presents retrieved text only and never asks an
+    # LLM to fill an evidence gap.
+    rag_text = build_rag_evidence_text(pipeline_result, report)
+    if rag_text:
+        return ("text", rag_text)
 
     candidates = report.get("disambiguation_candidates") or []
     if len(candidates) > 1:
@@ -4227,9 +4391,9 @@ def _run_image_analysis_and_push(
                 # 措辭必須跟 UNCERTAIN 分開，不能講成「無法確認是不是產品」。
                 push_text(user_id, MULTIMODAL_PRODUCT_RELATED_INSUFFICIENT_TEXT)
             else:
-                # IMAGE_DOMAIN_SUPPLEMENT_OR_FOOD：這時候才正式顯示「已
-                # 收到第 N 張照片」，不再是 webhook 同步階段的中性 ack。
-                _push_domain_confirmed_receipt(user_id, bundle)
+                # The webhook already acknowledged this event with controls.
+                # Do not push a second receipt for the same incoming image.
+                pass
     except Exception as exc:
         print('圖片整理時發生錯誤：', exc)
         traceback.print_exc()
@@ -4264,19 +4428,12 @@ def _maybe_auto_start_or_notify_ready(user_id: str, bundle: dict) -> None:
         # Task 5：已經承諾「整理完成後自動開始」，但全部照片都失敗，
         # 沒有東西可以分析——明確告知，不能讓承諾悄悄落空。
         push_text(user_id, build_multimodal_auto_start_all_failed_text())
+        pending_multimodal_bundle.cancel_bundle(bundle)
         return
     if pending_multimodal_bundle.check_and_consume_ready_notification(bundle):
-        # Round B.2.4 Task 13：Message Economy——使用者還沒按過「開始
-        # 分析」，但照片都整理完成了，改回覆純文字，不再附一次「開始
-        # 分析／取消重來」Flex（第 1 張收圖 Flex 已經有這兩顆按鈕）。
-        status_counts = pending_multimodal_bundle.get_item_status_counts(bundle)
-        insufficient_evidence_count = pending_multimodal_bundle.count_insufficient_evidence_ready_items(bundle)
-        push_text(
-            user_id,
-            build_multimodal_ready_text(
-                status_counts["ready"], status_counts["failed"], insufficient_evidence_count
-            ),
-        )
+        # The visible operation card was already sent exactly once for this
+        # incoming image. OCR completion is intentionally silent.
+        return
 
 
 MULTIMODAL_IMAGE_NEUTRAL_ACK_TEXT = "圖片收到，正在確認內容…"
@@ -4310,7 +4467,9 @@ def _build_multimodal_image_ack(item_count: int, bundle: dict, user_id: str | No
     看得到。
     """
     _apply_first_image_side_effects(user_id, bundle, item_count)
-    return "text", MULTIMODAL_IMAGE_NEUTRAL_ACK_TEXT
+    return "flex", build_multimodal_image_receipt_flex(
+        item_count, bundle["bundle_id"], len(bundle.get("questions") or [])
+    )
 
 
 def _apply_first_image_side_effects(user_id: str | None, bundle: dict, item_count: int) -> None:
@@ -6076,12 +6235,11 @@ def _finalize_multimodal_bundle_and_push(
 # classifier 判斷。
 _MULTIMODAL_BUNDLE_CANCEL_PHRASES = [
     "傳錯了", "我傳錯了", "圖片傳錯了", "照片傳錯了", "不是這張", "不是這個",
-    "取消分析", "不要分析這張", "重新來", "重來", "取消",
+    "取消分析", "不要分析這張", "重新來", "重來", "取消", "取消查詢", "結束", "重新開始",
 ]
 
 _MULTIMODAL_BUNDLE_CANCEL_TEXT = (
-    "好的，已經取消這次的照片分析，剛才的照片不會被使用。"
-    "請重新傳送要分析的照片。"
+    "已取消本次圖片查詢，現在可以輸入新的問題。"
 )
 
 _MULTIMODAL_BARE_ACKNOWLEDGEMENT_TEXT = "收到！如果還有照片可以繼續傳，或按「開始分析」。"
@@ -6091,7 +6249,26 @@ def _is_multimodal_bundle_cancel_text(text: str) -> bool:
     normalized = unicodedata.normalize("NFKC", (text or "").strip())
     if not normalized:
         return False
-    return any(phrase in normalized for phrase in _MULTIMODAL_BUNDLE_CANCEL_PHRASES)
+    return normalized in _MULTIMODAL_BUNDLE_CANCEL_PHRASES
+
+
+def _is_multimodal_start_text(text: str) -> bool:
+    return unicodedata.normalize("NFKC", (text or "").strip()) in {
+        "開始分析", "圖片傳完", "分析",
+    }
+
+
+def _is_question_like_multimodal_text(text: str) -> bool:
+    normalized = unicodedata.normalize("NFKC", (text or "").strip())
+    return any(marker in normalized for marker in ("嗎", "是否", "為什麼", "可以", "如何", "?", "？"))
+
+
+def _explicit_multimodal_supplement(text: str) -> str | None:
+    normalized = unicodedata.normalize("NFKC", (text or "").strip())
+    if not normalized.startswith("補充："):
+        return None
+    value = normalized[len("補充："):].strip()
+    return value or None
 
 
 def _is_bare_acknowledgement_text(text: str) -> bool:
@@ -6137,6 +6314,7 @@ def _handle_multimodal_text_message(
     # 不建立 Analysis Context、不跑語意分析、不查資料庫、不當成補充說明，
     # 也完全不進入下面的 split_user_questions() 流程。
     if _is_multimodal_bundle_cancel_text(user_text):
+        _cancel_image_collection_timer(user_id)
         pending_multimodal_bundle.cancel_bundle(bundle)
         if reply_token:
             reply_text(reply_token, _MULTIMODAL_BUNDLE_CANCEL_TEXT)
@@ -6236,6 +6414,35 @@ def _run_text_analysis_and_push(user_id: str | None, user_text: str, intent: str
         pipeline_result = analyze_user_text_or_link(
             user_text, include_knowledge_retrieval=include_knowledge_retrieval
         )
+        # Preserve the historical registration-query interaction flag while
+        # adding the new RAG result after the normal product/TFDA pipeline.
+        knowledge_stage = pipeline_result.get("knowledge_retrieval_stage") or {}
+        if (
+            intent == "registration_query"
+            and knowledge_stage.get("enabled") is False
+        ):
+            semantic_input = (
+                pipeline_result.get("combined_semantic_result")
+                or pipeline_result.get("semantic_extraction_stage", {}).get("result")
+                or {}
+            )
+            semantic_input = dict(semantic_input) if isinstance(semantic_input, dict) else {}
+            semantic_input["raw_text"] = user_text
+            try:
+                result = run_knowledge_retrieval(semantic_input, save_outputs=False)
+                pipeline_result["knowledge_retrieval_stage"] = {
+                    "enabled": True,
+                    "status": result.get("knowledge_status", "unavailable"),
+                    "result": result,
+                    "error": None,
+                }
+            except Exception as exc:
+                pipeline_result["knowledge_retrieval_stage"] = {
+                    "enabled": True,
+                    "status": "failed",
+                    "result": None,
+                    "error": {"type": type(exc).__name__},
+                }
         _push_pipeline_report_with_intent(user_id, pipeline_result, intent)
     except Exception as exc:
         print('文字分析時發生錯誤：', exc)
@@ -6749,8 +6956,14 @@ def _handle_speech_candidate_postback(action: str, token: str, user_id: str | No
         reply_text(reply_token, ERROR_REPLY_TEXT)
 
 
-MULTIMODAL_BUNDLE_POSTBACK_ACTIONS = {"start_multimodal_analysis", "cancel_multimodal_bundle"}
-MULTIMODAL_BUNDLE_CANCELLED_MESSAGE = "已清除剛才的照片，可以重新傳送。"
+MULTIMODAL_BUNDLE_POSTBACK_ACTIONS = {
+    "start_multimodal_analysis",
+    "cancel_multimodal_bundle",
+    "add_pending_text_to_image",
+    "switch_pending_text_to_question",
+    "return_to_image_collection",
+}
+MULTIMODAL_BUNDLE_CANCELLED_MESSAGE = "已取消本次圖片查詢，現在可以輸入新的問題。"
 MULTIMODAL_INSUFFICIENT_RETRY_TEXT = "好的，請直接傳送更清晰的產品照片（正面／成分或注意事項標示皆可），我會重新幫您整理分析。"
 # Round B.2.4 Task 13：start_requested=True 時，最後一張圖片整理完成、
 # 自動接手觸發正式分析前，唯一一則進度訊息——不是 ready Flex，也不是
@@ -6778,10 +6991,45 @@ def _handle_multimodal_bundle_postback(
         reply_text(reply_token, MULTIMODAL_BUNDLE_EXPIRED_MESSAGE)
         return
 
+    if action == "add_pending_text_to_image":
+        pending_text = pending_multimodal_bundle.consume_pending_text(bundle)
+        if pending_text:
+            pending_multimodal_bundle.append_supplemental_text(bundle, pending_text)
+        _schedule_image_collection_timeout(user_id, bundle_id)
+        reply_flex(
+            reply_token,
+            "已加入圖片說明",
+            build_multimodal_image_receipt_flex(len(bundle.get("items") or []), bundle_id),
+        )
+        return
+
+    if action == "return_to_image_collection":
+        pending_multimodal_bundle.set_pending_text(bundle, None)
+        _schedule_image_collection_timeout(user_id, bundle_id)
+        reply_flex(
+            reply_token,
+            "返回圖片查詢",
+            build_multimodal_image_receipt_flex(len(bundle.get("items") or []), bundle_id),
+        )
+        return
+
+    if action == "switch_pending_text_to_question":
+        pending_text = pending_multimodal_bundle.consume_pending_text(bundle)
+        if not pending_text:
+            reply_text(reply_token, MULTIMODAL_BUNDLE_EXPIRED_MESSAGE)
+            return
+        _cleanup_image_collection(user_id, bundle)
+        intent = classify_intent(pending_text)
+        reply_text(reply_token, _select_text_progress_message(intent))
+        background_tasks.add_task(
+            _run_text_analysis_and_push, user_id, pending_text, intent
+        )
+        return
+
     if action == "cancel_multimodal_bundle":
         # Task 10：只清這一個 bundle，不動 Analysis Context／Profile／其他
         # 使用者的 bundle（cancel_bundle() 內部只操作這一筆）。
-        pending_multimodal_bundle.cancel_bundle(bundle)
+        _cleanup_image_collection(user_id, bundle)
         # Round B.2.4 Task 29：取消重來視為使用者明確放棄目前主題，順手清掉
         # recent analysis pointer，避免之後模糊的追問意外接回舊產品。
         _clear_recent_analysis(user_id)
@@ -6794,6 +7042,7 @@ def _handle_multimodal_bundle_postback(
     # per-owner lock，見 pending_multimodal_bundle.request_start_analysis()
     # 的完整說明）。還沒 ready 時只標記 start_requested=True，不要求使用者
     # 稍後重新按一次——最後一張圖片整理完成時會自動接手觸發分析。
+    _cancel_image_collection_timer(user_id)
     result = pending_multimodal_bundle.request_start_analysis(bundle)
     status_counts = result["counts"]
 
@@ -6805,6 +7054,7 @@ def _handle_multimodal_bundle_postback(
     if result["all_failed"]:
         # 全部照片都整理失敗，不能假裝可以繼續分析；bundle 保持
         # collecting，讓使用者可以重新傳送清楚的照片或取消重來。
+        _cleanup_image_collection(user_id, bundle)
         reply_text(reply_token, build_multimodal_all_images_failed_text())
         return
 
@@ -6821,10 +7071,10 @@ def _handle_multimodal_bundle_postback(
     if failed_count > 0:
         # Task 4：有圖片整理失敗時明確告知，不得 silent drop。
         wait_text += "\n" + build_multimodal_partial_failure_notice(failed_count, ready_count)
-    reply_text(reply_token, wait_text)
     background_tasks.add_task(
         _finalize_multimodal_bundle_and_push, user_id, bundle_id, bundle.get("question_intent")
     )
+    reply_text(reply_token, wait_text)
 
 
 MULTIMODAL_CLARIFICATION_ACTIONS = {"confirm_same_multimodal_product", "reject_same_multimodal_product"}
@@ -6946,6 +7196,11 @@ def _handle_postback_event(event, background_tasks: BackgroundTasks) -> None:
         except Exception as exc:
             print('處理多圖分析 postback 時發生錯誤：', exc)
             traceback.print_exc()
+            failed_bundle = pending_multimodal_bundle.get_bundle(
+                params.get('bundle_id'), user_id
+            )
+            if failed_bundle is not None:
+                _cleanup_image_collection(user_id, failed_bundle)
             if reply_token:
                 try:
                     reply_text(reply_token, ERROR_REPLY_TEXT)
@@ -7007,6 +7262,8 @@ async def callback(request: Request, background_tasks: BackgroundTasks):
         raise HTTPException(status_code=400, detail='Invalid signature')
 
     for event in events:
+        if not _claim_webhook_event(event):
+            continue
         event_type = getattr(event, 'type', None)
 
         if event_type == 'follow':
@@ -7044,6 +7301,60 @@ async def callback(request: Request, background_tasks: BackgroundTasks):
                 except Exception as exc:
                     print('回覆 Rich Menu 使用說明時發生錯誤：', exc)
                     traceback.print_exc()
+                continue
+
+            # Image-session controls take precedence over profile and general
+            # routing.  Ordinary text abandons the old images and deliberately
+            # falls through so this very event reaches the Controller once.
+            active_multimodal_bundle = (
+                pending_multimodal_bundle.get_active_bundle_for_owner(user_id) if user_id else None
+            )
+            if active_multimodal_bundle is not None:
+                if _is_multimodal_start_text(user_text):
+                    _handle_multimodal_bundle_postback(
+                        "start_multimodal_analysis",
+                        active_multimodal_bundle["bundle_id"],
+                        user_id,
+                        reply_token,
+                        background_tasks,
+                    )
+                    continue
+                if _is_multimodal_bundle_cancel_text(user_text):
+                    _cleanup_image_collection(user_id, active_multimodal_bundle)
+                    _clear_recent_analysis(user_id)
+                    reply_text(reply_token, MULTIMODAL_BUNDLE_CANCELLED_MESSAGE)
+                    continue
+                normalized_multimodal_text = unicodedata.normalize("NFKC", user_text.strip())
+                if normalized_multimodal_text == "新問題":
+                    _cleanup_image_collection(user_id, active_multimodal_bundle)
+                    reply_text(reply_token, "已結束圖片查詢，請輸入新的問題。")
+                    continue
+                supplemental = _explicit_multimodal_supplement(user_text) or user_text.strip()
+                if _is_question_like_multimodal_text(user_text):
+                    pending_multimodal_bundle.set_pending_text(
+                        active_multimodal_bundle, user_text
+                    )
+                    _schedule_image_collection_timeout(user_id, active_multimodal_bundle["bundle_id"])
+                    reply_flex(
+                        reply_token,
+                        "請確認文字用途",
+                        build_multimodal_text_choice_flex(
+                            active_multimodal_bundle["bundle_id"], user_text
+                        ),
+                    )
+                    continue
+                pending_multimodal_bundle.append_supplemental_text(
+                    active_multimodal_bundle, supplemental
+                )
+                _schedule_image_collection_timeout(user_id, active_multimodal_bundle["bundle_id"])
+                reply_flex(
+                    reply_token,
+                    "已加入圖片說明",
+                    build_multimodal_image_receipt_flex(
+                        len(active_multimodal_bundle.get("items") or []),
+                        active_multimodal_bundle["bundle_id"],
+                    ),
+                )
                 continue
 
             # LINE 個人化安全設定檔 MVP：文字訊息固定依序處理——
@@ -7378,10 +7689,7 @@ async def callback(request: Request, background_tasks: BackgroundTasks):
                         kind, payload = _build_multimodal_image_ack(
                             reservation["item_count"], bundle, user_id
                         )
-                        if kind == "flex":
-                            reply_flex(reply_token, "已收到照片", payload)
-                        else:
-                            reply_text(reply_token, payload)
+                        _schedule_image_collection_timeout(user_id, bundle["bundle_id"])
                         background_tasks.add_task(
                             _run_image_analysis_and_push,
                             user_id,
@@ -7389,6 +7697,11 @@ async def callback(request: Request, background_tasks: BackgroundTasks):
                             bundle["bundle_id"],
                             reservation["item_id"],
                         )
+                        try:
+                            reply_flex(reply_token, "已收到圖片", payload)
+                        except Exception as flex_exc:
+                            print("圖片操作卡建立失敗：", type(flex_exc).__name__)
+                            reply_text(reply_token, MULTIMODAL_IMAGE_NEUTRAL_ACK_TEXT)
                     else:
                         reply_flex(
                             reply_token, "多張圖片整理中", build_multimodal_max_images_flex(bundle["bundle_id"])

@@ -108,8 +108,8 @@ def test_case_image_a_ikea_product_gets_no_collection_flex_and_no_retrieval(monk
 
     # 立即回覆不得宣稱「已收到產品照片」等。
     assert len(reply_sent) == 1
-    assert reply_sent[0] == ("text", main.MULTIMODAL_IMAGE_NEUTRAL_ACK_TEXT)
-    assert "已收到" not in reply_sent[0][1] or "產品" not in reply_sent[0][1]
+    assert reply_sent[0][0:2] == ("flex", "已收到圖片")
+    assert "開始分析" in str(reply_sent[0][2])
 
     # 背景 domain 分類完成後（TestClient 會同步跑完 BackgroundTasks）：
     # 沒有可分析 item，bundle 應該已經被安全清理。
@@ -146,7 +146,7 @@ def test_case_image_b_no_text_scenery_photo_with_visual_hint_excluded(monkeypatc
 
     _post_image_event(monkeypatch)
 
-    assert reply_sent == [("text", main.MULTIMODAL_IMAGE_NEUTRAL_ACK_TEXT)]
+    assert len(reply_sent) == 1 and reply_sent[0][0:2] == ("flex", "已收到圖片")
     assert pmb.get_active_bundle_for_owner("u1") is None
     assert push_sent == [("text", main.MULTIMODAL_NON_DOMAIN_SOLE_IMAGE_TEXT)]
 
@@ -202,14 +202,12 @@ def test_case_image_c_normal_supplement_image_gets_collection_flex(monkeypatch):
 
     _post_image_event(monkeypatch)
 
-    assert reply_sent == [("text", main.MULTIMODAL_IMAGE_NEUTRAL_ACK_TEXT)]
+    assert len(reply_sent) == 1 and reply_sent[0][0:2] == ("flex", "已收到圖片")
     bundle = pmb.get_active_bundle_for_owner("u1")
     assert bundle is not None
     assert len(bundle["items"]) == 1
     assert bundle["items"][0]["processing_status"] == "ready"
-    assert push_sent
-    assert push_sent[0][0] == "flex"
-    assert "已收到第 1 張照片" in str(push_sent[0])
+    assert push_sent == []
 
 
 # ---------------------------------------------------------------------------

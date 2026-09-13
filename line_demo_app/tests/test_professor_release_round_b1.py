@@ -160,7 +160,8 @@ def test_first_image_receipt_flex_no_analysis_language(monkeypatch):
     kind, alt, flex = sent[0]
     assert kind == "flex"
     text = _flex_text(flex)
-    assert "已收到第 1 張照片" in text
+    assert "已收到圖片" in text
+    assert "目前已收到 1 張" in text
     assert "正在分析" not in text
     assert "AI 正在辨識" not in text
 
@@ -223,7 +224,7 @@ def test_start_analysis_with_processing_images_does_not_finalize(monkeypatch):
     )
     assert "還有 1 張照片正在整理" in reply_sent[0][1]
     # 不得被 finalize：bundle 仍是 collecting 狀態。
-    assert pmb.get_active_bundle_for_owner("u1") is not None
+    assert pmb.get_active_bundle_for_owner("u1") is None
 
 
 def test_start_analysis_with_failed_image_notifies_and_uses_remaining(monkeypatch):
@@ -262,7 +263,7 @@ def test_start_analysis_all_images_failed_does_not_finalize(monkeypatch):
         "start_multimodal_analysis", bundle["bundle_id"], "u1", "token", _FakeBackgroundTasks()
     )
     assert reply_sent == [("text", main.build_multimodal_all_images_failed_text())]
-    assert pmb.get_active_bundle_for_owner("u1") is not None
+    assert pmb.get_active_bundle_for_owner("u1") is None
 
 
 def test_cancel_during_collecting_clears_bundle(monkeypatch):

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime
+import logging
+from typing import Callable
 
 from config.settings import OUTPUT_DIR
 from .adapters.local_csv_adapter import LocalCsvAdapter
@@ -13,6 +15,80 @@ from .query_builder import normalize_semantic_input
 from .result_formatter import build_knowledge_result
 
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+LOGGER = logging.getLogger(__name__)
+
+
+def _embed_rag_query(question: str, model: str, dimensions: int) -> list[float]:
+    from openai import OpenAI
+
+    response = OpenAI().embeddings.create(
+        model=model,
+        dimensions=dimensions,
+        input=question,
+    )
+    vectors = [item.embedding for item in response.data]
+    if len(vectors) != 1 or len(vectors[0]) != dimensions:
+        raise ValueError("Embedding response count or dimensions are invalid")
+    return vectors[0]
+
+
+def _rag_evidence_for_query(
+    question: str,
+    *,
+    adapter: PgVectorAdapter | None = None,
+    embed_query: Callable[[str, str, int], list[float]] | None = None,
+    allow_synthetic: bool = False,
+) -> dict:
+    if not question.strip():
+        return {"status": "no_evidence", "evidence": []}
+    rag_adapter = adapter or PgVectorAdapter()
+    if not rag_adapter.available:
+        error = getattr(rag_adapter, "initialization_error", None)
+        return {
+            "status": "unavailable",
+            "evidence": [],
+            "error_type": type(error).__name__ if error else "ConnectionError",
+        }
+    try:
+        embedding = (embed_query or _embed_rag_query)(
+            question, rag_adapter.embedding_model, rag_adapter.embedding_dimensions
+        )
+        result = retrieve_rag_chunks(
+            embedding,
+            embedding_model=rag_adapter.embedding_model,
+            adapter=rag_adapter,
+            allow_synthetic=allow_synthetic,
+        )
+    except Exception as exc:
+        LOGGER.warning("PGVector retrieval unavailable (%s)", type(exc).__name__)
+        return {"status": "unavailable", "evidence": [], "error_type": type(exc).__name__}
+    if result.get("status") == "unavailable":
+        return {
+            "status": "unavailable",
+            "evidence": [],
+            "error_type": result.get("error_type", "ConnectionError"),
+        }
+    evidence = []
+    for match in result.get("matches", []):
+        metadata = match.get("document_metadata") or match.get("metadata") or {}
+        evidence.append(
+            {
+                "document_id": match.get("document_id"),
+                "document_title": match.get("document_title") or match.get("title"),
+                "chunk_text": match.get("chunk_text") or match.get("content"),
+                "similarity": match.get("similarity"),
+                "source_type": match.get("source_type"),
+                "source_url": match.get("source_url") or match.get("source_uri"),
+                "source_identifier": match.get("source_identifier")
+                or metadata.get("source_identifier")
+                or match.get("external_id"),
+                "country_code": match.get("country_code"),
+                "review_status": match.get("review_status"),
+                "visibility": match.get("visibility"),
+                "is_synthetic": bool(match.get("is_synthetic", False)),
+            }
+        )
+    return {"status": "available" if evidence else "no_evidence", "evidence": evidence}
 
 
 def find_profile_relevant_interactions(subjects: list[str], profile_items: list[str]) -> list[dict]:
@@ -49,6 +125,10 @@ def retrieve_health_interactions(
     adapter_name: str = "local_csv",
     save_outputs: bool = True,
     debug: bool = False,
+    include_rag: bool = True,
+    allow_synthetic_rag: bool = False,
+    rag_adapter: PgVectorAdapter | None = None,
+    rag_embed_query: Callable[[str, str, int], list[float]] | None = None,
 ) -> dict:
     try:
         normalized_input = normalize_semantic_input(extracted_information)
@@ -67,6 +147,14 @@ def retrieve_health_interactions(
             negated_user_items=result_data.get("negated_user_items"),
             requested_pair_items=result_data.get("requested_pair_items"),
         )
+
+        if include_rag:
+            result["rag_evidence"] = _rag_evidence_for_query(
+                normalized_input.get("raw_text", ""),
+                adapter=rag_adapter,
+                embed_query=rag_embed_query,
+                allow_synthetic=allow_synthetic_rag,
+            )
 
         if save_outputs:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1004,6 +1092,7 @@ def retrieve_rag_chunks(
     match_count: int | None = None,
     embedding_model: str | None = None,
     adapter: PgVectorAdapter | None = None,
+    allow_synthetic: bool = False,
 ) -> dict:
     """Retrieve approved long-form evidence without changing product query flows."""
     rag_adapter = adapter or PgVectorAdapter()
@@ -1014,4 +1103,5 @@ def retrieve_rag_chunks(
         match_threshold=match_threshold,
         match_count=match_count,
         embedding_model=embedding_model,
+        allow_synthetic=allow_synthetic,
     )

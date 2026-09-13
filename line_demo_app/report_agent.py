@@ -436,6 +436,58 @@ def _extract_knowledge_stage(pipeline_result: dict) -> dict:
     return pipeline_result.get("knowledge_retrieval_stage", {}) or {}
 
 
+RAG_NO_EVIDENCE_REPLY = (
+    "目前已審核的知識庫沒有找到足夠證據，因此無法確認這項醫療結論。"
+    "請勿據此自行開始、停用或調整治療，建議詢問醫師或藥師。"
+)
+
+
+def build_rag_evidence_text(
+    pipeline_result: dict, existing_report: dict | None = None
+) -> str | None:
+    """Build a source-bound LINE answer from server-retrieved evidence only."""
+    knowledge_result = (_extract_knowledge_stage(pipeline_result).get("result") or {})
+    rag = knowledge_result.get("rag_evidence") if isinstance(knowledge_result, dict) else None
+    if not isinstance(rag, dict):
+        return None
+
+    evidence = [item for item in (rag.get("evidence") or []) if isinstance(item, dict)]
+    if rag.get("status") == "available" and evidence:
+        excerpts: list[str] = []
+        sources: list[str] = []
+        for item in evidence[:3]:
+            chunk = str(item.get("chunk_text") or "").strip()
+            if chunk:
+                excerpts.append(chunk[:450])
+            title = str(item.get("document_title") or "未命名來源").strip()
+            identifier = str(item.get("source_identifier") or "").strip()
+            url = str(item.get("source_url") or "").strip()
+            source_line = f"- {title}"
+            if identifier:
+                source_line += f"（{identifier}）"
+            if url:
+                source_line += f"\n  {url}"
+            sources.append(source_line)
+        if not excerpts:
+            return RAG_NO_EVIDENCE_REPLY
+        return (
+            "根據已審核知識庫：\n"
+            + "\n\n".join(excerpts)
+            + "\n\n安全提醒：此資訊不能取代個別醫療評估；請勿自行開始、停用或調整藥物或治療。"
+            + "\n\n文獻來源：\n"
+            + "\n".join(sources)
+        )
+
+    if rag.get("status") == "no_evidence":
+        report = existing_report or {}
+        product_found = (
+            (pipeline_result.get("product_retrieval_stage") or {}).get("status") == "found"
+        )
+        if not report.get("interaction_warnings") and not product_found:
+            return RAG_NO_EVIDENCE_REPLY
+    return None
+
+
 # ---------------------------------------------------------------------------
 # 產品資料查詢（Retriever：Supabase → Neo4j）狀態說明
 # 依修改需求文件「查詢優先順序」：所有查詢都要先查資料庫，LLM 只能整理，

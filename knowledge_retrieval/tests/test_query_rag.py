@@ -3,7 +3,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "scripts"))
 
-from query_rag import INSUFFICIENT_DATA_MESSAGE, query_rag
+import query_rag as query_module
+from query_rag import INSUFFICIENT_DATA_MESSAGE, RAGQueryUnavailable, query_rag
+
+import pytest
 
 
 class _Adapter:
@@ -78,3 +81,40 @@ def test_low_similarity_result_is_not_treated_as_evidence():
         top_k=5,
     )
     assert output == INSUFFICIENT_DATA_MESSAGE
+
+
+def test_rpc_unavailable_is_not_treated_as_empty_success():
+    adapter = _Adapter(
+        {"status": "unavailable", "matches": [], "error_type": "APIError", "error": "RPC failed"}
+    )
+    with pytest.raises(RAGQueryUnavailable, match="APIError: RPC failed"):
+        query_rag(
+            "test question",
+            adapter=adapter,
+            embed_query=_embed_query,
+            threshold=0.75,
+            top_k=5,
+        )
+
+
+def test_main_loads_root_env_and_returns_nonzero_with_masked_error(
+    monkeypatch, capsys
+):
+    secret = "eyJabcdefghijk.abcdefghijkl.abcdefghijkl"
+    loaded = []
+
+    class _UnavailableAdapter:
+        available = False
+        match_threshold = 0.75
+        initialization_error = RuntimeError(f"client rejected {secret}")
+
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", secret)
+    monkeypatch.setattr("dotenv.load_dotenv", lambda path, override: loaded.append((path, override)))
+    monkeypatch.setattr(query_module, "PgVectorAdapter", _UnavailableAdapter)
+    monkeypatch.setattr(sys, "argv", ["query_rag.py", "question"])
+
+    assert query_module.main() == 1
+    error = capsys.readouterr().err
+    assert secret not in error
+    assert "[REDACTED:SUPABASE_SERVICE_ROLE_KEY]" in error
+    assert loaded == [(query_module.PROJECT_ROOT / ".env", False)]
